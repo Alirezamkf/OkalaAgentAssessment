@@ -2,7 +2,14 @@
 
 from app.schemas.attempt_event import AttemptEventCreate, AttemptEventResponse
 from app.schemas.base import StrictModel
+from app.schemas.candidate_question import CandidateQuestion, CandidateQuestionOption
 from app.schemas.exam import ExamCreateResponse
+from app.schemas.exam_template_question import (
+    ExamTemplateQuestionCreate,
+    ExamTemplateQuestionResponse,
+    TemplateQuestionOptionCreate,
+    TemplateQuestionOptionResponse,
+)
 from app.schemas.invitation_validation import (
     InvitationValidationOutcome,
     InvitationValidationRequest,
@@ -39,6 +46,12 @@ __all__ = [
     "AttemptEventCreate",
     "AttemptEventResponse",
     "ExamCreateResponse",
+    "ExamTemplateQuestionCreate",
+    "ExamTemplateQuestionResponse",
+    "TemplateQuestionOptionCreate",
+    "TemplateQuestionOptionResponse",
+    "CandidateQuestion",
+    "CandidateQuestionOption",
     "StrictModel",
     "CandidateRegistrationInput",
     "CandidateRegistrationRequest",

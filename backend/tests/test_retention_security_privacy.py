@@ -1,0 +1,1019 @@
+"""Issue #195 security and privacy tests for assessment data retention.
+
+These tests exercise only interfaces the application actually exposes. The
+backend currently has no HR attempt listing/details routes, no export routes,
+no recording routes, and no authorization dependency on any route, so this
+module does not invent endpoints or role checks. It verifies the boundaries
+that do exist: the fail-closed purge gate, the eligibility service, the
+internal worker's claim fence, the candidate invitation-validation response,
+diagnostic sanitization, and the storage abstraction.
+
+All database fixtures use in-memory SQLite. No development or production
+database is contacted, no ``.env`` file is read, and no real storage provider
+or LLM is called. Storage is an in-memory ``ObjectStorage`` double that records
+every reference it is asked to delete.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import logging
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.sql.sqltypes import BigInteger
+
+from app.database.base import Base
+from app.main import app
+from app.models import (
+    AssessmentAttempt,
+    AssessmentRetentionProcessing,
+    AttemptEvent,
+    AttemptEventType,
+    AttemptQuestionOrder,
+    AttemptStatus,
+    Candidate,
+    CandidateAnswer,
+    CandidateConsent,
+    Exam,
+    ExamInvitation,
+    ExamInvitationQuestion,
+    ExamQuestion,
+    ExamQuestionOption,
+    ExamStatus,
+    HRDecision,
+    HRUser,
+    InvitationStatus,
+    RecordingMetadata,
+    RetentionProcessingStatus,
+)
+from app.models.recording_metadata import RecordingStatus
+from app.schemas.invitation_validation import InvitationValidationOutcome
+from app.services import retention_processing as rp
+from app.services import retention_purge as purge_service
+from app.services.candidate_identity import anonymize_candidate, is_anonymized_candidate
+from app.services.invitation_token import (
+    generate_invitation_token,
+    hash_invitation_token,
+)
+from app.services.retention_eligibility import (
+    DEFAULT_RETENTION_DAYS,
+    classify_retention_eligibility,
+    load_retention_days,
+)
+from app.services.retention_purge import (
+    PURGE_ENABLED_ENV,
+    PURGE_POLICY_APPROVED_ENV,
+    PURGE_STAGES,
+    PurgeStatus,
+    load_purge_policy,
+    purge_exam_data,
+    resolve_stage_selection,
+)
+from app.storage.storage_interface import (
+    ObjectStorage,
+    StorageDeleteOutcome,
+    StorageDeleteResult,
+    StorageUnavailableError,
+)
+from app.worker.config import RetentionWorkerConfig, load_worker_config
+from app.worker.retention_worker import RetentionWorker
+
+NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+DAY = timedelta(days=1)
+DEADLINE = NOW - DEFAULT_RETENTION_DAYS * DAY
+PURGE_ENV = {PURGE_ENABLED_ENV: "true", PURGE_POLICY_APPROVED_ENV: "true"}
+ENDPOINT = "/api/v1/candidates/invitations/validate"
+
+PII = ("Sara", "Ahmadi", "sara.ahmadi@example.com", "+989121234567")
+SECRETS = (
+    "Bearer abcdef123456",
+    "eyJhbGciOiJIUzI1NiJ9.payload.signature",
+    "session-secret-value",
+    "storage-password-value",
+)
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    return "JSON"
+
+
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+@pytest.fixture
+def db_engine():
+    """Fresh in-memory database per test; no external database is contacted."""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    column = AttemptEvent.__table__.c.event_metadata
+    original_default = column.server_default
+    option_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    column.server_default = None
+    if option_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(option_index)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        column.server_default = original_default
+        if option_index is not None:
+            ExamQuestionOption.__table__.indexes.add(option_index)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db(db_engine):
+    with Session(db_engine) as session:
+        yield session
+
+
+class ControlledStorage:
+    """In-memory ObjectStorage that records real mutations and can fail on demand."""
+
+    def __init__(self, objects=(), failing=()):
+        self.objects = set(objects)
+        self.failing = set(failing)
+        self.calls: list[str] = []
+        self.outcomes: list[StorageDeleteOutcome] = []
+
+    def delete_object(self, reference: str) -> StorageDeleteResult:
+        self.calls.append(reference)
+        if reference in self.failing:
+            raise StorageUnavailableError("storage temporarily unavailable")
+        if reference in self.objects:
+            self.objects.discard(reference)
+            outcome = StorageDeleteOutcome.DELETED
+        else:
+            outcome = StorageDeleteOutcome.ALREADY_ABSENT
+        self.outcomes.append(outcome)
+        return StorageDeleteResult(reference, outcome)
+
+
+def make_worker(db_engine, *, storage=None, environ=None, config=None):
+    return RetentionWorker(
+        config=config
+        or RetentionWorkerConfig(
+            enabled=True,
+            poll_interval_seconds=1.0,
+            batch_size=10,
+            lease_seconds=300,
+        ),
+        storage=storage or ControlledStorage(),
+        session_factory=lambda: Session(db_engine),
+        environ=PURGE_ENV if environ is None else environ,
+        sleep=lambda _seconds: None,
+    )
+
+
+def seed_exam(
+    db,
+    *,
+    exam_id=1,
+    available_until=None,
+    storage_ref=None,
+    question_text="Question text must never be logged",
+    image_reference="images/reusable-question.png",
+    official_score=None,
+    max_score=None,
+    hr_decision=HRDecision.UNSET,
+    decided_by_id=None,
+):
+    """Seed one fully populated expired exam with sensitive markers."""
+
+    hr = HRUser(
+        id=exam_id,
+        username=f"hr{exam_id}",
+        password_hash="hash",
+        first_name="Hr",
+        last_name="User",
+        position="Manager",
+    )
+    db.add(hr)
+    db.flush()
+    exam = Exam(
+        id=exam_id,
+        name=f"Exam {exam_id}",
+        status=ExamStatus.PUBLISHED,
+        duration_minutes=25,
+        available_from=(available_until or DEADLINE) - 200 * DAY,
+        available_until=available_until or DEADLINE,
+        created_by_hr_user_id=hr.id,
+    )
+    db.add(exam)
+    db.flush()
+    candidate = Candidate(
+        id=exam_id,
+        first_name="Sara",
+        last_name="Ahmadi",
+        email="sara.ahmadi@example.com",
+        phone="+989121234567",
+    )
+    db.add(candidate)
+    db.flush()
+    invitation = ExamInvitation(
+        id=exam_id,
+        exam_id=exam_id,
+        candidate_id=candidate.id,
+        status=InvitationStatus.ACCEPTED,
+        token_hash=f"{exam_id:064x}",
+        created_at=NOW - 200 * DAY,
+        # Invitation expiry and attempt deadline are deliberately unrelated to
+        # the retention deadline.
+        expires_at=NOW - 180 * DAY,
+    )
+    db.add(invitation)
+    db.flush()
+    attempt = AssessmentAttempt(
+        id=exam_id,
+        exam_id=exam_id,
+        candidate_id=candidate.id,
+        exam_invitation_id=invitation.id,
+        status=AttemptStatus.SUBMITTED,
+        deadline_at=NOW - 189 * DAY,
+        official_score=official_score,
+        max_score=max_score,
+        hr_decision=hr_decision,
+        hr_decided_by_id=decided_by_id,
+        hr_decision_updated_at=NOW - 148 * DAY if decided_by_id else None,
+    )
+    db.add(attempt)
+    db.flush()
+    question = ExamQuestion(
+        id=exam_id,
+        exam_id=exam_id,
+        text=question_text,
+        score=10,
+        image_reference=image_reference,
+    )
+    db.add(question)
+    db.flush()
+    option = ExamQuestionOption(
+        id=exam_id,
+        exam_question_id=question.id,
+        text="Secret answer option",
+        is_correct=True,
+        position=1,
+    )
+    db.add(option)
+    db.flush()
+    db.add(
+        ExamInvitationQuestion(
+            id=exam_id,
+            exam_invitation_id=invitation.id,
+            exam_question_id=question.id,
+            exam_id=exam_id,
+        )
+    )
+    # Composite foreign keys need an explicit flush so the association row is
+    # inserted before the attempt question order that references it.
+    db.flush()
+    db.add(
+        AttemptQuestionOrder(
+            id=exam_id,
+            attempt_id=attempt.id,
+            exam_invitation_id=invitation.id,
+            exam_question_id=question.id,
+            position=1,
+        )
+    )
+    db.flush()
+    db.add(
+        CandidateAnswer(
+            id=exam_id,
+            attempt_id=attempt.id,
+            exam_question_id=question.id,
+            selected_option_id=option.id,
+            submitted_at=NOW - 189 * DAY,
+        )
+    )
+    db.add(
+        AttemptEvent(
+            id=exam_id,
+            attempt_id=attempt.id,
+            event_type=AttemptEventType.TAB_HIDDEN,
+            occurred_at=NOW - 189 * DAY,
+            event_metadata={},
+        )
+    )
+    if storage_ref:
+        db.add(
+            RecordingMetadata(
+                id=exam_id,
+                attempt_id=attempt.id,
+                source="webcam",
+                status=RecordingStatus.COMPLETED,
+                storage_reference=storage_ref,
+                media_type="video/webm",
+                file_size_bytes=1024,
+            )
+        )
+    db.add(
+        CandidateConsent(
+            id=exam_id,
+            exam_invitation_id=invitation.id,
+            accepted_at=NOW - 190 * DAY,
+        )
+    )
+    db.commit()
+    return exam
+
+
+def seed_processing_record(
+    db, exam_id, *, status=RetentionProcessingStatus.PENDING, **fields
+):
+    values = dict(
+        exam_id=exam_id,
+        status=status,
+        attempt_count=0 if status is RetentionProcessingStatus.PENDING else 1,
+    )
+    values.update(fields)
+    record = AssessmentRetentionProcessing(**values)
+    db.add(record)
+    db.flush()
+    return record
+
+
+# --- 1. Unauthorized retention execution -----------------------------------
+
+
+def test_purge_requires_both_policy_flags_from_controlled_environment(db_engine):
+    """A caller cannot authorize a purge by passing a fake approval object."""
+    for environ in (
+        {},
+        {PURGE_ENABLED_ENV: "true"},
+        {PURGE_POLICY_APPROVED_ENV: "true"},
+        {PURGE_ENABLED_ENV: "false", PURGE_POLICY_APPROVED_ENV: "true"},
+    ):
+        assert load_purge_policy(environ).allows_purge is False
+
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        result = purge_exam_data(
+            db, 1, storage=storage, now=NOW, environ={PURGE_ENABLED_ENV: "true"}
+        )
+    assert result.status is PurgeStatus.POLICY_DISABLED
+    assert result.stages_completed == ()
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+        assert db.scalar(select(RecordingMetadata)) is not None
+        candidate = db.get(Candidate, 1)
+        assert (candidate.first_name, candidate.email) == (
+            "Sara",
+            "sara.ahmadi@example.com",
+        )
+
+
+def test_worker_config_fails_closed_when_purge_policy_is_not_approved():
+    """An enabled worker without an approved purge policy is a config error."""
+    for environ in (
+        {"RETENTION_WORKER_ENABLED": "true"},
+        {"RETENTION_WORKER_ENABLED": "true", PURGE_ENABLED_ENV: "true"},
+        {
+            "RETENTION_WORKER_ENABLED": "true",
+            PURGE_ENABLED_ENV: "true",
+            PURGE_POLICY_APPROVED_ENV: "false",
+        },
+    ):
+        with pytest.raises(ValueError, match="purge policy is not explicitly enabled"):
+            load_worker_config(environ)
+    disabled = load_worker_config(
+        {
+            "RETENTION_WORKER_ENABLED": "false",
+            PURGE_ENABLED_ENV: "true",
+            PURGE_POLICY_APPROVED_ENV: "true",
+        }
+    )
+    assert disabled.allows_destructive_processing is False
+
+
+def test_disabled_worker_cannot_delete_data(db_engine):
+    """A disabled worker performs no discovery, claim, or deletion."""
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    config = RetentionWorkerConfig(
+        enabled=False,
+        poll_interval_seconds=1.0,
+        batch_size=10,
+        lease_seconds=300,
+    )
+    worker = make_worker(db_engine, storage=storage, config=config)
+    assert worker.poll_once() == ()
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+        assert db.scalar(select(AssessmentRetentionProcessing)) is None
+
+
+def test_candidate_validation_request_rejects_retention_control_parameters(monkeypatch):
+    """Browser-supplied retention flags are not part of the candidate contract."""
+    from app.database.connection import get_db
+
+    monkeypatch.setattr(app, "dependency_overrides", {})
+    app.dependency_overrides[get_db] = lambda: None
+    client = TestClient(app)
+    try:
+        for extra in (
+            {"retention_days": 0},
+            {"retention_enabled": True},
+            {"force_purge": True},
+            {"available_until": "2020-01-01T00:00:00Z"},
+            {"exam_id": 1},
+        ):
+            response = client.post(ENDPOINT, json={"token": "anything", **extra})
+            assert response.status_code == 422
+            body = response.json()
+            assert body["detail"][0]["type"] == "extra_forbidden"
+            # The extra values are rejected, not processed: no retention
+            # outcome, candidate data, or exam identifier is returned.
+            serialized = str(body).lower()
+            for forbidden in ("eligible", "purged", "deleted", "candidate_id", "sara"):
+                assert forbidden not in serialized
+    finally:
+        app.dependency_overrides.clear()
+        client.close()
+
+
+def test_candidate_validation_cannot_alter_retention_eligibility(
+    db_engine, monkeypatch
+):
+    """Candidate-facing calls neither change the exam clock nor purge data."""
+    from app.database.connection import get_db
+    from app.services import invitation_validation as validation
+
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    raw_token = generate_invitation_token()
+    with Session(db_engine) as db:
+        invitation = db.get(ExamInvitation, 1)
+        invitation.token_hash = hash_invitation_token(raw_token)
+        db.commit()
+
+    monkeypatch.setattr(app, "dependency_overrides", {})
+    app.dependency_overrides[get_db] = lambda: Session(db_engine)
+    monkeypatch.setattr(validation, "_utc_now", lambda: NOW)
+    client = TestClient(app)
+    try:
+        response = client.post(ENDPOINT, json={"token": raw_token})
+        assert response.status_code == 200
+        # The seeded attempt is Submitted, so the candidate API reports a
+        # terminal attempt. It reveals no retention or identity information.
+        assert (
+            response.json()["outcome"]
+            == InvitationValidationOutcome.TERMINAL_ATTEMPT.value
+        )
+    finally:
+        app.dependency_overrides.clear()
+        client.close()
+
+    with Session(db_engine) as db:
+        exam = db.get(Exam, 1)
+        # SQLite drops tzinfo on round-trip; the service normalizes to UTC.
+        assert exam.available_until.replace(tzinfo=timezone.utc) == DEADLINE
+        assert classify_retention_eligibility(exam, now=NOW).status.value == "Eligible"
+        assert db.scalar(select(CandidateAnswer)) is not None
+        assert db.scalar(select(RecordingMetadata)) is not None
+
+
+# --- 2. Premature deletion and eligibility safeguards ----------------------
+
+
+@pytest.mark.parametrize(
+    "offset",
+    [1 * DAY, DEFAULT_RETENTION_DAYS * DAY - timedelta(seconds=1)],
+)
+def test_no_deletion_before_available_until_plus_retention_window(db_engine, offset):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        exam = db.get(Exam, 1)
+        exam.available_until = NOW - offset
+        db.commit()
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+    assert result.status is PurgeStatus.REJECTED
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+        assert db.scalar(select(RecordingMetadata)) is not None
+        assert db.get(Candidate, 1).first_name == "Sara"
+
+
+def test_worker_does_not_discover_exam_before_deadline(db_engine):
+    # The worker uses the real wall clock, so seed relative to it rather than
+    # the fixed NOW used by direct service tests.
+    real_now = datetime.now(timezone.utc)
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(
+        Session(db_engine),
+        exam_id=1,
+        available_until=real_now - (DEFAULT_RETENTION_DAYS * DAY - timedelta(days=1)),
+        storage_ref="recording-1",
+    )
+    worker = make_worker(db_engine, storage=storage)
+    assert worker.poll_once() == ()
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+
+
+def test_invitation_expiry_and_attempt_timestamps_do_not_override_deadline(db_engine):
+    """Earlier invitation/attempt timestamps do not make an exam eligible."""
+    storage = ControlledStorage()
+    seed_exam(
+        Session(db_engine),
+        exam_id=1,
+        available_until=NOW - (DEFAULT_RETENTION_DAYS * DAY - DAY),
+    )
+    with Session(db_engine) as db:
+        invitation = db.get(ExamInvitation, 1)
+        invitation.expires_at = NOW - 500 * DAY
+        attempt = db.get(AssessmentAttempt, 1)
+        attempt.deadline_at = NOW - 500 * DAY
+        attempt.completed_at = NOW - 500 * DAY
+        db.commit()
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+    assert result.status is PurgeStatus.REJECTED
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+
+
+def test_retry_revalidates_eligibility_after_exam_deadline_is_moved(db_engine):
+    """A resumed stage is not a bypass around the current eligibility rule."""
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        seed_processing_record(
+            db,
+            1,
+            status=RetentionProcessingStatus.IN_PROGRESS,
+            processing_started_at=NOW - DAY,
+            lease_owner="worker-a",
+            lease_expires_at=NOW + timedelta(seconds=1),
+            heartbeat_at=NOW,
+            last_successful_stage=PURGE_STAGES[0],
+        )
+        db.commit()
+        # Move the exam into the future after the first stage was recorded.
+        exam = db.get(Exam, 1)
+        exam.available_until = NOW + DAY
+        db.commit()
+        # The stale owner's lease expired at NOW + 300s; reclaim at a later
+        # wall clock so the new claim is valid.
+        claim = rp.claim_exam(db, 1, now=NOW + DAY, lease_seconds=300)
+        db.commit()
+        assert claim is not None
+        result = rp.execute_next_stage(
+            db, claim, storage=storage, now=NOW + DAY, environ=PURGE_ENV
+        )
+        db.commit()
+
+    assert result.status is PurgeStatus.REJECTED
+    assert result.stages_completed == ()
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        record = db.get(AssessmentRetentionProcessing, 1)
+        assert record.last_successful_stage == PURGE_STAGES[0]
+        assert db.scalar(select(AttemptEvent)) is not None
+
+
+# --- 3. Retained records and reusable assets -------------------------------
+
+
+def test_purge_preserves_minimal_records_and_reusable_question_assets(db_engine):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(
+        Session(db_engine),
+        exam_id=1,
+        storage_ref="recording-1",
+        official_score=18,
+        max_score=20,
+        hr_decision=HRDecision.ACCEPTED,
+        decided_by_id=1,
+        question_text="Reusable question text",
+        image_reference="images/reusable-question.png",
+    )
+    with Session(db_engine) as db:
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+        assert result.status is PurgeStatus.PURGED
+
+    with Session(db_engine) as db:
+        attempt = db.get(AssessmentAttempt, 1)
+        assert attempt.id == 1
+        assert attempt.status is AttemptStatus.SUBMITTED
+        assert attempt.official_score == 18
+        assert attempt.max_score == 20
+        assert attempt.hr_decision is HRDecision.ACCEPTED
+        assert attempt.hr_decided_by_id == 1
+        question = db.get(ExamQuestion, 1)
+        assert question.text == "Reusable question text"
+        assert question.image_reference == "images/reusable-question.png"
+        assert db.get(ExamQuestionOption, 1).text == "Secret answer option"
+        assert db.get(ExamInvitation, 1) is not None
+        assert db.get(Candidate, 1) is not None
+        assert db.get(AssessmentRetentionProcessing, 1) is None
+
+    # Question images are plain String references in this codebase: no object
+    # storage integration exists for them, so the storage double must never see
+    # the question image reference.
+    assert "images/reusable-question.png" not in storage.calls
+    assert storage.objects == set()
+
+
+def test_completed_processing_cannot_trigger_repeated_deletion(db_engine):
+    storage = ControlledStorage()
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        seed_processing_record(
+            db,
+            1,
+            status=RetentionProcessingStatus.COMPLETED,
+            processing_started_at=NOW - 2 * DAY,
+            processing_completed_at=NOW - DAY,
+        )
+        db.commit()
+        decision = classify_retention_eligibility(db.get(Exam, 1), now=NOW)
+    assert decision.status.value == "Already Processed"
+
+    worker = make_worker(db_engine, storage=storage)
+    assert worker.process_exam(1) is None
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+        assert db.scalar(select(CandidateConsent)) is not None
+        assert db.get(Candidate, 1).first_name == "Sara"
+
+
+def test_purge_repeated_after_completion_does_not_delete_retained_records(db_engine):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        first = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        assert first.succeeded
+        db.commit()
+    with Session(db_engine) as db:
+        second = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        assert second.succeeded
+        db.commit()
+        assert db.get(AssessmentAttempt, 1) is not None
+        assert db.get(ExamQuestion, 1) is not None
+        assert db.get(Candidate, 1) is not None
+        assert db.scalar(select(CandidateAnswer)) is None
+    # The metadata row is gone after the first purge, so a second purge has no
+    # storage reference left to delete. No object is resurrected.
+    assert storage.calls == ["recording-1"]
+
+
+# --- 4. Candidate identity and API disclosure ------------------------------
+
+
+def test_candidate_identity_preserved_while_another_exam_requires_it(db_engine):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        # Same candidate, second exam not yet past its retention deadline.
+        other = Exam(
+            id=2,
+            name="Exam 2",
+            status=ExamStatus.PUBLISHED,
+            duration_minutes=25,
+            available_from=NOW - DAY,
+            available_until=NOW + 90 * DAY,
+            created_by_hr_user_id=1,
+        )
+        db.add(other)
+        db.flush()
+        db.add(
+            ExamInvitation(
+                id=2,
+                exam_id=2,
+                candidate_id=1,
+                status=InvitationStatus.PENDING,
+                token_hash=f"{2:064x}",
+                created_at=NOW,
+                expires_at=NOW + DAY,
+            )
+        )
+        db.commit()
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+        assert 1 in result.candidates_preserved
+
+    with Session(db_engine) as db:
+        candidate = db.get(Candidate, 1)
+        assert (candidate.first_name, candidate.last_name) == ("Sara", "Ahmadi")
+        assert candidate.email == "sara.ahmadi@example.com"
+        assert candidate.phone == "+989121234567"
+        assert is_anonymized_candidate(candidate) is False
+
+
+def test_anonymized_identity_is_not_recoverable_through_candidate_api(
+    db_engine, monkeypatch
+):
+    """The only deployed candidate endpoint exposes no identity or contact data."""
+    from app.database.connection import get_db
+    from app.services import invitation_validation as validation
+
+    seed_exam(Session(db_engine), exam_id=1)
+    raw_token = generate_invitation_token()
+    with Session(db_engine) as db:
+        invitation = db.get(ExamInvitation, 1)
+        invitation.token_hash = hash_invitation_token(raw_token)
+        db.commit()
+        result = purge_exam_data(
+            db, 1, storage=ControlledStorage(), now=NOW, environ=PURGE_ENV
+        )
+        db.commit()
+        assert result.status is PurgeStatus.PURGED
+        candidate = db.get(Candidate, 1)
+        assert (candidate.first_name, candidate.last_name) == ("Deleted", "Deleted")
+        assert candidate.email is None and candidate.phone is None
+
+    monkeypatch.setattr(app, "dependency_overrides", {})
+    app.dependency_overrides[get_db] = lambda: Session(db_engine)
+    monkeypatch.setattr(validation, "_utc_now", lambda: NOW)
+    client = TestClient(app)
+    try:
+        response = client.post(ENDPOINT, json={"token": raw_token})
+        assert response.status_code == 200
+        serialized = str(response.json()).lower()
+        for forbidden in (
+            *PII,
+            "deleted",
+            "answer",
+            "score",
+            "question",
+            "candidate_id",
+        ):
+            assert forbidden.lower() not in serialized
+    finally:
+        app.dependency_overrides.clear()
+        client.close()
+
+
+def test_anonymized_candidate_cannot_be_resolved_as_identity_match(db_engine):
+    """Retention anonymization cannot be reversed by re-registration."""
+    from app.services.candidate_identity import resolve_candidate
+
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        purge_exam_data(db, 1, storage=ControlledStorage(), now=NOW, environ=PURGE_ENV)
+        db.commit()
+        match = resolve_candidate(
+            db,
+            first_name="Sara",
+            last_name="Ahmadi",
+            email="sara.ahmadi@example.com",
+            phone="+989121234567",
+        )
+    assert match.status == "new"
+    assert match.candidate is None
+
+
+def test_anonymize_candidate_preserves_primary_key(db_engine):
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        candidate = db.get(Candidate, 1)
+        original_id = candidate.id
+        anonymize_candidate(candidate)
+        db.commit()
+        assert db.get(Candidate, original_id) is not None
+        assert db.get(Candidate, original_id).id == original_id
+
+
+def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
+    """The deployed route table has no retention, HR attempt, or export surface."""
+    paths = {route.path for route in app.routes}
+    assert paths == {
+        ENDPOINT,
+        "/api/v1/health",
+        "/openapi.json",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/redoc",
+    }
+    for forbidden in ("retention", "purge", "export", "attempts", "hr", "recording"):
+        assert not any(forbidden in path.lower() for path in paths)
+
+
+# --- 5. Logs, diagnostics, and error responses -----------------------------
+
+
+def test_worker_logs_and_purge_errors_contain_no_sensitive_data(db_engine, caplog):
+    storage = ControlledStorage(objects={"recording-1"}, failing={"recording-1"})
+    seed_exam(
+        Session(db_engine),
+        exam_id=1,
+        storage_ref="recording-1",
+        question_text="Question text must never be logged",
+    )
+    worker = make_worker(db_engine, storage=storage)
+    with caplog.at_level(logging.DEBUG):
+        worker.poll_once()
+    rendered = caplog.text
+    for forbidden in (
+        *PII,
+        *SECRETS,
+        "Question text must never be logged",
+        "Secret answer option",
+        "recording-1",
+    ):
+        assert forbidden not in rendered
+
+    with Session(db_engine) as db:
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+    assert result.status is PurgeStatus.STORAGE_FAILED
+    error_text = str(result).lower()
+    for forbidden in (*PII, *SECRETS, "question text", "secret answer"):
+        assert forbidden.lower() not in error_text
+
+
+def test_failed_processing_diagnostics_never_persist_sensitive_values(db_engine):
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        seed_processing_record(db, 1)
+        db.commit()
+        claim = rp.claim_exam(db, 1, now=NOW, lease_seconds=300)
+        db.commit()
+        for sensitive in (
+            {"candidate_email": "sara.ahmadi@example.com"},
+            {"candidate_name": "Sara Ahmadi"},
+            {"answer": "Secret answer option"},
+            {"recording_url": "s3://bucket/recording-1.mp4"},
+            {"auth_token": "Bearer abcdef123456"},
+            {"note": "eyJhbGciOiJIUzI1NiJ9.payload.signature"},
+        ):
+            with pytest.raises(rp.SensitiveDiagnosticError):
+                rp.fail_processing(
+                    db,
+                    claim,
+                    category=rp.FailureCategory.UNEXPECTED_ERROR,
+                    diagnostics=sensitive,
+                    now=NOW + DAY,
+                )
+            db.rollback()
+        record = db.get(AssessmentRetentionProcessing, 1)
+        assert record.failure_diagnostics is None
+
+
+def test_failed_purge_does_not_expose_partial_deletion_through_api(db_engine):
+    """A storage failure keeps metadata and candidate identity for retry."""
+    storage = ControlledStorage(objects={"recording-1"}, failing={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+    assert result.status is PurgeStatus.STORAGE_FAILED
+    assert result.retryable is True
+    with Session(db_engine) as db:
+        assert db.get(RecordingMetadata, 1) is not None
+        assert db.get(Candidate, 1).email == "sara.ahmadi@example.com"
+        # The consent stage runs before the recording-object stage, so a failed
+        # object deletion does not restore already-removed consent data. The
+        # identity and recording metadata needed for retry are preserved.
+        assert db.scalar(select(CandidateConsent)) is None
+
+
+# --- 6. Concurrent claims, stale recovery, and retries ---------------------
+
+
+def test_concurrent_workers_cannot_claim_the_same_exam(db_engine):
+    """Two independent worker sessions cannot both own one exam."""
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        seed_processing_record(db, 1)
+        db.commit()
+    with Session(db_engine) as first, Session(db_engine) as second:
+        claim_a = rp.claim_exam(first, 1, now=NOW, lease_seconds=300)
+        first.commit()
+        claim_b = rp.claim_exam(second, 1, now=NOW, lease_seconds=300)
+        second.commit()
+        assert claim_a is not None
+        assert claim_b is None
+        assert claim_a.owner_token != (claim_b.owner_token if claim_b else None)
+
+
+def test_stale_owner_cannot_execute_stage_after_reclaim(db_engine):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        seed_processing_record(db, 1)
+        db.commit()
+        stale = rp.claim_exam(db, 1, now=NOW, lease_seconds=10)
+        db.commit()
+        fresh = rp.claim_exam(db, 1, now=NOW + DAY, lease_seconds=300)
+        db.commit()
+        assert stale is not None and fresh is not None
+        with pytest.raises(rp.ClaimNotOwnedError):
+            rp.execute_next_stage(
+                db, stale, storage=storage, now=NOW + DAY, environ=PURGE_ENV
+            )
+        db.rollback()
+    assert storage.calls == []
+    with Session(db_engine) as db:
+        assert db.scalar(select(CandidateAnswer)) is not None
+
+
+def test_expired_claim_recovery_marks_record_failed_and_retryable(db_engine):
+    seed_exam(Session(db_engine), exam_id=1)
+    with Session(db_engine) as db:
+        seed_processing_record(
+            db,
+            1,
+            status=RetentionProcessingStatus.IN_PROGRESS,
+            processing_started_at=NOW - DAY,
+            lease_owner="worker-a",
+            lease_expires_at=NOW - timedelta(seconds=1),
+            heartbeat_at=NOW - DAY,
+        )
+        db.commit()
+        assert rp.recover_expired_claims(db, now=NOW) == 1
+        db.commit()
+        record = db.get(AssessmentRetentionProcessing, 1)
+        assert record.status is RetentionProcessingStatus.FAILED
+        assert record.lease_owner is None
+        assert rp.claim_exam(db, 1, now=NOW, lease_seconds=300) is not None
+        db.commit()
+
+
+# --- 7. Recording storage deletion and retry -------------------------------
+
+
+def test_storage_deletion_uses_only_persisted_reference(db_engine):
+    storage = ControlledStorage(objects={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        result = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+        assert result.status is PurgeStatus.PURGED
+    assert storage.calls == ["recording-1"]
+    assert storage.objects == set()
+    assert isinstance(storage, ObjectStorage)
+
+
+def test_storage_failure_is_retryable_without_credential_or_content_exposure(db_engine):
+    storage = ControlledStorage(objects={"recording-1"}, failing={"recording-1"})
+    seed_exam(Session(db_engine), exam_id=1, storage_ref="recording-1")
+    with Session(db_engine) as db:
+        first = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+        assert first.status is PurgeStatus.STORAGE_FAILED
+        assert db.get(RecordingMetadata, 1) is not None
+
+    storage.failing.clear()
+    with Session(db_engine) as db:
+        second = purge_exam_data(db, 1, storage=storage, now=NOW, environ=PURGE_ENV)
+        db.commit()
+        assert second.status is PurgeStatus.PURGED
+        assert db.scalar(select(RecordingMetadata)) is None
+    assert storage.calls == ["recording-1", "recording-1"]
+    assert storage.objects == set()
+    for forbidden in (*PII, *SECRETS):
+        assert forbidden.lower() not in str(first).lower()
+        assert forbidden.lower() not in str(second).lower()
+
+
+def test_stage_selection_cannot_skip_storage_or_anonymization_prerequisites():
+    assert resolve_stage_selection(None) == PURGE_STAGES
+    # A single stage is valid for resume, but a caller cannot request a
+    # non-contiguous run that skips a prerequisite stage.
+    assert resolve_stage_selection(["recording_objects"]) == ("recording_objects",)
+    with pytest.raises(ValueError):
+        resolve_stage_selection(["candidate_answers", "attempt_events"])
+    with pytest.raises(ValueError):
+        resolve_stage_selection(["candidate_answers", "recording_metadata"])
+    with pytest.raises(ValueError):
+        resolve_stage_selection(["recording_objects", "candidate_anonymization"])
+
+
+def test_retention_window_is_fixed_at_ninety_days():
+    assert DEFAULT_RETENTION_DAYS == 90
+    assert load_retention_days({}) == 90

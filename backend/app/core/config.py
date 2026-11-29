@@ -8,6 +8,13 @@ from pydantic import SecretStr
 DEFAULT_AGENT_SERVICE_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 
+# Engineering defaults, not approved product requirements: the PRD specifies
+# PNG/JPEG only but no numeric image limits. Change via environment settings.
+DEFAULT_QUESTION_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+DEFAULT_QUESTION_IMAGE_MAX_PIXELS = 20_000_000
+QUESTION_IMAGE_MAX_BYTES_ENV = "QUESTION_IMAGE_MAX_BYTES"
+QUESTION_IMAGE_MAX_PIXELS_ENV = "QUESTION_IMAGE_MAX_PIXELS"
+
 
 def load_agent_service_shared_secret(
     environ: Mapping[str, str] | None = None,
@@ -34,6 +41,37 @@ class Settings:
 
 
 settings = Settings()
+
+
+def _positive_setting(
+    environ: Mapping[str, str], name: str, default: int
+) -> int:
+    raw = environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        raise ValueError(f"{name} must be a positive integer") from None
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def load_question_image_limits(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[int, int]:
+    """Load bounded question-image limits from the supplied mapping."""
+
+    source = os.environ if environ is None else environ
+    return (
+        _positive_setting(
+            source, QUESTION_IMAGE_MAX_BYTES_ENV, DEFAULT_QUESTION_IMAGE_MAX_BYTES
+        ),
+        _positive_setting(
+            source, QUESTION_IMAGE_MAX_PIXELS_ENV, DEFAULT_QUESTION_IMAGE_MAX_PIXELS
+        ),
+    )
 
 
 def load_agent_service_timeouts(
