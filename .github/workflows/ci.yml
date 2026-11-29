@@ -52,7 +52,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt pytest httpx
+        run: python -m pip install -r requirements.txt pytest httpx PyYAML
 
       - name: Run tests
         env:

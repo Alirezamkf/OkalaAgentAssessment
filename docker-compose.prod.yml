@@ -32,6 +32,27 @@ services:
         condition: service_healthy
     networks: [okala]
 
+  retention-worker:
+    build: ./backend
+    command: ["python", "-m", "app.worker.retention_worker"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RETENTION_WORKER_ENABLED: ${RETENTION_WORKER_ENABLED:-false}
+      RETENTION_WORKER_POLL_INTERVAL_SECONDS: ${RETENTION_WORKER_POLL_INTERVAL_SECONDS:-60}
+      RETENTION_WORKER_BATCH_SIZE: ${RETENTION_WORKER_BATCH_SIZE:-10}
+      RETENTION_WORKER_LEASE_SECONDS: ${RETENTION_WORKER_LEASE_SECONDS:-300}
+      RETENTION_STORAGE_FACTORY: ${RETENTION_STORAGE_FACTORY:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-90}
+      RETENTION_PURGE_ENABLED: ${RETENTION_PURGE_ENABLED:-false}
+      RETENTION_POLICY_APPROVED: ${RETENTION_POLICY_APPROVED:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [okala]
+
   agent-service:
     build: ./agents/agent_service
     environment:
