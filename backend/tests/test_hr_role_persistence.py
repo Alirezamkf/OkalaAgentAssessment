@@ -9,6 +9,7 @@ from app.domain.hr_roles import HRRole as DomainHRRole
 from app.models.hr_user import HRUser
 from app.models.hr_user_role import HRRole, HRUserRole
 from app.services.hr_role_resolution import (
+    HRManagementAssignmentError,
     HRRoleInvalidError,
     HRRoleNotAssignedError,
     HRRoleResolutionError,
@@ -112,12 +113,45 @@ def test_role_table_uses_hr_user_id_as_primary_and_foreign_key():
 @pytest.mark.parametrize("role", [HRRole.HR, HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT])
 def test_each_approved_role_can_be_persisted_and_resolved(db, role):
     hr_user = make_hr(db)
-    assignment = assign_hr_role(db, hr_user.id, role)
+    if role is HRRole.HR_MANAGEMENT:
+        # HRManagement is provisioned only through the database/admin path.
+        db.add(HRUserRole(hr_user_id=hr_user.id, role=role))
+    else:
+        assign_hr_role(db, hr_user.id, role)
     db.commit()
 
-    assert assignment.role is role
     assert resolve_hr_role(db, hr_user.id) is role
     assert resolve_hr_role_for_user(db, hr_user) is role
+
+
+def test_assign_hr_role_refuses_hr_management(db):
+    hr_user = make_hr(db)
+    db.commit()
+    with pytest.raises(HRManagementAssignmentError):
+        assign_hr_role(db, hr_user.id, HRRole.HR_MANAGEMENT)
+    db.rollback()
+    with pytest.raises(HRRoleNotAssignedError):
+        resolve_hr_role(db, hr_user.id)
+
+
+def test_initial_hr_management_provisioning_through_database_path(db):
+    # Mirrors the documented administrative SQL path: insert the HRUser and its
+    # HRManagement assignment atomically, with no application endpoint involved.
+    db.add(
+        HRUser(
+            username="hr.management",
+            password_hash="precomputed-secure-hash",
+            first_name="Initial",
+            last_name="Management",
+            position="HR Management",
+        )
+    )
+    db.flush()
+    hr_user = db.query(HRUser).filter_by(username="hr.management").one()
+    db.add(HRUserRole(hr_user_id=hr_user.id, role=HRRole.HR_MANAGEMENT))
+    db.commit()
+
+    assert resolve_hr_role(db, hr_user.id) is HRRole.HR_MANAGEMENT
 
 
 def test_unsupported_role_value_is_rejected_by_database_constraint(db):
@@ -156,11 +190,11 @@ def test_cannot_persist_two_conflicting_roles_for_one_account(db):
 def test_assign_hr_role_updates_the_existing_assignment(db):
     hr_user = make_hr(db)
     assign_hr_role(db, hr_user.id, HRRole.HR)
-    assign_hr_role(db, hr_user.id, HRRole.HR_MANAGEMENT)
+    assign_hr_role(db, hr_user.id, HRRole.HR_ADMIN)
     db.commit()
 
     assert db.query(HRUserRole).count() == 1
-    assert resolve_hr_role(db, hr_user.id) is HRRole.HR_MANAGEMENT
+    assert resolve_hr_role(db, hr_user.id) is HRRole.HR_ADMIN
 
 
 def test_role_assignment_requires_an_existing_hr_user(db):
@@ -234,7 +268,7 @@ def test_role_assignment_rolls_back_with_the_caller_transaction(db):
     hr_user = make_hr(db)
     db.commit()
 
-    assign_hr_role(db, hr_user.id, HRRole.HR_MANAGEMENT)
+    assign_hr_role(db, hr_user.id, HRRole.HR_ADMIN)
     db.flush()
     assert db.query(HRUserRole).count() == 1
 

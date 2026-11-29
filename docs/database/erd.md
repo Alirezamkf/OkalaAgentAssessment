@@ -365,9 +365,28 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 
 HR roles are stored in `hr_user_roles`, not in `hr_users`, because the approved HRUser table has exactly seven columns and a role column is forbidden. The three approved values are `HR`, `HRAdmin`, and `HRManagement`. `hr_user_id` is both primary key and foreign key, so there is exactly one authoritative effective role per HR account and no competing role source.
 
-The backend resolves a role through `app.services.hr_role_resolution.resolve_hr_role`, which reads the persisted assignment for the account. It never accepts a role from a request body, query parameter, header, or client state. A missing assignment raises `HRRoleNotAssignedError`, an unknown account raises `HRUserNotFoundError`, and an unsupported stored value raises `HRRoleInvalidError`. There is no default role and no implicit `HR` fallback: resolution fails closed. `assign_hr_role` is the backend-only write path and rejects anything that is not an approved `HRRole` member.
+The backend resolves a role through `app.services.hr_role_resolution.resolve_hr_role`, which reads the persisted assignment for the account. It never accepts a role from a request body, query parameter, header, or client state. A missing assignment raises `HRRoleNotAssignedError`, an unknown account raises `HRUserNotFoundError`, and an unsupported stored value raises `HRRoleInvalidError`. There is no default role and no implicit `HR` fallback: resolution fails closed. `assign_hr_role` is the backend-only write path for ordinary `HR` and `HRAdmin` roles; it rejects client-supplied strings and refuses `HRManagement` with `HRManagementAssignmentError`.
 
-Initial `HRManagement` provisioning remains an outstanding acceptance criterion for issue #249. The repository has no approved password-hashing mechanism and no administrative provisioning procedure, and this issue does not add one. No public endpoint, application endpoint, or insecure script creates or promotes an HRManagement account. A separate approved issue must define secure password hashing and the administrative/database procedure that creates the HRUser and its HRManagement assignment atomically. Until then the initial HRManagement account cannot be provisioned by this codebase.
+Initial `HRManagement` provisioning is a database/administrative operation, not an application workflow. There is no endpoint, service function, or script that creates or promotes an HRManagement account. An administrator with direct database access inserts the `hr_users` row and its matching `hr_user_roles` row in one transaction after applying migrations. The password hash must be generated outside this codebase by an approved, secure password-hashing procedure and supplied as a bound parameter; no password, hash, or secret is stored in source control or written to logs. Reference procedure (PostgreSQL, run as an administrator with the hash supplied by the operator, never hardcoded):
+
+The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. The `:username`, `:password_hash`, `:first_name`, `:last_name`, and `:hr_user_id` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secret values in source control, shell history, or logs.
+
+```sql
+BEGIN;
+INSERT INTO hr_users
+    (username, password_hash, first_name, last_name, position, profile_image_reference)
+VALUES
+    (:username, :password_hash, :first_name, :last_name, :position, NULL)
+RETURNING id;
+
+-- Use the returned id as :hr_user_id in the same transaction.
+INSERT INTO hr_user_roles (hr_user_id, role)
+VALUES (:hr_user_id, 'HRManagement');
+
+COMMIT;
+```
+
+The primary key on `hr_user_roles.hr_user_id` prevents conflicting assignments, and the check constraint permits only the three approved roles. If either insert fails, roll back the transaction so no account is left without its authoritative role. This path is outside the application and is the only supported way to create or change HRManagement. Application-level code cannot reach this role through `assign_hr_role`, and issues #82 and #245 must not add a workflow that does so.
 
 Migration and rollback: revision `20261128_0700` follows `20261120_0710`. `upgrade()` creates only `hr_user_roles` with its primary key, foreign key, and check constraint. It does not alter `hr_users`, delete account data, or invent roles for existing accounts. `downgrade()` drops only `hr_user_roles`. Run migrations with `alembic upgrade head` and roll back one revision with `alembic downgrade 20261120_0710`. Focused tests verify upgrade and downgrade against an isolated SQLite database. The actual Alembic CLI upgrade and downgrade were also verified against a disposable PostgreSQL 18 database in a temporary container. No development or production database was used.
 

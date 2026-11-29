@@ -35,6 +35,10 @@ class HRUserNotFoundError(HRRoleResolutionError):
     """No HR account exists for the requested identifier."""
 
 
+class HRManagementAssignmentError(HRRoleResolutionError):
+    """HRManagement cannot be assigned through an application-level service."""
+
+
 def resolve_hr_role(db: Session, hr_user_id: int) -> HRRole:
     """Return the persisted role for an HR account, or fail closed.
 
@@ -70,11 +74,14 @@ def resolve_hr_role_for_user(db: Session, hr_user: HRUser) -> HRRole:
 def assign_hr_role(db: Session, hr_user_id: int, role: HRRole) -> HRUserRole:
     """Persist the single authoritative role for an HR account.
 
-    This is an internal, privileged backend operation. It must never be exposed
-    as an unrestricted public endpoint, and promotion to HRManagement requires
-    a separately approved administrative process (not implemented here). The
-    role must be an ``HRRole`` member; client-supplied strings are rejected here
-    so an unvalidated value can never reach the database.
+    This is an internal backend operation for ordinary HR roles only. It must
+    never be exposed as an unrestricted public endpoint. HRManagement is
+    excluded: the approved permission contract forbids any application workflow
+    from creating, assigning, or revoking that role. Initial HRManagement
+    provisioning is a database/administrative operation documented in
+    ``docs/database/erd.md``. The role must be an ``HRRole`` member;
+    client-supplied strings are rejected here so an unvalidated value can never
+    reach the database.
 
     Transaction ownership stays with the caller: this function flushes but does
     not commit, so account creation plus role assignment can be atomic. Two
@@ -84,6 +91,10 @@ def assign_hr_role(db: Session, hr_user_id: int, role: HRRole) -> HRUserRole:
 
     if not isinstance(role, HRRole):
         raise HRRoleInvalidError("Role must be an approved HR role")
+    if role is HRRole.HR_MANAGEMENT:
+        raise HRManagementAssignmentError(
+            "HRManagement can only be provisioned through the database/admin path"
+        )
 
     hr_user = db.get(HRUser, hr_user_id)
     if hr_user is None:
