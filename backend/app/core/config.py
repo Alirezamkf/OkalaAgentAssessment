@@ -8,6 +8,11 @@ from pydantic import SecretStr
 DEFAULT_AGENT_SERVICE_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 
+# Engineering default for opaque HR session lifetime. Not a product-approved
+# number; override with HR_SESSION_LIFETIME_SECONDS in deployment.
+DEFAULT_HR_SESSION_LIFETIME_SECONDS = 900
+HR_SESSION_LIFETIME_SECONDS_ENV = "HR_SESSION_LIFETIME_SECONDS"
+
 # Engineering defaults, not approved product requirements: the PRD specifies
 # PNG/JPEG only but no numeric image limits. Change via environment settings.
 DEFAULT_QUESTION_IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -56,6 +61,19 @@ def _positive_setting(
     if value <= 0:
         raise ValueError(f"{name} must be a positive integer")
     return value
+
+
+def load_hr_session_lifetime_seconds(
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    """Load a strictly positive HR session lifetime from the supplied mapping."""
+
+    source = os.environ if environ is None else environ
+    return _positive_setting(
+        source,
+        HR_SESSION_LIFETIME_SECONDS_ENV,
+        DEFAULT_HR_SESSION_LIFETIME_SECONDS,
+    )
 
 
 def load_question_image_limits(

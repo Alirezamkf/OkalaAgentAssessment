@@ -28,6 +28,7 @@ from app.models import (  # noqa: F401 - Register model tables in metadata
     ExamTemplateQuestionOption,
     HRUser,
     HRUserRole,
+    HRSession,
     RecordingMetadata,
 )
 
