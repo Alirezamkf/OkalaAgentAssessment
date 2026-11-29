@@ -409,8 +409,8 @@ HR authentication issues opaque, cryptographically random bearer tokens. Only th
 ## G. Schema Verification
 
 - PostgreSQL database name: `okala_assessment` as configured for Docker/local setup.
-- Latest Alembic revision in this branch: `20261128_0700_add_hr_user_roles.py` (`20261128_0700`). The development database's applied revision is environment-dependent.
+- Latest Alembic revision in this branch: `20261129_0800_add_hr_sessions.py` (`20261129_0800`). The development database's applied revision is environment-dependent.
 - Application tables: 18 (excluding `alembic_version`).
-- PostgreSQL migration verification: upgrade and downgrade were tested against a disposable PostgreSQL 18 container. The configured development database was not inspected or modified.
+- PostgreSQL migration verification: PostgreSQL 18 upgrade and downgrade have NOT been verified and remain a pre-merge verification item; PostgreSQL compatibility is not yet established. SQLite migration upgrade/downgrade tests passed. The configured development database was not inspected or modified.
 - `alembic_version` is a migration metadata table outside the application-table count.
 - The ERD reflects the ORM metadata and migration structure represented in this branch.
