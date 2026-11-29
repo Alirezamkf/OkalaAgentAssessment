@@ -388,7 +388,7 @@ COMMIT;
 
 The primary key on `hr_user_roles.hr_user_id` prevents conflicting assignments, and the check constraint permits only the three approved roles. If either insert fails, roll back the transaction so no account is left without its authoritative role. This path is outside the application and is the only supported way to create or change HRManagement. Application-level code cannot reach this role through `assign_hr_role`, and issues #82 and #245 must not add a workflow that does so.
 
-Migration and rollback: revision `20261128_0700` follows `20261120_0710`. `upgrade()` creates only `hr_user_roles` with its primary key, foreign key, and check constraint. It does not alter `hr_users`, delete account data, or invent roles for existing accounts. `downgrade()` drops only `hr_user_roles`. Run migrations with `alembic upgrade head` and roll back one revision with `alembic downgrade 20261120_0710`. Focused tests verify upgrade and downgrade against an isolated SQLite database (passed). Alembic CLI upgrade and downgrade verification against PostgreSQL 18 has not been performed and remains a pre-merge verification item; PostgreSQL compatibility is not established. No development or production database was used.
+Migration and rollback: revision `20261128_0700` follows `20261120_0710`. `upgrade()` creates only `hr_user_roles` with its primary key, foreign key, and check constraint. It does not alter `hr_users`, delete account data, or invent roles for existing accounts. `downgrade()` drops only `hr_user_roles`. Run migrations with `alembic upgrade head` and roll back one revision with `alembic downgrade 20261120_0710`. Focused tests verify upgrade and downgrade against an isolated SQLite database (passed). Alembic CLI upgrade, downgrade, and re-upgrade were also verified against a disposable PostgreSQL 18.7 container (no persistent volumes; storage on tmpfs), ending at revision `20261129_0800`; the resulting schema had the expected columns, constraints, indexes, and timezone-aware timestamps. No development or production database was accessed or modified.
 
 ## E2. HR Login Sessions (Issue #82)
 
@@ -411,6 +411,6 @@ HR authentication issues opaque, cryptographically random bearer tokens. Only th
 - PostgreSQL database name: `okala_assessment` as configured for Docker/local setup.
 - Latest Alembic revision in this branch: `20261129_0800_add_hr_sessions.py` (`20261129_0800`). The development database's applied revision is environment-dependent.
 - Application tables: 18 (excluding `alembic_version`).
-- PostgreSQL migration verification: PostgreSQL 18 upgrade and downgrade have NOT been verified and remain a pre-merge verification item; PostgreSQL compatibility is not yet established. SQLite migration upgrade/downgrade tests passed. The configured development database was not inspected or modified.
+- PostgreSQL migration verification: Alembic upgrade, downgrade, and re-upgrade were verified against a disposable PostgreSQL 18.7 container with no persistent volumes (tmpfs storage); final revision `20261129_0800`. SQLite migration upgrade/downgrade tests also passed. The configured development and production databases were not accessed or modified.
 - `alembic_version` is a migration metadata table outside the application-table count.
 - The ERD reflects the ORM metadata and migration structure represented in this branch.
