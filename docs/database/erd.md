@@ -407,6 +407,12 @@ VALUES (:username, :password_hash, :display_name, NULL);
 
 Administrators must first confirm the username does not exist in `hr_users`; the provisioning service enforces the same check. Technical Team sessions use `technical_sessions`, which mirrors the Issue #82 mechanism: an opaque token is generated server-side, only its SHA-256 digest is stored (unique), and validation uses a constant-time comparison and fails closed for missing, malformed, unknown, expired, or revoked sessions. A token from `hr_sessions` cannot resolve to a Technical identity and a token from `technical_sessions` cannot resolve to an HR identity. Migration revision `20261129_0900` follows `20261129_0800`, creates only `technical_users` and `technical_sessions`, and does not alter `hr_users`, `hr_user_roles`, or `hr_sessions`; downgrade drops only those two tables.
 
+## E4. Shared Staff Login Endpoint (Issue #83)
+
+`POST /api/v1/auth/staff-login` is the single backend login endpoint for locally provisioned HR and Technical Support accounts. It accepts only the Issue #81 `StaffLoginRequest` (username, password, and login context); identity type and role are never client-supplied. The service resolves the username from trusted database state: if an HR account owns it, authentication delegates only to the Issue #82 HR service with no fallback to Technical Support; otherwise it delegates to the Issue #250 Technical Support service, which itself rejects cross-store collisions. Authentication failures and context rejections all return the same generic 401, and a rejected login never leaves a session behind.
+
+`login_context` is a routing hint, not an authorization grant. `HR_PORTAL` admits both staff identity types. `HR_MANAGEMENT_PORTAL` admits only HR accounts whose authoritative persisted role is `HRAdmin` or `HRManagement` (the approved product-owner role matrix, Issue #245); ordinary HR and all Technical Support accounts are rejected. The endpoint does not implement HR management operations, account provisioning, Candidate authentication, or any frontend behavior. HR and Technical Support sessions remain in their separate tables and cannot authenticate as each other.
+
 ## F. Design Notes
 
 - Template questions and options are copied into independent Exam snapshot tables.

@@ -815,6 +815,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert paths == {
         ENDPOINT,
         "/api/v1/health",
+        # Issue #83: one shared staff login endpoint; no registration or HR ops.
+        "/api/v1/auth/staff-login",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",

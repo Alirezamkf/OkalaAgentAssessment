@@ -90,8 +90,8 @@ def test_login_context_documentation_matches_the_product_entry_rules():
     assert "HR, HRAdmin, HRManagement, and Technical Support" in normalized
     assert "Technical Support" in normalized
     assert "HR Management button" in documentation
-    assert "whose trusted backend role is HRManagement" in documentation
-    assert "HRAdmin is not sufficient" in documentation
+    assert "trusted backend role is HRAdmin or HRManagement" in documentation
+    assert "Ordinary HR and Technical Support" in documentation
     assert "same username/password form" in documentation
     assert "same backend" in documentation
     assert "never grants access by itself" in documentation

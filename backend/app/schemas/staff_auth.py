@@ -74,8 +74,10 @@ class StaffLoginContext(str, Enum):
 
     * ``HR_PORTAL``: the first-page HR Login button. Permits HR, HRAdmin,
       HRManagement, and Technical Support accounts.
-    * ``HR_MANAGEMENT_PORTAL``: the HR Management button. Permits only accounts
-      whose trusted backend role is HRManagement; HRAdmin is not sufficient.
+    * ``HR_MANAGEMENT_PORTAL``: the HR Management button. Permits HR accounts
+      whose trusted backend role is HRAdmin or HRManagement, per the approved
+      product-owner role matrix (Issue #245). Ordinary HR and Technical Support
+      are not admitted.
 
     Both contexts use the same username/password form and the same backend
     authentication mechanism. The context only selects which account set is
