@@ -272,7 +272,7 @@ Stores one answer per Attempt and ExamQuestion. It links the selected option to 
 Stores only positive consent acceptance timestamp for an Invitation. Existence means consent was accepted. `exam_invitation_id` is unique.
 
 ### `attempt_events`
-Stores server-timestamped Attempt activity. `duration_seconds` is nullable and non-negative if present. `event_metadata` is JSONB and defaults to `{}`.
+Stores server-timestamped Attempt activity. `duration_seconds` is nullable and non-negative if present. `event_metadata` is JSONB and defaults to `{}`. `event_type` is a strict native PostgreSQL enum with exactly 12 approved values: `TabHidden`, `CameraStopped`, `ScreenShareStopped`, `CopyAttempt`, `PasteAttempt`, `Reentered`, `ConcurrentSessionBlocked`, `Idle`, `NetworkDisconnected`, `NetworkRestored`, `RecordingGap`, and `TabVisible`. The approved PRD lists 11 event types; `TabVisible` (document becoming visible again) is an explicit product-owner refinement in Issue #18 and is distinct from both `TabHidden` and `Reentered`. Migration revision `20261201_0000` follows `20261130_1000` and adds the `TabVisible` value to the existing `attempt_event_type` enum with `ALTER TYPE ... ADD VALUE IF NOT EXISTS`; it is dialect-guarded so SQLite runs skip it. Downgrade is intentionally a no-op because PostgreSQL cannot safely remove a single enum value: the value remains, and re-upgrade is idempotent and succeeds. No table, type, or data is dropped.
 
 ### `recording_metadata`
 Stores final provider-independent metadata for webcam and screen recordings. `(attempt_id, source)` is unique, with source constrained to `webcam` or `screen`.
@@ -453,8 +453,9 @@ The HR management API surface is limited to `POST /api/v1/hr/accounts`, `POST /a
 ## G. Schema Verification
 
 - PostgreSQL database name: `okala_assessment` as configured for Docker/local setup.
-- Latest Alembic revision in this branch: `20261130_1000_add_staff_username_reservations.py` (`20261130_1000`). The development database's applied revision is environment-dependent.
+- Latest Alembic revision in this branch: `20261201_0000_add_tab_visible_event.py` (`20261201_0000`). The development database's applied revision is environment-dependent.
 - Application tables: 19 (excluding `alembic_version`).
 - PostgreSQL migration verification: Alembic upgrade to head, downgrade to `20261129_0900`, and re-upgrade to `20261130_1000` were verified against a disposable PostgreSQL 18.7 container with no persistent volumes (tmpfs storage). The final schema had the expected reservation columns, named unique constraint, and unchanged seven-column `hr_users`. SQLite migration upgrade/downgrade tests and real concurrent cross-role provisioning tests also passed. The configured development and production databases were not accessed or modified.
+- Issue #18 PostgreSQL verification: against a separate disposable PostgreSQL 18.7 container (tmpfs, no persistent volumes), `alembic upgrade head` applied `20261201_0000` and the native `attempt_event_type` enum contained all 12 approved values including `TabVisible`; a `TabVisible` row was persisted and an arbitrary event string was rejected by the native type. Downgrade to `20261130_1000` left the enum value and existing row intact, and re-upgrade succeeded idempotently. No development or production database was accessed.
 - `alembic_version` is a migration metadata table outside the application-table count.
 - The ERD reflects the ORM metadata and migration structure represented in this branch.
