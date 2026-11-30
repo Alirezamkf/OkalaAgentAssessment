@@ -201,14 +201,20 @@ def test_postgres_sequence_advances_after_populated_backfill():
 
     from sqlalchemy.orm import Session
 
-    from app.models.hr_user import HRUser
     from app.services.staff_username import reserve_staff_username
 
     engine = create_engine(POSTGRES_URL)
     with engine.begin() as connection:
         if "staff_username_reservations" in inspect(connection).get_table_names():
             connection.execute(text("DROP TABLE staff_username_reservations"))
-        for table in ("technical_users", "hr_user_roles", "hr_sessions", "hr_users"):
+        # Delete dependants before their parents so foreign keys stay satisfied.
+        for table in (
+            "technical_sessions",
+            "technical_users",
+            "hr_user_roles",
+            "hr_sessions",
+            "hr_users",
+        ):
             connection.execute(text(f"DELETE FROM {table}"))
         connection.execute(
             text(
