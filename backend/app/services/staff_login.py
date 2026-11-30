@@ -38,11 +38,13 @@ def _unauthorized() -> HRAuthenticationError:
 
 
 def _context_allows(request: StaffLoginRequest) -> bool:
-    """Check the requested portal context before any session is issued.
+    """Report whether a context is admitted without a persisted-role check.
 
-    ``login_context`` is a routing hint, never a grant. The management context
-    is checked against the authoritative persisted role before delegating to
-    the #82 service, so a rejected login cannot leave a session behind.
+    ``login_context`` is a routing hint, never a grant. ``HR_PORTAL`` is
+    admitted for every authenticated staff identity. ``HR_MANAGEMENT_PORTAL``
+    is not admitted here: the caller enforces it after authentication by
+    resolving the persisted HR role, so role data is never read for a request
+    that has not authenticated.
     """
 
     if request.login_context is StaffLoginContext.HR_PORTAL:
@@ -92,9 +94,10 @@ def authenticate_staff(
         raise _unauthorized() from None
 
     if not _context_allows(request):
-        # Context is checked only after credentials succeed so role data is
-        # never consulted for an unauthenticated request. Discard the newly
-        # issued session: a rejected login must not leave one behind.
+        # The authentication service has already issued a session. Context is
+        # checked only after credentials succeed so role data is never consulted
+        # for an unauthenticated request. If the identity is not an authorized
+        # HR management account, roll back to discard the issued session.
         hr_user = (
             db.get(HRUser, hr_user_id)
             if response.identity.identity_type is StaffIdentityType.HR
