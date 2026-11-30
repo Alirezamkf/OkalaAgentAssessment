@@ -815,8 +815,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert paths == {
         ENDPOINT,
         "/api/v1/health",
-        # Issue #83: one shared staff login endpoint; no registration or HR ops.
+        # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
+        # Issue #245: authenticated HR management routes only; no assessment data.
+        "/api/v1/hr/accounts",
+        "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
+        "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
@@ -826,7 +830,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/docs/oauth2-redirect",
         "/redoc",
     }
-    for forbidden in ("retention", "purge", "export", "attempts", "hr", "recording"):
+    # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
+    # management routes above. The sensitive assessment fragments remain banned.
+    for forbidden in ("retention", "purge", "export", "attempts", "recording"):
         assert not any(forbidden in path.lower() for path in paths)
 
 
