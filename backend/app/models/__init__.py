@@ -20,6 +20,7 @@ from app.models.hr_session import HRSession
 from app.models.hr_user import HRUser
 from app.models.hr_user_role import HRUserRole
 from app.models.recording_metadata import RecordingMetadata
+from app.models.staff_username_reservation import StaffUsernameReservation
 from app.models.technical_session import TechnicalSession
 from app.models.technical_user import TechnicalUser
 
@@ -52,4 +53,5 @@ __all__ = [
     "RecordingMetadata",
     "TechnicalUser",
     "TechnicalSession",
+    "StaffUsernameReservation",
 ]

@@ -24,6 +24,10 @@ from app.schemas.staff_auth import (
     TechnicalSupportStaffIdentity,
 )
 from app.services.hr_session import HRAuthenticationError
+from app.services.staff_username import (
+    StaffUsernameConflictError,
+    reserve_staff_username,
+)
 from app.services.technical_session import issue_session
 
 
@@ -57,8 +61,9 @@ def provision_technical_user(
 
     This is an internal backend function for an approved provisioning procedure;
     it is not exposed as an API route. It stores only an Argon2id hash and
-    rejects any username that collides with an HR account so identities can
-    never be confused. The caller owns the transaction (flush, no commit).
+    claims the username in the shared reservation table in the same transaction,
+    so identities can never be confused even under concurrent provisioning. The
+    caller owns the transaction (flush, no commit).
     """
 
     username = username.strip()
@@ -83,7 +88,23 @@ def provision_technical_user(
         profile_image_reference=profile_image_reference,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except Exception:
+        db.rollback()
+        raise
+
+    try:
+        reserve_staff_username(
+            db, username=username, owner="TECHNICAL_SUPPORT", technical_user_id=user.id
+        )
+    except StaffUsernameConflictError as exc:
+        # The reservation is the cross-store authority. Roll back the account
+        # so a failed claim never leaves an unreserved Technical account.
+        db.rollback()
+        raise TechnicalUsernameConflictError(
+            "username is reserved by an HR account"
+        ) from exc
     return user
 
 

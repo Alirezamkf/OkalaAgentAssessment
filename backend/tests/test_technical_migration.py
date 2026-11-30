@@ -73,7 +73,7 @@ def test_migration_chain_has_one_head_after_technical_revision():
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261129_0900"]
+    assert scripts.get_heads() == ["20261130_1000"]
     revision = scripts.get_revision("20261129_0900")
     assert revision.down_revision == "20261129_0800"
 
