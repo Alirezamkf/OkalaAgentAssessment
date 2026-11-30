@@ -28,10 +28,16 @@ class AttemptEventType(str, Enum):
     NETWORK_DISCONNECTED = "NetworkDisconnected"
     NETWORK_RESTORED = "NetworkRestored"
     RECORDING_GAP = "RecordingGap"
+    TAB_VISIBLE = "TabVisible"
 
 
 class AttemptEvent(Base):
-    """Extensible event record associated with one assessment attempt."""
+    """Event record associated with one assessment attempt.
+
+    The approved event contract has 12 values: the 11 types listed in the
+    approved PRD plus ``TabVisible``, an explicit product-owner refinement in
+    Issue #18. ``TabVisible`` is distinct from ``TabHidden`` and ``Reentered``.
+    """
 
     __tablename__ = "attempt_events"
     __table_args__ = (
@@ -49,7 +55,7 @@ class AttemptEvent(Base):
         ForeignKey("assessment_attempts.id"),
         nullable=False,
     )
-    # PostgreSQL-native Enum keeps event_type restricted to the approved 11 values.
+    # PostgreSQL-native Enum keeps event_type restricted to the 12 approved values.
     event_type: Mapped[AttemptEventType] = mapped_column(
         SAEnum(
             AttemptEventType,

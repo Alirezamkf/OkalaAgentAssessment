@@ -65,7 +65,7 @@ def test_migration_chain_has_one_head_after_role_revision():
     # Later issues add session, technical, and username-reservation revisions
     # after the role revision; the chain still has one head, and the role
     # revision keeps its original parent.
-    assert scripts.get_heads() == ["20261130_1000"]
+    assert scripts.get_heads() == ["20261201_0000"]
     revision = scripts.get_revision("20261128_0700")
     assert revision.down_revision == "20261120_0710"
     session_revision = scripts.get_revision("20261129_0800")

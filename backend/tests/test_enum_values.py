@@ -68,6 +68,8 @@ def test_initial_status_server_defaults_match_enum_values() -> None:
 
 
 def test_attempt_event_type_uses_all_approved_values() -> None:
+    # 11 values come from the approved PRD; TabVisible is an explicit
+    # product-owner refinement in Issue #18.
     expected = [
         "TabHidden",
         "CameraStopped",
@@ -80,8 +82,18 @@ def test_attempt_event_type_uses_all_approved_values() -> None:
         "NetworkDisconnected",
         "NetworkRestored",
         "RecordingGap",
+        "TabVisible",
     ]
     assert list(AttemptEventType._value2member_map_) == expected
     assert AttemptEvent.__table__.c.event_type.type.enums == expected
     assert AttemptEventType.RECORDING_GAP.value == "RecordingGap"
     assert AttemptEventType.RECORDING_GAP.name == "RECORDING_GAP"
+
+
+def test_tab_visible_is_distinct_from_tab_hidden_and_reentered() -> None:
+    assert AttemptEventType.TAB_VISIBLE.value == "TabVisible"
+    assert AttemptEventType.TAB_HIDDEN.value == "TabHidden"
+    assert AttemptEventType.REENTERED.value == "Reentered"
+    assert AttemptEventType.TAB_VISIBLE is not AttemptEventType.TAB_HIDDEN
+    assert AttemptEventType.TAB_VISIBLE is not AttemptEventType.REENTERED
+    assert len({AttemptEventType.TAB_VISIBLE, AttemptEventType.TAB_HIDDEN, AttemptEventType.REENTERED}) == 3
