@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.v1.auth import router as auth_router
 from app.api.v1.candidates import router as candidates_router
 from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
@@ -17,6 +18,7 @@ app.add_middleware(
 app.add_middleware(CorrelationIdMiddleware)
 
 
+app.include_router(auth_router)
 app.include_router(candidates_router)
 app.include_router(technical_router)
 
