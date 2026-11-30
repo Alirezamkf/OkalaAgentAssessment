@@ -20,6 +20,8 @@ from app.models.hr_session import HRSession
 from app.models.hr_user import HRUser
 from app.models.hr_user_role import HRUserRole
 from app.models.recording_metadata import RecordingMetadata
+from app.models.technical_session import TechnicalSession
+from app.models.technical_user import TechnicalUser
 
 __all__ = [
     "Candidate",
@@ -48,4 +50,6 @@ __all__ = [
     "ExamTemplateQuestionOption",
     "InvitationStatus",
     "RecordingMetadata",
+    "TechnicalUser",
+    "TechnicalSession",
 ]

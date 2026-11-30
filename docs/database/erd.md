@@ -394,6 +394,19 @@ Migration and rollback: revision `20261128_0700` follows `20261120_0710`. `upgra
 
 HR authentication issues opaque, cryptographically random bearer tokens. Only the SHA-256 digest is stored in `hr_sessions.token_digest` (unique); the raw token is returned once in the #81 login response and is never persisted or logged. Each session references `hr_users.id`, records timezone-aware `issued_at` and `expires_at`, and supports revocation through nullable `revoked_at`. Validation resolves the authoritative role through the #249 resolver and fails closed for missing, malformed, unknown, expired, revoked, or role-less sessions. Session lifetime is configured by `HR_SESSION_LIFETIME_SECONDS` (positive integer, default 900). `hr_users` is unchanged. Migration revision `20261129_0800` follows `20261128_0700`, creates only `hr_sessions` with its unique digest constraint and user index, and downgrade drops only that table.
 
+## E3. Technical Team Accounts and Sessions (Issue #250)
+
+Technical Team accounts are stored in `technical_users`, a table entirely separate from `hr_users`. Technical Team is not an HR role: it is never written to `hr_user_roles`, and the three-column HR role set (`HR`, `HRAdmin`, `HRManagement`) is unchanged. Only an Argon2id password hash is stored; no plaintext password is persisted. `username` is unique and non-null. Accounts are created only by the internal administrative function `app.services.technical_authentication.provision_technical_user`, which is not exposed as an API route; there is no public registration endpoint. It rejects any username already present in `hr_users` with `TechnicalUsernameConflictError`, so an identifier is never silently authenticated under the wrong identity. Login resolves the identity from this table only and returns the #81 `TechnicalSupportStaffIdentity`; it never accepts an identity or role from the client, and `login_context` is a routing hint only.
+
+The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. Initial Technical Team accounts may be provisioned administratively with a direct database insert after migrations, using the same Argon2id encoded-hash format required for HR accounts. The `:username`, `:password_hash`, and `:display_name` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secrets in source control, shell history, or logs. The hash must be generated outside this codebase by an approved secure procedure and supplied as a bound parameter.
+
+```sql
+INSERT INTO technical_users (username, password_hash, display_name, profile_image_reference)
+VALUES (:username, :password_hash, :display_name, NULL);
+```
+
+Administrators must first confirm the username does not exist in `hr_users`; the provisioning service enforces the same check. Technical Team sessions use `technical_sessions`, which mirrors the Issue #82 mechanism: an opaque token is generated server-side, only its SHA-256 digest is stored (unique), and validation uses a constant-time comparison and fails closed for missing, malformed, unknown, expired, or revoked sessions. A token from `hr_sessions` cannot resolve to a Technical identity and a token from `technical_sessions` cannot resolve to an HR identity. Migration revision `20261129_0900` follows `20261129_0800`, creates only `technical_users` and `technical_sessions`, and does not alter `hr_users`, `hr_user_roles`, or `hr_sessions`; downgrade drops only those two tables.
+
 ## F. Design Notes
 
 - Template questions and options are copied into independent Exam snapshot tables.

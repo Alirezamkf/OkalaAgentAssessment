@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.candidates import router as candidates_router
+from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.config import settings
 
@@ -17,6 +18,7 @@ app.add_middleware(CorrelationIdMiddleware)
 
 
 app.include_router(candidates_router)
+app.include_router(technical_router)
 
 
 @app.get("/api/v1/health")
