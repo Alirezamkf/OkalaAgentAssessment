@@ -30,6 +30,8 @@ from app.models import (  # noqa: F401 - Register model tables in metadata
     HRUserRole,
     HRSession,
     RecordingMetadata,
+    TechnicalSession,
+    TechnicalUser,
 )
 
 
