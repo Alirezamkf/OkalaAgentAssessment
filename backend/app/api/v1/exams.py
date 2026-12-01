@@ -42,6 +42,9 @@ work. Every failure path rolls back explicitly:
 * ``IntegrityError`` and any other ``SQLAlchemyError`` are rolled back here too.
   A second rollback after the service already rolled back is a harmless no-op,
   and it guarantees the session is not left holding a partially flushed exam.
+* Any other exception is rolled back and then re-raised unchanged. It is never
+  translated into a response, so an unexpected defect is not disguised as a
+  client error and its details are not echoed to the caller.
 
 Error responses are fixed strings. No exception text, SQL, constraint name,
 internal path, or stack trace reaches the client, and a database constraint
@@ -124,5 +127,13 @@ def create_exam_route(
         # so the rollback discards any partially persisted exam.
         db.rollback()
         raise _creation_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially persisted exam or a session holding a failed unit of work.
+        db.rollback()
+        raise
 
     return ExamResponse.model_validate(exam)

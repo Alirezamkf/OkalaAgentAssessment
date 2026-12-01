@@ -648,6 +648,43 @@ def test_constraint_failure_is_not_reported_as_a_validation_error(
     assert response.status_code == 500
 
 
+def test_unexpected_exception_rolls_back_and_propagates(client, db, monkeypatch) -> None:
+    """An unexpected failure is rolled back and re-raised, never translated.
+
+    The route maps only the two failures it understands. Anything else is a
+    defect, so the original exception must reach the caller unchanged rather
+    than being turned into an HTTP response, and the session must not be left
+    holding a failed unit of work.
+    """
+
+    _, headers = hr_actor(db)
+    rollbacks: list[int] = []
+
+    class UnexpectedServiceFailure(RuntimeError):
+        """A failure the route has no mapping for."""
+
+    def raise_unexpected(*_args, **_kwargs):
+        raise UnexpectedServiceFailure("service exploded")
+
+    real_rollback = db.rollback
+
+    def record_rollback() -> None:
+        rollbacks.append(1)
+        real_rollback()
+
+    monkeypatch.setattr(exams_module, "create_exam", raise_unexpected)
+    monkeypatch.setattr(db, "rollback", record_rollback)
+
+    # The exception propagates out of the request instead of becoming a 4xx/5xx
+    # response, and it is the same exception object the service raised.
+    with pytest.raises(UnexpectedServiceFailure) as raised:
+        client.post(URL, json=payload(), headers=headers)
+
+    assert str(raised.value) == "service exploded"
+    assert rollbacks, "the unexpected-exception path must roll back the session"
+    assert exam_count(db) == 0
+
+
 def test_route_commits_a_successful_creation(client, db, monkeypatch) -> None:
     """The route owns the commit, and it commits exactly once.
 
