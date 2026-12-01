@@ -418,6 +418,64 @@ def test_result_rejects_an_empty_state():
         AttemptStatusCounts(state="empty", status_counts=entries)
 
 
+def test_result_rejects_a_list_of_valid_counts():
+    # A list would let a caller mutate the report after construction, so it is
+    # rejected rather than silently converted to a tuple.
+    entries = [AttemptStatusCount(status, 0) for status in AttemptStatus]
+
+    with pytest.raises(ValueError, match="must be a tuple"):
+        AttemptStatusCounts(state=AVAILABLE_STATE, status_counts=entries)
+
+
+def test_result_rejects_a_tuple_holding_a_foreign_element():
+    entries = list(AttemptStatusCount(status, 0) for status in AttemptStatus)
+    entries[3] = (AttemptStatus.TIMED_OUT, 0)
+
+    with pytest.raises(ValueError, match="only AttemptStatusCount"):
+        AttemptStatusCounts(state=AVAILABLE_STATE, status_counts=tuple(entries))
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [None, "Submitted", 0, {"status": "Submitted", "count": 0}],
+    ids=["None", "str", "int", "dict"],
+)
+def test_result_rejects_any_non_count_element(foreign):
+    entries = [AttemptStatusCount(status, 0) for status in AttemptStatus]
+    entries[0] = foreign
+
+    with pytest.raises(ValueError, match="only AttemptStatusCount"):
+        AttemptStatusCounts(state=AVAILABLE_STATE, status_counts=tuple(entries))
+
+
+def test_result_accepts_a_valid_tuple():
+    entries = tuple(AttemptStatusCount(status, 0) for status in AttemptStatus)
+
+    result = AttemptStatusCounts(state=AVAILABLE_STATE, status_counts=entries)
+
+    assert result.status_counts is entries
+    assert isinstance(result.status_counts, tuple)
+    assert len(result.status_counts) == 6
+
+
+def test_loader_returns_a_six_entry_immutable_result(session):
+    _seed(session, [AttemptStatus.SUBMITTED, AttemptStatus.CANCELLED])
+
+    result = load_attempt_status_counts(session)
+
+    assert isinstance(result.status_counts, tuple)
+    assert len(result.status_counts) == 6
+    assert all(isinstance(item, AttemptStatusCount) for item in result.status_counts)
+    assert [item.status.value for item in result.status_counts] == PRD_ORDER
+    assert _counts(result)["Submitted"] == 1
+    assert _counts(result)["Cancelled"] == 1
+    # Frozen dataclass plus a tuple: the report cannot be rewritten in place.
+    with pytest.raises(Exception):
+        result.status_counts = ()
+    with pytest.raises(AttributeError):
+        result.status_counts[0].count = 99
+
+
 @pytest.mark.parametrize("count", [-1, 1.0, "1", None, True])
 def test_count_rejects_a_non_integer_or_negative_value(count):
     with pytest.raises(ValueError):

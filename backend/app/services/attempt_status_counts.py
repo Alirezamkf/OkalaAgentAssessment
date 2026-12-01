@@ -120,8 +120,17 @@ class AttemptStatusCounts:
     def __post_init__(self) -> None:
         if self.state != AVAILABLE_STATE:
             raise ValueError("the status report is always an available result")
+        # A tuple is required, not merely a sequence. A mutable list would let a
+        # caller rewrite the report after construction and break the invariants
+        # below, so it is rejected rather than silently converted: converting
+        # would hide a caller that meant to keep a mutable handle on the result.
+        if not isinstance(self.status_counts, tuple):
+            raise ValueError("status_counts must be a tuple of AttemptStatusCount")
         if len(self.status_counts) != len(AttemptStatus):
             raise ValueError("status_counts must contain each approved status once")
+        for item in self.status_counts:
+            if not isinstance(item, AttemptStatusCount):
+                raise ValueError("status_counts must contain only AttemptStatusCount")
         if tuple(item.status for item in self.status_counts) != tuple(AttemptStatus):
             raise ValueError("status_counts must list every approved status in order")
 
