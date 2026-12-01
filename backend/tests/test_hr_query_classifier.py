@@ -375,10 +375,89 @@ def test_result_does_not_retain_the_original_query():
     result = classify_hr_query(query)
 
     field_names = {field.name for field in fields(result)}
-    assert field_names == {"outcome", "category"}
+    assert field_names == {"outcome", "category", "message"}
 
     for field in fields(result):
         assert query not in repr(getattr(result, field.name))
+
+
+def test_result_does_not_retain_the_query_for_any_outcome():
+    # The message field must not become a back door for the query text.
+    for query in [
+        "تعداد تلاش‌ها به تفکیک وضعیت",  # supported
+        "آیا داوطلب تقلب کرده است؟",  # unsupported
+        "میانگین نمره آزمون و ضبط ناقص",  # ambiguous
+    ]:
+        result = classify_hr_query(query)
+        for field in fields(result):
+            assert query not in repr(getattr(result, field.name))
+
+
+# ---------------------------------------------------------------------------
+# The unsupported message travels with the result
+# ---------------------------------------------------------------------------
+
+
+def test_unsupported_result_carries_the_exact_approved_message():
+    result = classify_hr_query("آیا داوطلب تقلب کرده است؟")
+
+    assert result.outcome is ClassificationOutcome.UNSUPPORTED
+    assert result.category is None
+    assert result.message == "خارج از گزارش\u200cهای پشتیبانی\u200cشده"
+    assert result.message == UNSUPPORTED_QUERY_MESSAGE
+
+
+def test_unsupported_message_on_the_result_uses_zwnj():
+    message = classify_hr_query("سلام").message
+
+    assert message is not None
+    assert "\u200c" in message
+    assert message != "خارج از گزارش های پشتیبانی شده"
+
+
+@pytest.mark.parametrize("query", ["", "   ", "\u200c", "تعداد تلاش‌ها"])
+def test_every_unsupported_path_carries_the_message(query):
+    result = classify_hr_query(query)
+
+    assert result.outcome is ClassificationOutcome.UNSUPPORTED
+    assert result.message == UNSUPPORTED_QUERY_MESSAGE
+
+
+def test_supported_result_carries_no_message():
+    result = classify_hr_query("ضبط ناقص")
+
+    assert result.outcome is ClassificationOutcome.SUPPORTED
+    assert result.category is RECORDING
+    assert result.message is None
+
+
+def test_ambiguous_result_carries_no_message():
+    result = classify_hr_query("میانگین نمره آزمون و ضبط ناقص")
+
+    assert result.outcome is ClassificationOutcome.AMBIGUOUS
+    assert result.category is None
+    assert result.message is None
+
+
+def test_supported_result_rejects_a_message():
+    with pytest.raises(ValueError):
+        ClassificationResult(
+            ClassificationOutcome.SUPPORTED, COUNTS, UNSUPPORTED_QUERY_MESSAGE
+        )
+
+
+def test_ambiguous_result_rejects_a_message():
+    with pytest.raises(ValueError):
+        ClassificationResult(
+            ClassificationOutcome.AMBIGUOUS, None, UNSUPPORTED_QUERY_MESSAGE
+        )
+
+
+@pytest.mark.parametrize("message", [None, "", "خارج از گزارش های پشتیبانی شده"])
+def test_unsupported_result_rejects_anything_but_the_approved_message(message):
+    # A plain-space variant is a different string and must not be accepted.
+    with pytest.raises(ValueError):
+        ClassificationResult(ClassificationOutcome.UNSUPPORTED, None, message)
 
 
 def test_supported_result_requires_a_category():

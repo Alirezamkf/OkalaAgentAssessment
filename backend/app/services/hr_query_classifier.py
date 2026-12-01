@@ -26,7 +26,7 @@ Three outcomes
 ``unsupported``
     No category matched. The result carries no category and the approved
     Persian message, so the caller can announce that the question is outside
-    the supported reports.
+    the supported reports without reaching for a constant of its own.
 ``ambiguous``
     More than one category matched. The result carries no category: the query
     honestly fits several approved reports, and silently picking one would
@@ -87,17 +87,37 @@ class ClassificationResult:
     ``category`` is set only for ``supported``. An ``unsupported`` or
     ``ambiguous`` result carries no category, and the invariant is enforced on
     construction so no caller can read a category that was never decided.
+
+    ``message`` carries the approved Persian announcement for ``unsupported``
+    and is ``None`` otherwise. A caller therefore never has to reach for a
+    module constant to explain an unsupported query: the answer travels with the
+    result it belongs to.
     """
 
     outcome: ClassificationOutcome
     category: ReportingCategory | None = None
+    message: str | None = None
 
     def __post_init__(self) -> None:
         if self.outcome is ClassificationOutcome.SUPPORTED:
             if self.category is None:
                 raise ValueError("a supported result requires exactly one category")
-        elif self.category is not None:
+            if self.message is not None:
+                raise ValueError("a supported result carries no message")
+            return
+
+        if self.category is not None:
             raise ValueError("only a supported result may carry a category")
+
+        if self.outcome is ClassificationOutcome.UNSUPPORTED:
+            if self.message != UNSUPPORTED_QUERY_MESSAGE:
+                raise ValueError(
+                    "an unsupported result must carry the approved message"
+                )
+            return
+
+        if self.message is not None:
+            raise ValueError("an ambiguous result carries no message")
 
 
 # ---------------------------------------------------------------------------
@@ -267,5 +287,7 @@ def classify_hr_query(query: str) -> ClassificationResult:
         (category,) = matched
         return ClassificationResult(ClassificationOutcome.SUPPORTED, category)
     if not matched:
-        return ClassificationResult(ClassificationOutcome.UNSUPPORTED)
+        return ClassificationResult(
+            ClassificationOutcome.UNSUPPORTED, message=UNSUPPORTED_QUERY_MESSAGE
+        )
     return ClassificationResult(ClassificationOutcome.AMBIGUOUS)
