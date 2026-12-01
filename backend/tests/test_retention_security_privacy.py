@@ -810,7 +810,7 @@ def test_anonymize_candidate_preserves_primary_key(db_engine):
 
 
 def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
-    """The deployed route table has no retention, HR attempt, or export surface."""
+    """The deployed route table has no retention, export, or recording surface."""
     paths = {route.path for route in app.routes}
     assert paths == {
         ENDPOINT,
@@ -821,6 +821,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts",
         "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
+        # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
+        # summary of an attempt's event types, server start times, and durations
+        # only: no recording, question, answer, key, or candidate identity.
+        "/api/v1/hr/attempts/{attempt_id}/event-summary",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
@@ -832,8 +836,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     }
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
     # management routes above. The sensitive assessment fragments remain banned.
-    for forbidden in ("retention", "purge", "export", "attempts", "recording"):
+    for forbidden in ("retention", "purge", "export", "recording"):
         assert not any(forbidden in path.lower() for path in paths)
+    # Issue #37 adds exactly one attempt surface. A second one is a regression, so
+    # pin the set rather than dropping "attempts" from the banned fragments.
+    assert [path for path in paths if "attempts" in path.lower()] == [
+        "/api/v1/hr/attempts/{attempt_id}/event-summary"
+    ]
 
 
 # --- 5. Logs, diagnostics, and error responses -----------------------------
