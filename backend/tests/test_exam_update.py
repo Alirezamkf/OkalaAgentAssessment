@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import create_engine, event, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -38,6 +38,8 @@ from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.schemas.exam import ExamUpdateRequest  # noqa: E402
 from app.services.exam_update import (  # noqa: E402
     ENTRY_PROVING_STATUSES,
+    ExamUpdateDurationError,
+    ExamUpdateError,
     ExamUpdateLockedError,
     ExamUpdateNotFoundError,
     ExamUpdateWindowError,
@@ -446,6 +448,67 @@ def test_rejected_window_leaves_the_orm_object_unchanged(db) -> None:
     assert exam.duration_minutes == 25
 
 
+# --- Duration and window are distinct failure categories ------------------
+
+
+@pytest.mark.parametrize("minutes", [19, 26])
+def test_invalid_duration_raises_the_duration_error(db, minutes: int) -> None:
+    """The schema rejects these, so the service check is reached directly.
+
+    ``ExamUpdateRequest`` already enforces FR-04, which is why the payload is
+    built with ``model_construct`` to bypass validation and exercise the service
+    guard that protects a direct caller.
+    """
+
+    make_exam(db)
+    request = ExamUpdateRequest.model_construct(duration_minutes=minutes)
+
+    with pytest.raises(ExamUpdateDurationError):
+        update_exam(db, exam_id=1, request=request)
+
+    assert reload(db).duration_minutes == 25
+
+
+def test_invalid_window_raises_the_window_error_not_the_duration_error(db) -> None:
+    make_exam(db)
+
+    with pytest.raises(ExamUpdateWindowError) as excinfo:
+        update_exam(
+            db,
+            exam_id=1,
+            request=ExamUpdateRequest(available_until=AVAILABLE_FROM - timedelta(hours=1)),
+        )
+
+    assert not isinstance(excinfo.value, ExamUpdateDurationError)
+
+
+def test_duration_and_window_errors_are_distinct_types() -> None:
+    assert not issubclass(ExamUpdateDurationError, ExamUpdateWindowError)
+    assert not issubclass(ExamUpdateWindowError, ExamUpdateDurationError)
+    # Both remain catchable as the service base class.
+    assert issubclass(ExamUpdateDurationError, ExamUpdateError)
+    assert issubclass(ExamUpdateWindowError, ExamUpdateError)
+
+
+def test_valid_partial_updates_still_succeed_after_the_split(db) -> None:
+    """The exception split must not change behaviour for valid payloads."""
+
+    make_exam(db)
+
+    update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+    db.commit()
+    update_exam(
+        db,
+        exam_id=1,
+        request=ExamUpdateRequest(available_from=AVAILABLE_FROM + timedelta(hours=1)),
+    )
+    db.commit()
+
+    persisted = reload(db)
+    assert persisted.duration_minutes == 20
+    assert as_utc(persisted.available_from) == AVAILABLE_FROM + timedelta(hours=1)
+
+
 # --- Empty payload --------------------------------------------------------
 
 
@@ -516,6 +579,130 @@ def test_database_failure_rolls_back_and_propagates(db) -> None:
         update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
 
     assert rollbacks, "a database failure must roll the session back"
+
+
+# --- Database failure at each of the three database steps -----------------
+#
+# Every database operation in ``update_exam`` must roll back and re-raise, not
+# just the final flush: a failed row-lock read or lock check leaves the session
+# in a failed transaction exactly like a failed flush does. Each test below
+# breaks one step in isolation and asserts the original exception survives
+# unchanged, so a handler that converted or swallowed it would fail here.
+
+
+def _spy_rollback(db) -> list[int]:
+    """Record rollbacks while still performing the real one."""
+
+    calls: list[int] = []
+    real_rollback = db.rollback
+
+    def record_rollback() -> None:
+        calls.append(1)
+        real_rollback()
+
+    db.rollback = record_rollback  # type: ignore[method-assign]
+    return calls
+
+
+def test_database_failure_during_exam_retrieval_rolls_back_and_propagates(
+    db, monkeypatch
+) -> None:
+    """Stage 1: the row-lock SELECT fails."""
+
+    make_exam(db)
+    rollbacks = _spy_rollback(db)
+    failure = OperationalError("SELECT exams", {}, Exception("lock timeout"))
+
+    def fail_retrieval(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("app.services.exam_update._load_exam_for_update", fail_retrieval)
+
+    with pytest.raises(OperationalError) as excinfo:
+        update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert excinfo.value is failure, "the original exception must propagate unchanged"
+    assert rollbacks, "a retrieval failure must roll the session back"
+    assert as_utc(reload(db).available_from) == AVAILABLE_FROM
+
+
+def test_database_failure_during_lock_check_rolls_back_and_propagates(
+    db, monkeypatch
+) -> None:
+    """Stage 2: the attempt-lock SELECT fails after the exam was loaded."""
+
+    make_exam(db)
+    rollbacks = _spy_rollback(db)
+    failure = OperationalError("SELECT assessment_attempts", {}, Exception("connection reset"))
+
+    def fail_lock_check(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(
+        "app.services.exam_update._attempt_has_entered_in_progress", fail_lock_check
+    )
+
+    with pytest.raises(OperationalError) as excinfo:
+        update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert excinfo.value is failure, "the original exception must propagate unchanged"
+    assert rollbacks, "a lock-check failure must roll the session back"
+    assert reload(db).duration_minutes == 25
+
+
+def test_database_failure_during_flush_rolls_back_and_propagates(db) -> None:
+    """Stage 3: the flush that persists the update fails."""
+
+    make_exam(db)
+    rollbacks = _spy_rollback(db)
+    failure = OperationalError("UPDATE exams", {}, Exception("deadlock detected"))
+
+    def fail_flush(*_args, **_kwargs):
+        raise failure
+
+    db.flush = fail_flush  # type: ignore[method-assign]
+
+    with pytest.raises(OperationalError) as excinfo:
+        update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert excinfo.value is failure, "the original exception must propagate unchanged"
+    assert rollbacks, "a flush failure must roll the session back"
+
+
+def test_database_failure_is_not_converted_into_a_domain_error(db, monkeypatch) -> None:
+    """A database failure must never be reported as a validation or lock error."""
+
+    make_exam(db)
+    _spy_rollback(db)
+
+    def fail_retrieval(*_args, **_kwargs):
+        raise OperationalError("SELECT exams", {}, Exception("connection lost"))
+
+    monkeypatch.setattr("app.services.exam_update._load_exam_for_update", fail_retrieval)
+
+    with pytest.raises(SQLAlchemyError) as excinfo:
+        update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert not isinstance(excinfo.value, ExamUpdateError)
+
+
+def test_domain_errors_are_not_caught_as_database_failures(db, monkeypatch) -> None:
+    """Not-found, locked, and validation errors must pass through untouched."""
+
+    rollbacks = _spy_rollback(db)
+
+    with pytest.raises(ExamUpdateNotFoundError):
+        update_exam(db, exam_id=999, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert rollbacks == [], "a domain error is not a database failure"
+
+    exam = make_exam(db)
+    make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS, started_at=AVAILABLE_FROM)
+
+    with pytest.raises(ExamUpdateLockedError):
+        update_exam(db, exam_id=1, request=ExamUpdateRequest(duration_minutes=20))
+
+    assert rollbacks == [], "a lock rejection is not a database failure"
 
 
 def test_update_locks_the_exam_row_for_update(db) -> None:

@@ -98,6 +98,16 @@ class ExamUpdateWindowError(ExamUpdateError):
     """The merged availability window would violate FR-08."""
 
 
+class ExamUpdateDurationError(ExamUpdateError):
+    """The duration would violate FR-04.
+
+    Kept distinct from ``ExamUpdateWindowError`` because the two are different
+    failure categories with different caller responses: a bad duration is a bad
+    duration, not a bad window. Issue #66 maps each to its own client error, so
+    collapsing them would force the route to guess which field was wrong.
+    """
+
+
 # Statuses that prove an attempt has entered ``In Progress``, because the PRD
 # lifecycle reaches each of them only from ``In Progress``. ``Cancelled`` is
 # deliberately absent: it is also reachable from ``Not Started``.
@@ -183,7 +193,7 @@ def _validate_duration(duration_minutes: int) -> None:
     """
 
     if not MIN_DURATION_MINUTES <= duration_minutes <= MAX_DURATION_MINUTES:
-        raise ExamUpdateWindowError(
+        raise ExamUpdateDurationError(
             f"duration_minutes must be between {MIN_DURATION_MINUTES} and "
             f"{MAX_DURATION_MINUTES}"
         )
@@ -230,46 +240,58 @@ def update_exam(
     Raises:
         ExamUpdateNotFoundError: No exam has that id.
         ExamUpdateLockedError: An attempt has entered ``In Progress``.
-        ExamUpdateWindowError: The merged window or the duration is invalid.
-        SQLAlchemyError: A database failure, after rolling the session back.
+        ExamUpdateDurationError: The duration is outside the FR-04 range.
+        ExamUpdateWindowError: The merged window violates FR-08.
+        SQLAlchemyError: A database failure at any of the three database steps
+            (row-lock read, attempt-lock check, flush), after the session is
+            rolled back. The original exception is re-raised unchanged.
     """
 
-    exam = _load_exam_for_update(db, exam_id)
-    if exam is None:
-        raise ExamUpdateNotFoundError(f"Exam {exam_id} does not exist")
-
-    # FR-01: the decision comes from persisted attempt data, never from a
-    # client-supplied flag or from the exam's own status.
-    if _attempt_has_entered_in_progress(db, exam_id):
-        logger.info("exam_update_rejected exam_id=%s reason=attempt_in_progress", exam_id)
-        raise ExamUpdateLockedError(
-            "Exam configuration is locked because an attempt has entered In Progress"
-        )
-
-    updates = request.model_dump(exclude_unset=True)
-    if not updates:
-        logger.info("exam_update_noop exam_id=%s reason=empty_payload", exam_id)
-        return exam
-
-    if "duration_minutes" in updates:
-        _validate_duration(updates["duration_minutes"])
-
-    # Validate the merged window before mutating anything, so a rejected update
-    # leaves the ORM object untouched as well as the database.
-    if "available_from" in updates or "available_until" in updates:
-        _validate_merged_window(
-            available_from=updates.get("available_from", exam.available_from),
-            available_until=updates.get("available_until", exam.available_until),
-        )
-
-    for field_name, value in updates.items():
-        setattr(exam, field_name, value)
-
+    # Every database operation in this function sits inside one handler: the
+    # row-lock read, the attempt-lock check, and the flush. A failure at any of
+    # them leaves the session in a failed transaction, so all three need the same
+    # rollback-and-re-raise treatment. Domain errors raised in here are not
+    # ``SQLAlchemyError``, so they pass through untouched.
     try:
+        exam = _load_exam_for_update(db, exam_id)
+        if exam is None:
+            raise ExamUpdateNotFoundError(f"Exam {exam_id} does not exist")
+
+        # FR-01: the decision comes from persisted attempt data, never from a
+        # client-supplied flag or from the exam's own status.
+        if _attempt_has_entered_in_progress(db, exam_id):
+            logger.info(
+                "exam_update_rejected exam_id=%s reason=attempt_in_progress", exam_id
+            )
+            raise ExamUpdateLockedError(
+                "Exam configuration is locked because an attempt has entered In Progress"
+            )
+
+        updates = request.model_dump(exclude_unset=True)
+        if not updates:
+            logger.info("exam_update_noop exam_id=%s reason=empty_payload", exam_id)
+            return exam
+
+        if "duration_minutes" in updates:
+            _validate_duration(updates["duration_minutes"])
+
+        # Validate the merged window before mutating anything, so a rejected
+        # update leaves the ORM object untouched as well as the database.
+        if "available_from" in updates or "available_until" in updates:
+            _validate_merged_window(
+                available_from=updates.get("available_from", exam.available_from),
+                available_until=updates.get("available_until", exam.available_until),
+            )
+
+        for field_name, value in updates.items():
+            setattr(exam, field_name, value)
+
         db.flush()
     except SQLAlchemyError:
         # The caller must not treat the session as holding a partially applied
-        # update, so the failed unit of work is discarded before re-raising.
+        # update, so the failed unit of work is discarded before re-raising. The
+        # log line carries the exam id and a fixed reason only: no SQL, no bound
+        # parameters, no driver message.
         db.rollback()
         logger.warning("exam_update_failed exam_id=%s reason=database_error", exam_id)
         raise
