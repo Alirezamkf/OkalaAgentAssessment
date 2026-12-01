@@ -826,6 +826,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts",
         "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
+        # Issue #64: authenticated HR exam creation only. It accepts a name,
+        # duration, and availability window and returns the persisted exam
+        # configuration; it exposes no candidate, question, answer, or key data.
+        "/api/v1/exams",
         # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
