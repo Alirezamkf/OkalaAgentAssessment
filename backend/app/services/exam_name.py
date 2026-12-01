@@ -100,11 +100,15 @@ def create_exam_with_unique_name(
     for _ in range(max_retries):
         final_name = find_first_available_exam_name(db, base_name)
         exam = exam_factory(final_name)
-        db.add(exam)
 
         try:
-            # A nested transaction rolls back only this insert/savepoint on a race.
+            # The insert must happen inside the savepoint. Adding the object
+            # before entering ``begin_nested()`` puts it outside the rollback
+            # boundary, so a failed flush leaves it pending in the session and
+            # the next allocation query raises PendingRollbackError instead of
+            # retrying. Adding inside keeps the failed attempt fully contained.
             with db.begin_nested():
+                db.add(exam)
                 db.flush()
             return exam
         except IntegrityError as error:
