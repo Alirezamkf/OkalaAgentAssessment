@@ -846,6 +846,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # It is scoped to one template in the path, exposes no candidate data,
         # and is the only route that returns answer-key information.
         "/api/v1/exam-templates/{exam_template_id}/questions",
+        # Issue #72: authenticated HR template question update. It accepts a
+        # partial question/option payload and returns the persisted question with
+        # correctness flags to the authorized HR caller only. The scoped lookup
+        # keeps a question owned by another template out of reach, and it exposes
+        # no candidate data. FR-01's exam edit lock does not apply to templates.
+        "/api/v1/exam-templates/{exam_template_id}/questions/{question_id}",
         # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
