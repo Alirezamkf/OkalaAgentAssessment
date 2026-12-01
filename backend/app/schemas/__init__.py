@@ -15,6 +15,10 @@ from app.schemas.exam_template_question import (
     TemplateQuestionOptionCreate,
     TemplateQuestionOptionResponse,
 )
+from app.schemas.exam_template_question_update import (
+    ExamTemplateQuestionUpdate,
+    TemplateQuestionOptionUpdate,
+)
 from app.schemas.invitation_validation import (
     InvitationValidationOutcome,
     InvitationValidationRequest,
@@ -56,8 +60,10 @@ __all__ = [
     "ExamUpdateRequest",
     "ExamTemplateQuestionCreate",
     "ExamTemplateQuestionResponse",
+    "ExamTemplateQuestionUpdate",
     "TemplateQuestionOptionCreate",
     "TemplateQuestionOptionResponse",
+    "TemplateQuestionOptionUpdate",
     "CandidateQuestion",
     "CandidateQuestionOption",
     "StrictModel",
