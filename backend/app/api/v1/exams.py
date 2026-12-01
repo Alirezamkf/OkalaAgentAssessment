@@ -1,10 +1,16 @@
-"""Exam configuration endpoints (Issue #64).
+"""Exam configuration endpoints (Issues #64 and #66).
 
-This module exposes exam creation to HR. The handler is deliberately thin: it
-authenticates, delegates every rule to the Issue #62 schema and the Issue #63
-service, and translates domain failures into fixed responses. It does not
-re-validate the duration range, the availability window, the name rules, or the
-name allocation sequence, because those already live in exactly one place.
+This module exposes exam creation and exam configuration updates to HR. Both
+handlers are deliberately thin: they authenticate, delegate every rule to the
+Issue #62 schemas and the Issue #63/#65 services, and translate domain failures
+into fixed responses. They do not re-validate the duration range, the
+availability window, the name rules, the name allocation sequence, or the
+FR-01 edit lock, because those already live in exactly one place.
+
+The update handler in particular never queries ``AssessmentAttempt`` itself: the
+historical first-entry lock is owned by ``app.services.exam_update``, and
+duplicating that query here would create a second definition of the rule that
+could drift from the service.
 
 Authorization
 -------------
@@ -18,10 +24,12 @@ creating an exam is not restricted to one of them.
 management, where only ``HRAdmin`` and ``HRManagement`` may act, and it would
 wrongly exclude the ordinary ``HR`` role from creating an exam.
 
-Technical Support cannot reach this handler at all: ``get_authenticated_hr``
+Technical Support cannot reach these handlers at all: ``get_authenticated_hr``
 only ever resolves an HR session to an ``AuthenticatedHR``, so a Technical
 Support token fails at authentication with the dependency's own 401 rather than
-being filtered here.
+being filtered here. That matches the approved PRD role table (page 3), which
+grants exam creation and editing to HR Admin and gives Technical Support
+technical logs only, with no exam authority.
 
 Creator identity
 ----------------
@@ -57,9 +65,16 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
-from app.schemas.exam import ExamCreateRequest, ExamResponse
+from app.schemas.exam import ExamCreateRequest, ExamResponse, ExamUpdateRequest
 from app.services.exam_creation import create_exam
 from app.services.exam_name import ExamNameConflictError
+from app.services.exam_update import (
+    ExamUpdateDurationError,
+    ExamUpdateLockedError,
+    ExamUpdateNotFoundError,
+    ExamUpdateWindowError,
+    update_exam,
+)
 from app.services.hr_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1", tags=["exams"])
@@ -88,6 +103,61 @@ def _creation_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam could not be created",
+    )
+
+
+def _exam_not_found() -> HTTPException:
+    """Return a fresh 404 for an unknown exam id.
+
+    The detail does not echo the requested id, so the response says only that no
+    such exam exists.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam not found",
+    )
+
+
+def _exam_locked() -> HTTPException:
+    """Return a fresh 409 for an exam whose configuration is locked by FR-01.
+
+    The detail is fixed and does not say how many attempts exist, which attempt
+    started, or when. A client learns only that the configuration can no longer
+    be changed.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Exam configuration is locked",
+    )
+
+
+def _invalid_update() -> HTTPException:
+    """Return a fresh 422 for a semantic validation failure.
+
+    The service raises this for a merged availability window that would be
+    inverted by a single supplied end, which the request schema cannot detect on
+    its own. The detail names the rule, not the submitted values, so no client
+    input is reflected back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Exam configuration is invalid",
+    )
+
+
+def _update_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during an update.
+
+    Fixed and generic, like the creation failure: nothing about the database,
+    the statement, or the driver reaches the client.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam could not be updated",
     )
 
 
@@ -133,6 +203,73 @@ def create_exam_route(
         # and the server's own error handling decides what the client sees. The
         # rollback still runs first, so an unexpected failure cannot leave a
         # partially persisted exam or a session holding a failed unit of work.
+        db.rollback()
+        raise
+
+    return ExamResponse.model_validate(exam)
+
+
+@router.patch(
+    "/exams/{exam_id}",
+    response_model=ExamResponse,
+    status_code=status.HTTP_200_OK,
+)
+def update_exam_route(
+    exam_id: int,
+    request: ExamUpdateRequest,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> ExamResponse:
+    """Apply a partial configuration update to one exam.
+
+    ``PATCH`` is the method for a partial update: every field in
+    ``ExamUpdateRequest`` is optional and an omitted field keeps its persisted
+    value. ``PUT`` would imply a full replacement, which this contract is not.
+
+    The route owns no business rule. The FR-01 historical first-entry lock, the
+    duration range, and the merged availability window are all decided by
+    ``app.services.exam_update.update_exam``, which is called with the
+    authenticated actor's session and the path id. The handler never reads
+    ``AssessmentAttempt`` and never writes an ORM field directly.
+
+    ``actor`` is required for authentication and authorization only. The PRD
+    does not make an update conditional on who created the exam, so the actor's
+    identity is not passed to the service and cannot influence the outcome.
+
+    Transaction ownership follows Issue #64: the service flushes and rolls back
+    on database failure, and this route commits once, after a successful return.
+    """
+
+    try:
+        exam = update_exam(db, exam_id=exam_id, request=request)
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamUpdateNotFoundError:
+        # Raised before any write, so there is nothing to discard. The rollback
+        # still runs to release the row lock taken by the retrieval query.
+        db.rollback()
+        raise _exam_not_found() from None
+    except ExamUpdateLockedError:
+        # Also raised before any write; the rollback releases the row lock.
+        db.rollback()
+        raise _exam_locked() from None
+    except (ExamUpdateDurationError, ExamUpdateWindowError):
+        # Semantic validation failures. The service validates before mutating
+        # the ORM object, so nothing was written, but the row lock is released.
+        db.rollback()
+        raise _invalid_update() from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # applied update. A second rollback is a harmless no-op.
+        db.rollback()
+        raise _update_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially applied update or a session holding a failed unit of work.
         db.rollback()
         raise
 
