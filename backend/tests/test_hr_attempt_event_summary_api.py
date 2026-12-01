@@ -13,6 +13,7 @@ they are created with SQLite-compatible DDL, the same approach the Issue #35 and
 #36 suites use.
 """
 
+import asyncio
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -784,6 +785,92 @@ def test_tab_hidden_and_tab_visible_stay_distinct(db, client_factory):
 
 
 # ---------------------------------------------------------------------------
+# Cache-Control: a summary is never stored by anyone
+# ---------------------------------------------------------------------------
+
+
+def test_success_outcome_forbids_caching(db, client_factory):
+    token = hr_token(db)
+    attempt_id = seed_two_events(db)
+    client = client_factory(make_client(echo_success()))
+
+    response = client.get(URL.format(attempt_id), headers=auth(token))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_empty_outcome_forbids_caching(db, client_factory):
+    token = hr_token(db)
+    attempt_id = make_attempt(db, 1)
+    client = client_factory(_ForbiddenClient())
+
+    response = client.get(URL.format(attempt_id), headers=auth(token))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "empty"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_insufficient_data_outcome_forbids_caching(db, client_factory):
+    token = hr_token(db)
+    attempt_id = make_attempt(db, 1)
+    add_event(db, attempt_id, "TabHidden", BASE, None)
+    client = client_factory(make_client(insufficient()))
+
+    response = client.get(URL.format(attempt_id), headers=auth(token))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_data"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("status_code", [401, 404, 500, 502, 503, 504])
+def test_error_responses_are_not_given_the_success_header(
+    db, client_factory, status_code
+):
+    # The header belongs to the success path only; an error carries no summary.
+    token = hr_token(db)
+    attempt_id = seed_two_events(db)
+    if status_code == 401:
+        client = client_factory(_ForbiddenClient())
+        headers = auth("not-a-real-token")
+    elif status_code == 404:
+        client = client_factory(_ForbiddenClient())
+        headers = auth(token)
+        attempt_id = 999
+    elif status_code == 500:
+        add_event(db, attempt_id, "BogusEvent", BASE, None)
+        client = client_factory(_ForbiddenClient())
+        headers = auth(token)
+    elif status_code == 503:
+        client = client_factory(
+            make_client(_raise(httpx.ConnectError("refused", request=None)))
+        )
+        headers = auth(token)
+    elif status_code == 504:
+        client = client_factory(
+            make_client(_raise(httpx.ReadTimeout("slow", request=None)))
+        )
+        headers = auth(token)
+    else:
+        client = client_factory(
+            make_client(
+                lambda _request: httpx.Response(
+                    200, json={"status": "success", "summary": "x", "events": []}
+                )
+            )
+        )
+        headers = auth(token)
+
+    response = client.get(URL.format(attempt_id), headers=headers)
+
+    assert response.status_code == status_code
+    assert "no-store" not in response.headers.get("Cache-Control", "")
+
+
+# ---------------------------------------------------------------------------
 # Client lifecycle
 # ---------------------------------------------------------------------------
 
@@ -802,9 +889,20 @@ def test_one_client_instance_serves_every_request(db, client_factory):
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_agent_service_client] = dependency
-    with TestClient(app) as client:
-        assert client.get(URL.format(attempt_id), headers=auth(token)).status_code == 200
-        assert client.get(URL.format(attempt_id), headers=auth(token)).status_code == 200
+    try:
+        with TestClient(app) as client:
+            assert (
+                client.get(URL.format(attempt_id), headers=auth(token)).status_code
+                == 200
+            )
+            assert (
+                client.get(URL.format(attempt_id), headers=auth(token)).status_code
+                == 200
+            )
+    finally:
+        # This test builds its own client rather than using client_factory, so it
+        # owns the close as well.
+        asyncio.run(agent_client.aclose())
 
     assert len(set(seen)) == 1
 

@@ -810,7 +810,12 @@ def test_anonymize_candidate_preserves_primary_key(db_engine):
 
 
 def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
-    """The deployed route table has no retention, export, or recording surface."""
+    """The deployed route table has no retention or export surface.
+
+    It also carries exactly one HR attempt route, the approved Issue #37
+    summary endpoint, which returns event types, server start times, and
+    durations only.
+    """
     paths = {route.path for route in app.routes}
     assert paths == {
         ENDPOINT,

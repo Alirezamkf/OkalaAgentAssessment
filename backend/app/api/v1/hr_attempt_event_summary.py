@@ -36,7 +36,7 @@ every one of them uses a fixed safe message: no exception text, prompt, provider
 detail, credential, or SQL reaches the client.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.agent_client import get_agent_service_client
@@ -61,6 +61,11 @@ from app.services.hr_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1/hr", tags=["hr-attempt-event-summary"])
 
+# A summary is generated per request and never stored by the Backend, so no
+# cache, proxy, or browser may retain it either.
+CACHE_CONTROL_HEADER = "Cache-Control"
+NO_STORE = "no-store"
+
 
 def _attempt_not_found() -> HTTPException:
     """Return a fresh 404 for each missing attempt.
@@ -81,6 +86,7 @@ def _attempt_not_found() -> HTTPException:
 )
 async def get_attempt_event_summary(
     attempt_id: int,
+    response: Response,
     actor: AuthenticatedHR = Depends(get_authenticated_hr),
     db: Session = Depends(get_db),
     client: AgentServiceClient = Depends(get_agent_service_client),
@@ -94,13 +100,16 @@ async def get_attempt_event_summary(
 
     The attempt must exist before orchestration is attempted, so a nonexistent
     attempt is a 404 rather than an empty summary.
+
+    Every successful outcome, including ``empty`` and ``insufficient_data``,
+    carries ``Cache-Control: no-store``.
     """
 
     if db.get(AssessmentAttempt, attempt_id) is None:
         raise _attempt_not_found()
 
     try:
-        return await summarize_attempt_events(db, attempt_id, client=client)
+        summary = await summarize_attempt_events(db, attempt_id, client=client)
     except (
         AgentServiceUnavailableError,
         AgentServiceAuthenticationNotConfiguredError,
@@ -134,3 +143,10 @@ async def get_attempt_event_summary(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Event data could not be read",
         ) from None
+
+    # A generated summary is per-request output about one candidate's attempt.
+    # It is never persisted or cached by the Backend, and an intermediary must
+    # not keep a copy either, so every successful outcome forbids storage. The
+    # header is set only here: an error response carries no summary to protect.
+    response.headers[CACHE_CONTROL_HEADER] = NO_STORE
+    return summary
