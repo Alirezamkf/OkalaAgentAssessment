@@ -815,6 +815,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     It also carries exactly one HR attempt route, the approved Issue #37
     summary endpoint, which returns event types, server start times, and
     durations only.
+
+    The exam routes are creation (Issue #64) and configuration update
+    (Issue #66). The update route takes the exam id in the path and returns the
+    same exam configuration shape; neither route reaches attempt, candidate,
+    question, answer, or key data.
     """
     paths = {route.path for route in app.routes}
     assert paths == {
@@ -830,6 +835,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # duration, and availability window and returns the persisted exam
         # configuration; it exposes no candidate, question, answer, or key data.
         "/api/v1/exams",
+        # Issue #66: authenticated HR exam configuration update. It accepts a
+        # partial duration/availability payload and returns the persisted exam
+        # configuration; the FR-01 edit lock is decided by the Issue #65 service.
+        # It exposes no attempt, candidate, question, answer, or key data.
+        "/api/v1/exams/{exam_id}",
         # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
