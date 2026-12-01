@@ -840,6 +840,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # configuration; the FR-01 edit lock is decided by the Issue #65 service.
         # It exposes no attempt, candidate, question, answer, or key data.
         "/api/v1/exams/{exam_id}",
+        # Issue #71: authenticated HR template question creation. It accepts a
+        # question and its complete option set and returns the persisted
+        # question with correctness flags to the authorized HR caller only.
+        # It is scoped to one template in the path, exposes no candidate data,
+        # and is the only route that returns answer-key information.
+        "/api/v1/exam-templates/{exam_template_id}/questions",
         # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
