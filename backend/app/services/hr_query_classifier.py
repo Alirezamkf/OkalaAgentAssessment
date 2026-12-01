@@ -99,8 +99,15 @@ class ClassificationResult:
     message: str | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.outcome, ClassificationOutcome):
+            raise ValueError("outcome must be a ClassificationOutcome")
+
+        # The outcome and category are enums, not loose strings. ``str``-valued
+        # enums compare equal to their values, so a raw "supported" would pass a
+        # value comparison while carrying none of the type's guarantees. Both
+        # fields are checked by type before any rule reads them.
         if self.outcome is ClassificationOutcome.SUPPORTED:
-            if self.category is None:
+            if not isinstance(self.category, ReportingCategory):
                 raise ValueError("a supported result requires exactly one category")
             if self.message is not None:
                 raise ValueError("a supported result carries no message")

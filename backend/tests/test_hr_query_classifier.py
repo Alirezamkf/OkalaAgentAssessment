@@ -13,6 +13,7 @@ of trusting a hand-copied list.
 
 import ast
 from dataclasses import fields
+from enum import Enum
 from pathlib import Path
 import socket
 
@@ -458,6 +459,102 @@ def test_unsupported_result_rejects_anything_but_the_approved_message(message):
     # A plain-space variant is a different string and must not be accepted.
     with pytest.raises(ValueError):
         ClassificationResult(ClassificationOutcome.UNSUPPORTED, None, message)
+
+
+# ---------------------------------------------------------------------------
+# Field types: enums, not loose strings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "supported",
+        "unsupported",
+        "ambiguous",
+        "not-an-outcome",
+        "",
+        None,
+        0,
+        1,
+        True,
+        object(),
+        ["supported"],
+    ],
+)
+def test_outcome_must_be_a_classification_outcome(outcome):
+    # ClassificationOutcome is a str-valued enum, so a raw "supported" compares
+    # equal to the member. It must still be rejected: a value comparison is not
+    # a type guarantee.
+    with pytest.raises(ValueError):
+        ClassificationResult(outcome)
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "attempt_counts_by_status",
+        "exam_score_statistics",
+        "recording_completeness",
+        "not-a-category",
+        "",
+        0,
+        object(),
+        ["attempt_counts_by_status"],
+    ],
+)
+def test_supported_result_rejects_a_category_that_is_not_the_enum(category):
+    # Same reasoning as the outcome: the raw wire string is not the enum.
+    with pytest.raises(ValueError):
+        ClassificationResult(ClassificationOutcome.SUPPORTED, category)
+
+
+def test_supported_result_rejects_a_category_from_another_enum():
+    # A different enum member proves the check is on the type, not on the value.
+    class OtherCategory(str, Enum):
+        ATTEMPT_COUNTS_BY_STATUS = "attempt_counts_by_status"
+
+    with pytest.raises(ValueError):
+        ClassificationResult(
+            ClassificationOutcome.SUPPORTED, OtherCategory.ATTEMPT_COUNTS_BY_STATUS
+        )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "category", "message"),
+    [
+        (ClassificationOutcome.SUPPORTED, COUNTS, None),
+        (ClassificationOutcome.SUPPORTED, SCORES, None),
+        (ClassificationOutcome.SUPPORTED, EVENTS, None),
+        (ClassificationOutcome.SUPPORTED, RECORDING, None),
+        (ClassificationOutcome.UNSUPPORTED, None, UNSUPPORTED_QUERY_MESSAGE),
+        (ClassificationOutcome.AMBIGUOUS, None, None),
+    ],
+)
+def test_every_valid_combination_still_constructs(outcome, category, message):
+    result = ClassificationResult(outcome, category, message)
+
+    assert result.outcome is outcome
+    assert result.category is category
+    assert result.message == message
+
+
+def test_type_checks_do_not_change_what_the_classifier_returns():
+    # The hardening is a constructor guard only: classification behaviour is
+    # unchanged, and every result it produces is still valid.
+    for query in [
+        "تعداد تلاش‌ها به تفکیک وضعیت",
+        "میانگین نمره آزمون",
+        "بیشترین رخداد",
+        "ضبط ناقص",
+        "میانگین نمره آزمون و ضبط ناقص",
+        "آیا داوطلب تقلب کرده است؟",
+        "",
+    ]:
+        result = classify_hr_query(query)
+        assert isinstance(result.outcome, ClassificationOutcome)
+        if result.outcome is ClassificationOutcome.SUPPORTED:
+            assert isinstance(result.category, ReportingCategory)
 
 
 def test_supported_result_requires_a_category():
