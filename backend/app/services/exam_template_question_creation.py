@@ -120,6 +120,12 @@ def _validate_question(request: ExamTemplateQuestionCreate) -> None:
     Every rule is checked here so a rejected request never reaches the database
     and never leaves a partially built object behind. The messages name the rule
     and never echo the submitted values.
+
+    Types are checked as strictly as values. ``is_correct`` in particular must be
+    a real ``bool``: the exactly-one-correct rule counts truthy values, so an
+    untyped ``1`` or a ``"false"`` string would otherwise be counted as a correct
+    option. The schema rejects those too, but this service does not assume its
+    caller validated anything.
     """
 
     question_text = (request.question_text or "").strip()
@@ -161,6 +167,16 @@ def _validate_question(request: ExamTemplateQuestionCreate) -> None:
         if option.position < 1:
             raise ExamTemplateQuestionValidationError(
                 "Option position must be a positive integer"
+            )
+        # ``is_correct`` must be a real Boolean, not something merely truthy.
+        # The count below is the reason: ``1`` and ``"false"`` are both truthy,
+        # so an untyped value would be counted as a correct option and a payload
+        # that says "false" could pass the exactly-one-correct rule. ``bool`` is
+        # a subclass of ``int``, so the check is ``isinstance(value, bool)``
+        # rather than an int check.
+        if not isinstance(option.is_correct, bool):
+            raise ExamTemplateQuestionValidationError(
+                "Option correctness flag must be a boolean"
             )
 
     # The database enforces this per question too. Checking here turns what

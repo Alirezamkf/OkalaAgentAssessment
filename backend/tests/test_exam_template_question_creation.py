@@ -631,6 +631,173 @@ def test_blank_image_reference_is_rejected(db) -> None:
     assert question_count(db) == 0
 
 
+# --- Option correctness flag typing ---------------------------------------
+#
+# ``is_correct`` must be a real Boolean. These payloads bypass the Issue #67
+# schema with ``model_construct``, so they reach the service exactly as written
+# and prove it validates the flag independently of Pydantic.
+
+
+@pytest.mark.parametrize(
+    "value",
+    [1, 0, "true", "false", "True", "False", 1.0, 0.0, None, [], {}, object()],
+)
+def test_non_boolean_correctness_flag_is_rejected(db, value) -> None:
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[
+                    raw_option("A", 1, value),
+                    raw_option("B", 2, False),
+                ]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_integer_one_as_correctness_flag_is_rejected(db) -> None:
+    """``1`` is truthy, so without the type check it would pass as correct."""
+
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[raw_option("A", 1, 1), raw_option("B", 2, False)]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_integer_zero_as_correctness_flag_is_rejected(db) -> None:
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[raw_option("A", 1, True), raw_option("B", 2, 0)]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_string_true_as_correctness_flag_is_rejected(db) -> None:
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[raw_option("A", 1, "true"), raw_option("B", 2, False)]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_string_false_as_correctness_flag_is_rejected(db) -> None:
+    """``"false"`` is a non-empty string, so it is truthy and would count as correct."""
+
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[raw_option("A", 1, True), raw_option("B", 2, "false")]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_string_false_alone_would_otherwise_satisfy_the_one_correct_rule(db) -> None:
+    """The gap this hardening closes, stated directly.
+
+    A payload whose only "correct" option carries the string ``"false"`` is
+    truthy, so a truthiness-based count sees exactly one correct option and
+    accepts it. The type check must reject it instead.
+    """
+
+    actor, template = seed(db)
+
+    with pytest.raises(ExamTemplateQuestionValidationError):
+        create_template_question(
+            db,
+            actor,
+            exam_template_id=template.id,
+            request=raw_request(
+                options=[raw_option("A", 1, "false"), raw_option("B", 2, False)]
+            ),
+        )
+
+    assert question_count(db) == 0
+    assert option_count(db) == 0
+
+
+def test_real_booleans_are_still_accepted(db) -> None:
+    """The strict check must not break the ordinary case."""
+
+    actor, template = seed(db)
+
+    question = create_template_question(
+        db,
+        actor,
+        exam_template_id=template.id,
+        request=raw_request(
+            options=[
+                raw_option("A", 1, False),
+                raw_option("B", 2, True),
+                raw_option("C", 3, False),
+            ]
+        ),
+    )
+
+    assert question.id is not None
+    assert question_count(db) == 1
+    assert option_count(db) == 3
+    correct = [option for option in stored_options(db) if option.is_correct]
+    assert len(correct) == 1
+    assert correct[0].option_text == "B"
+
+
+def test_the_schema_also_rejects_a_non_boolean_correctness_flag() -> None:
+    """Pydantic is the first gate; the service check is the second."""
+
+    with pytest.raises(ValidationError):
+        ExamTemplateQuestionCreate.model_validate(
+            payload(
+                options=[
+                    {"option_text": "A", "position": 1, "is_correct": "false"},
+                    {"option_text": "B", "position": 2, "is_correct": False},
+                ]
+            )
+        )
+
+
 def test_the_schema_rejects_an_invalid_option_collection_before_the_service() -> None:
     """The Issue #67 schema is the first gate, and it rejects the same rules."""
 
