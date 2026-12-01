@@ -1,18 +1,21 @@
-"""ExamTemplate question creation endpoint (Issue #71).
+"""ExamTemplate question creation and update endpoints (Issues #71 and #72).
 
-This module exposes creation of a question inside one reusable ``ExamTemplate``
-to authenticated HR. The handler is deliberately thin: it authenticates, passes
-the path template id and the authenticated actor to the Issue #68 service, and
-translates domain failures into fixed responses. It re-validates nothing.
+This module exposes creation and partial update of a question inside one
+reusable ``ExamTemplate`` to authenticated HR. Both handlers are deliberately
+thin: they authenticate, pass the path ids and the authenticated actor to the
+Issue #68/#70 services, and translate domain failures into fixed responses. They
+re-validate nothing.
 
-Why the route owns no rule
+Why the routes own no rule
 --------------------------
-The FR-02 content rules, the template lookup, the duplicate-position check, the
-authorization check, and the persistence itself all live in
-``app.services.exam_template_question_creation.create_template_question``.
+The FR-02 content rules, the template lookup, the scoped question lookup, the
+duplicate-position checks, the option replacement, the authorization check, and
+the persistence itself all live in
+``app.services.exam_template_question_creation.create_template_question`` and
+``app.services.exam_template_question_update.update_template_question``.
 Duplicating any of them here would create a second definition that could drift
-from the service, so the handler never counts options, never compares positions,
-and never writes an ORM field.
+from the service, so the handlers never count options, never compare positions,
+and never write an ORM field.
 
 PRD position
 ------------
@@ -94,12 +97,18 @@ from app.schemas.exam_template_question import (
     ExamTemplateQuestionCreate,
     ExamTemplateQuestionResponse,
 )
+from app.schemas.exam_template_question_update import ExamTemplateQuestionUpdate
 from app.services.exam_template_question_creation import (
     ExamTemplateAuthorizationError,
     ExamTemplateNotFoundError,
     ExamTemplateQuestionPositionConflictError,
     ExamTemplateQuestionValidationError,
     create_template_question,
+)
+from app.services.exam_template_question_update import (
+    ExamTemplateQuestionNotFoundError,
+    ExamTemplateQuestionOptionPositionConflictError,
+    update_template_question,
 )
 from app.services.hr_session import AuthenticatedHR
 
@@ -174,6 +183,64 @@ def _creation_failed() -> HTTPException:
     )
 
 
+def _question_not_found() -> HTTPException:
+    """Return a fresh 404 for a question that is not in the named template.
+
+    The service's lookup is scoped by ``(question id, template id)``, so a
+    question that exists in a different template reports this same error. The
+    route keeps that contract rather than distinguishing the two cases: saying
+    "this question exists, but not in your template" would disclose another
+    template's content. The detail does not echo either id.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam template question not found",
+    )
+
+
+def _invalid_update() -> HTTPException:
+    """Return a fresh 422 for an update that violates an FR-02 content rule.
+
+    The service raises this for rules it checks itself, such as a non-boolean
+    correctness flag, a duplicate option position, or an invalid replacement
+    collection, which the request schema does not detect on its own. The detail
+    names no submitted value, so no client input is reflected back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Exam template question is invalid",
+    )
+
+
+def _option_position_conflict() -> HTTPException:
+    """Return a fresh 409 for a replacement collection that reuses a position.
+
+    Distinct from the question-position conflict in meaning, but the same status
+    and the same fixed detail: both say only that the request conflicts with
+    existing state, and neither says what that state is.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Conflict",
+    )
+
+
+def _update_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during an update.
+
+    Fixed and generic, like the creation failure: nothing about the database,
+    the statement, or the driver reaches the client.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam template question could not be updated",
+    )
+
+
 @router.post(
     "/exam-templates/{exam_template_id}/questions",
     response_model=ExamTemplateQuestionResponse,
@@ -238,6 +305,107 @@ def create_exam_template_question_route(
         # rollback still runs first, so an unexpected failure cannot leave a
         # partially persisted question or a session holding a failed unit of
         # work.
+        db.rollback()
+        raise
+
+    return ExamTemplateQuestionResponse.model_validate(question)
+
+
+@router.patch(
+    "/exam-templates/{exam_template_id}/questions/{question_id}",
+    response_model=ExamTemplateQuestionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def update_exam_template_question_route(
+    exam_template_id: int,
+    question_id: int,
+    request: ExamTemplateQuestionUpdate,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> ExamTemplateQuestionResponse:
+    """Apply a partial update to one question inside the template in the path.
+
+    ``PATCH`` is the method for a partial update: every field in
+    ``ExamTemplateQuestionUpdate`` is optional and an omitted field keeps its
+    persisted value. ``PUT`` would imply a full replacement, which this contract
+    is not.
+
+    The route owns no business rule. The template lookup, the scoped question
+    lookup, the FR-02 content rules, the option replacement, the position
+    conflicts, and the authorization check are all decided by
+    ``app.services.exam_template_question_update.update_template_question``. The
+    handler never reads ``ExamTemplateQuestion``, never compares positions, and
+    never writes an ORM field.
+
+    Both path ids are passed through unchanged, so the service's scoped lookup
+    stays authoritative: a question that belongs to another template is simply
+    not found, and is reported as a 404 rather than being updated or disclosed.
+
+    FR-01 is not applied here. The PRD's historical edit lock (page 6, section
+    7.1) locks the questions, the answer key, the duration, and the window of an
+    actual exam once its first attempt enters ``In Progress``. A reusable
+    template has no attempts and the PRD describes no lock on template content,
+    so applying that rule here would invent a restriction. The exam-level lock
+    remains in ``app.services.exam_update``.
+
+    Editing a template question cannot reach an existing exam: an exam holds
+    independent ``ExamQuestion``/``ExamQuestionOption`` copies with no foreign key
+    back to the template, and this route adds no propagation query or write.
+
+    Transaction ownership follows Issue #71: the service flushes and rolls back
+    on database failure, and this route commits once, after a successful return.
+    """
+
+    try:
+        question = update_template_question(
+            db,
+            actor,
+            exam_template_id=exam_template_id,
+            question_id=question_id,
+            request=request,
+        )
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamTemplateAuthorizationError:
+        # Raised before any read, so there is nothing to discard.
+        db.rollback()
+        raise _forbidden() from None
+    except ExamTemplateNotFoundError:
+        # Raised before any write.
+        db.rollback()
+        raise _template_not_found() from None
+    except ExamTemplateQuestionNotFoundError:
+        # Covers both a missing question and one owned by another template; the
+        # service scopes the lookup and reports them identically on purpose.
+        db.rollback()
+        raise _question_not_found() from None
+    except ExamTemplateQuestionValidationError:
+        # The service validates before mutating anything, so nothing was written.
+        db.rollback()
+        raise _invalid_update() from None
+    except ExamTemplateQuestionPositionConflictError:
+        # Raised by the pre-check, or translated from the unique constraint when
+        # a concurrent change slipped past it. The service already rolled back in
+        # the constraint case; a second rollback is a harmless no-op.
+        db.rollback()
+        raise _position_conflict() from None
+    except ExamTemplateQuestionOptionPositionConflictError:
+        # A replacement collection reused an option position. Also raised from
+        # the constraint when a concurrent change slipped past the pre-check.
+        db.rollback()
+        raise _option_position_conflict() from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # applied update, including a half-replaced option collection.
+        db.rollback()
+        raise _update_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially applied update or a session holding a failed unit of work.
         db.rollback()
         raise
 
