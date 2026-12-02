@@ -38,6 +38,12 @@ from app.schemas.candidate_identity_verification import (
     NormalizedIdentityContact,
     normalize_identity_contact,
 )
+from app.schemas.candidate_consent import (
+    CandidateConsentInputError,
+    CandidateConsentSubmissionRequest,
+    CandidateConsentSubmissionResponse,
+    validate_consent_submission,
+)
 from app.schemas.staff_auth import (
     HRRole,
     HRStaffIdentity,
@@ -85,6 +91,10 @@ __all__ = [
     "CandidateIdentityVerificationResponse",
     "NormalizedIdentityContact",
     "normalize_identity_contact",
+    "CandidateConsentInputError",
+    "CandidateConsentSubmissionRequest",
+    "CandidateConsentSubmissionResponse",
+    "validate_consent_submission",
     "InvitationValidationOutcome",
     "InvitationValidationRequest",
     "InvitationValidationResponse",
