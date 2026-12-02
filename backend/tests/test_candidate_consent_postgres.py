@@ -41,11 +41,13 @@ from sqlalchemy.orm import Session
 
 from app.models.candidate_consent import CandidateConsent
 from app.schemas.candidate_consent import CandidateConsentSubmissionRequest
+from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.services.candidate_consent import (
     CONSENT_TEXT_VERSION,
     ConsentSubmissionStatus,
     record_candidate_consent,
 )
+from app.services.invitation_validation import validate_invitation_token
 from app.services.invitation_token import (
     generate_invitation_token,
     hash_invitation_token,
@@ -685,3 +687,307 @@ def test_in_progress_attempt_with_existing_consent_returns_it_on_postgres(
     assert len(rows) == 1
     assert rows[0].accepted_at == accepted_at
     assert rows[0].consent_text_version == CONSENT_TEXT_VERSION
+
+
+# ---------------------------------------------------------------------------
+# Concurrency contract audit: which writers does the invitation lock serialize?
+# ---------------------------------------------------------------------------
+#
+# ``record_candidate_consent`` decides under ``SELECT ... FOR UPDATE`` on the
+# invitation row. What that actually protects depends on what the other writer
+# touches, and PostgreSQL's behaviour here is not uniform:
+#
+# * A writer that changes or deletes the invitation row itself conflicts with
+#   ``FOR UPDATE`` and blocks. Covered.
+# * An ``INSERT`` into ``assessment_attempts`` takes a ``FOR KEY SHARE`` lock on
+#   the referenced invitation because of the composite foreign key
+#   ``fk_attempt_invitation_identity``. ``FOR KEY SHARE`` does not conflict with
+#   ``FOR UPDATE``, but it does conflict with ``FOR UPDATE``'s own key-share
+#   requirement, so in practice the insert waits. Covered, but only as a
+#   side effect of the foreign key, not by design.
+# * A plain ``UPDATE`` of a row that merely references the invitation (the exam,
+#   or an existing attempt's status) takes no lock on the invitation at all and
+#   does not block. Not covered.
+#
+# No exam-cancellation or attempt-transition writer exists in this repository
+# yet, so these tests act as the future writer directly with raw SQL. They assert
+# the CURRENT behaviour on purpose: if a later change adds the missing lock and
+# one of these starts failing, that is the signal to flip the expectation, not a
+# regression.
+
+
+def _cancel_exam(engine, invitation_id: int) -> None:
+    """Cancel the invitation's exam without touching the invitation row."""
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE exams SET status = 'Cancelled' WHERE id = ("
+                "SELECT exam_id FROM exam_invitations WHERE id = :invitation_id)"
+            ),
+            {"invitation_id": invitation_id},
+        )
+
+
+def _start_attempt(engine, invitation_id: int) -> None:
+    """Insert the attempt row without touching the invitation row."""
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO assessment_attempts "
+                "(exam_id, candidate_id, exam_invitation_id, status, "
+                "started_at, deadline_at) "
+                "SELECT exam_id, candidate_id, id, 'In Progress', "
+                ":started_at, :deadline_at FROM exam_invitations "
+                "WHERE id = :invitation_id"
+            ),
+            {
+                "started_at": NOW,
+                "deadline_at": NOW + timedelta(minutes=25),
+                "invitation_id": invitation_id,
+            },
+        )
+
+
+def _run_while_consent_holds_the_lock(engine, raw: str, writer) -> dict[str, object]:
+    """Hold the invitation lock, run ``writer``, then finish the consent insert.
+
+    Reproduces the service's step 2 exactly: validate with ``for_update=True``,
+    keep the transaction open, and only then insert the consent row. ``writer``
+    runs in between, which is the window under audit.
+    """
+
+    locked = threading.Event()
+    release = threading.Event()
+    errors: list[BaseException] = []
+    seen: dict[str, object] = {}
+
+    def submit_holding_the_lock() -> None:
+        try:
+            with Session(engine) as session:
+                validation = validate_invitation_token(
+                    session, raw, now_fn=lambda: NOW, for_update=True
+                )
+                seen["outcome"] = validation.outcome
+                locked.set()
+                release.wait(timeout=20)
+                session.add(
+                    CandidateConsent(
+                        exam_invitation_id=validation.invitation.id,
+                        accepted_at=NOW,
+                        consent_text_version=CONSENT_TEXT_VERSION,
+                    )
+                )
+                session.commit()
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+            locked.set()
+
+    holder = threading.Thread(target=submit_holding_the_lock)
+    holder.start()
+    assert locked.wait(timeout=20), "the consent transaction never took the lock"
+
+    def run_writer() -> None:
+        try:
+            writer()
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    worker = threading.Thread(target=run_writer)
+    worker.start()
+    worker.join(timeout=5)
+    seen["writer_blocked"] = worker.is_alive()
+
+    release.set()
+    holder.join(timeout=30)
+    worker.join(timeout=30)
+
+    seen["errors"] = errors
+    return seen
+
+
+def test_exam_cancellation_after_the_locked_read_is_not_blocked(engine) -> None:
+    """A late exam cancellation is NOT serialized by the invitation lock.
+
+    The consent transaction holds the invitation lock and has already computed
+    its outcome. Cancelling the exam touches only the exam row, so it commits
+    immediately and the consent is then inserted against a cancelled exam.
+    """
+
+    invitation_id, raw = seed(engine)
+
+    seen = _run_while_consent_holds_the_lock(
+        engine, raw, lambda: _cancel_exam(engine, invitation_id)
+    )
+
+    assert seen["errors"] == []
+    assert seen["outcome"] is InvitationValidationOutcome.ELIGIBLE
+    # The cancellation did not wait for the invitation lock.
+    assert seen["writer_blocked"] is False
+
+    # The residual window, stated plainly: consent exists for a cancelled exam.
+    assert len(consent_rows(engine, invitation_id)) == 1
+    with engine.connect() as connection:
+        exam_status = connection.execute(
+            text(
+                "SELECT status FROM exams WHERE id = ("
+                "SELECT exam_id FROM exam_invitations WHERE id = :invitation_id)"
+            ),
+            {"invitation_id": invitation_id},
+        ).scalar_one()
+    assert exam_status == "Cancelled"
+
+
+def test_attempt_creation_after_the_locked_read_is_blocked_by_the_foreign_key(
+    engine,
+) -> None:
+    """Creating the attempt DOES wait, because of the composite foreign key.
+
+    ``fk_attempt_invitation_identity`` makes the insert take a ``FOR KEY SHARE``
+    lock on the invitation, which cannot proceed while the consent transaction
+    holds ``FOR UPDATE``. So the start cannot interleave with the consent write.
+
+    This is a real serialization point, but it is a side effect of the foreign
+    key rather than a designed contract. It is recorded here so nobody assumes
+    the invitation lock alone is what protects the start path.
+    """
+
+    invitation_id, raw = seed(engine)
+
+    seen = _run_while_consent_holds_the_lock(
+        engine, raw, lambda: _start_attempt(engine, invitation_id)
+    )
+
+    assert seen["errors"] == []
+    assert seen["outcome"] is InvitationValidationOutcome.ELIGIBLE
+    # The attempt insert waited on the invitation lock held by the consent write.
+    assert seen["writer_blocked"] is True
+
+    # Serialized: the consent committed first, and the attempt was created after.
+    assert len(consent_rows(engine, invitation_id)) == 1
+
+
+def test_attempt_transition_after_the_locked_read_is_not_blocked(engine) -> None:
+    """A late ``Not Started -> In Progress`` transition is NOT serialized.
+
+    The attempt row already exists, so no foreign-key check runs and nothing
+    touches the invitation row. The transition commits while the consent
+    transaction holds the invitation lock, and the consent is then inserted
+    against an attempt that has already started.
+    """
+
+    invitation_id, raw = seed(engine)
+
+    # The attempt exists before the consent submission, as the PRD's order
+    # allows: the row is created with the invitation and starts later.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO assessment_attempts "
+                "(exam_id, candidate_id, exam_invitation_id, status, deadline_at) "
+                "SELECT exam_id, candidate_id, id, 'Not Started', :deadline_at "
+                "FROM exam_invitations WHERE id = :invitation_id"
+            ),
+            {
+                "deadline_at": NOW + timedelta(minutes=25),
+                "invitation_id": invitation_id,
+            },
+        )
+
+    def transition() -> None:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE assessment_attempts SET status = 'In Progress', "
+                    "started_at = :started_at "
+                    "WHERE exam_invitation_id = :invitation_id"
+                ),
+                {"started_at": NOW, "invitation_id": invitation_id},
+            )
+
+    seen = _run_while_consent_holds_the_lock(engine, raw, transition)
+
+    assert seen["errors"] == []
+    assert seen["outcome"] is InvitationValidationOutcome.ELIGIBLE
+    # The transition did not wait for the invitation lock.
+    assert seen["writer_blocked"] is False
+
+    # The residual window: consent created after the attempt started.
+    assert len(consent_rows(engine, invitation_id)) == 1
+    with engine.connect() as connection:
+        attempt_status = connection.execute(
+            text(
+                "SELECT status FROM assessment_attempts "
+                "WHERE exam_invitation_id = :invitation_id"
+            ),
+            {"invitation_id": invitation_id},
+        ).scalar_one()
+    assert attempt_status == "In Progress"
+
+
+def test_a_writer_that_takes_the_invitation_lock_is_serialized(engine) -> None:
+    """The contract the future writers must follow, proved on a real server.
+
+    A cancellation that takes the invitation lock first blocks the consent
+    submission, and once it commits the submission sees the cancellation and
+    refuses. This is the behaviour Issue #97 already provides, and it is why the
+    missing piece belongs in the future lifecycle writers rather than here.
+    """
+
+    invitation_id, raw = seed(engine)
+    locked = threading.Event()
+    release = threading.Event()
+    errors: list[BaseException] = []
+    outcome: dict[str, object] = {}
+
+    def cancel_under_the_invitation_lock() -> None:
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "SELECT id FROM exam_invitations "
+                        "WHERE id = :invitation_id FOR UPDATE"
+                    ),
+                    {"invitation_id": invitation_id},
+                ).scalar_one()
+                connection.execute(
+                    text(
+                        "UPDATE exam_invitations SET status = 'Cancelled' "
+                        "WHERE id = :invitation_id"
+                    ),
+                    {"invitation_id": invitation_id},
+                )
+                locked.set()
+                release.wait(timeout=20)
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+            locked.set()
+
+    def submit() -> None:
+        try:
+            with Session(engine) as session:
+                result = record_candidate_consent(
+                    session, request_for(raw), now_fn=lambda: NOW
+                )
+                session.commit()
+                outcome["status"] = result.status
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    holder = threading.Thread(target=cancel_under_the_invitation_lock)
+    holder.start()
+    assert locked.wait(timeout=20), "the cancelling writer never took the lock"
+
+    submitter = threading.Thread(target=submit)
+    submitter.start()
+    submitter.join(timeout=1.5)
+    assert submitter.is_alive(), "consent submission did not block on the lock"
+
+    release.set()
+    holder.join(timeout=30)
+    submitter.join(timeout=30)
+
+    assert errors == []
+    assert outcome["status"] is ConsentSubmissionStatus.UNUSABLE_INVITATION
+    assert consent_rows(engine, invitation_id) == []
