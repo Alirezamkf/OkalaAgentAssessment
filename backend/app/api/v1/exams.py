@@ -1,16 +1,23 @@
-"""Exam configuration endpoints (Issues #64 and #66).
+"""Exam configuration and lifecycle endpoints (Issues #64, #66, and #77).
 
-This module exposes exam creation and exam configuration updates to HR. Both
-handlers are deliberately thin: they authenticate, delegate every rule to the
-Issue #62 schemas and the Issue #63/#65 services, and translate domain failures
-into fixed responses. They do not re-validate the duration range, the
-availability window, the name rules, the name allocation sequence, or the
-FR-01 edit lock, because those already live in exactly one place.
+This module exposes exam creation, exam configuration updates, and exam
+publication to HR. Every handler is deliberately thin: it authenticates,
+delegates every rule to the Issue #62 schemas and the Issue #63/#65/#76
+services, and translates domain failures into fixed responses. They do not
+re-validate the duration range, the availability window, the name rules, the
+name allocation sequence, the FR-01 edit lock, or any FR-08 publication rule,
+because those already live in exactly one place.
 
 The update handler in particular never queries ``AssessmentAttempt`` itself: the
 historical first-entry lock is owned by ``app.services.exam_update``, and
 duplicating that query here would create a second definition of the rule that
 could drift from the service.
+
+The publication handler likewise owns no lifecycle rule. It never inspects
+``Exam.status``, never reads a question or option, and never writes the status
+column. ``app.services.exam_publication.publish_exam`` decides eligibility,
+runs the Issue #75 validation, and performs the ``Created -> Published``
+transition; this route only maps its outcomes to HTTP.
 
 Authorization
 -------------
@@ -68,6 +75,12 @@ from app.database.connection import get_db
 from app.schemas.exam import ExamCreateRequest, ExamResponse, ExamUpdateRequest
 from app.services.exam_creation import create_exam
 from app.services.exam_name import ExamNameConflictError
+from app.services.exam_publication import (
+    ExamPublishIneligibleStateError,
+    ExamPublishNotFoundError,
+    ExamPublishValidationFailedError,
+    publish_exam,
+)
 from app.services.exam_update import (
     ExamUpdateDurationError,
     ExamUpdateLockedError,
@@ -158,6 +171,81 @@ def _update_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam could not be updated",
+    )
+
+
+def _publish_not_found() -> HTTPException:
+    """Return a fresh 404 for an unknown exam id on the publication route.
+
+    Built separately from ``_exam_not_found`` so the two routes can diverge in
+    wording without one silently changing the other. The detail does not echo the
+    requested id.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam not found",
+    )
+
+
+def _publish_ineligible() -> HTTPException:
+    """Return a fresh 409 for an exam that is not in ``Created``.
+
+    The detail is fixed and does not report the exam's current status. That is a
+    deliberate choice, not an oversight: the status is not secret, but echoing it
+    would let the response body differ per state and invite a client to branch on
+    a value the PRD does not define a publication behaviour for. A client learns
+    only that this exam cannot be published in its current state.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Exam is not eligible for publication",
+    )
+
+
+def _publish_validation_failed(
+    error: ExamPublishValidationFailedError,
+) -> HTTPException:
+    """Return a fresh 422 carrying the structured FR-08 violation list.
+
+    FR-08 (page 7) requires the errors to be shown to HR, and HR needs the whole
+    list to fix the exam in one pass, so the violations are returned rather than
+    collapsed into a single message. Each entry carries the stable violation code
+    and the offending question id (``None`` for exam-level violations).
+
+    What is deliberately absent: question text, option text, scores, and answer
+    keys. The codes and ids are enough to point HR at the exact question, and
+    NFR-08 keeps content out of responses and logs. The service's own exception
+    message is not echoed either, so the body cannot leak internal wording.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={
+            "message": "Exam failed publication validation",
+            "violations": [
+                {
+                    "code": violation.code.value,
+                    "question_id": violation.question_id,
+                    "detail": violation.detail,
+                }
+                for violation in error.validation.violations
+            ],
+        },
+    )
+
+
+def _publish_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during publication.
+
+    Fixed and generic: nothing about the database, the statement, the driver, or
+    the stack reaches the client.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam could not be published",
     )
 
 
@@ -270,6 +358,85 @@ def update_exam_route(
         # and the server's own error handling decides what the client sees. The
         # rollback still runs first, so an unexpected failure cannot leave a
         # partially applied update or a session holding a failed unit of work.
+        db.rollback()
+        raise
+
+    return ExamResponse.model_validate(exam)
+
+
+@router.post(
+    "/exams/{exam_id}/publication",
+    response_model=ExamResponse,
+    status_code=status.HTTP_200_OK,
+)
+def publish_exam_route(
+    exam_id: int,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> ExamResponse:
+    """Publish one exam and return its updated representation.
+
+    ``POST`` is the method for this action because publication is not a
+    representation replacement (``PUT``) and not a partial field edit
+    (``PATCH``): it is a lifecycle transition on a sub-resource of the exam. The
+    path names that sub-resource explicitly so the operation cannot be confused
+    with a configuration update on ``/exams/{exam_id}``.
+
+    The route owns no business rule. Eligibility, the FR-08 validation, and the
+    ``Created -> Published`` transition are all decided by
+    ``app.services.exam_publication.publish_exam``. The handler never reads
+    ``Exam.status``, never reads a question or option, and never writes an ORM
+    field. It does not create invitations, registrations, or attempts, and it
+    sends no notification: those are separate steps the PRD assigns elsewhere
+    (section 5.1 steps 5 and 6).
+
+    ``actor`` is required for authentication and authorization only. The PRD does
+    not make publication conditional on who created the exam, so the actor's
+    identity is not passed to the service and cannot influence the outcome.
+
+    Transaction ownership follows the established convention: the service flushes
+    and rolls back on database failure, and this route commits once, after a
+    successful return. Every failure path rolls back explicitly, so a failed
+    publication never leaves the exam in a changed state.
+
+    A repeat publication of an already-``Published`` exam is rejected with 409.
+    That is the service's conservative reading of a case the approved PRD does
+    not settle, not an explicit PRD requirement; see the module note in
+    ``app.services.exam_publication``.
+    """
+
+    try:
+        exam = publish_exam(db, exam_id=exam_id)
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamPublishNotFoundError:
+        # Raised before any write, so there is nothing to discard. The rollback
+        # still runs to release the row lock taken by the retrieval query.
+        db.rollback()
+        raise _publish_not_found() from None
+    except ExamPublishIneligibleStateError:
+        # Also raised before any write; the rollback releases the row lock.
+        db.rollback()
+        raise _publish_ineligible() from None
+    except ExamPublishValidationFailedError as error:
+        # The service validates before mutating the ORM object, so nothing was
+        # written. The rollback releases the row lock and guarantees the exam
+        # stays in Created, which is FR-08's failure contract.
+        db.rollback()
+        raise _publish_validation_failed(error) from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # applied status change. A second rollback is a harmless no-op.
+        db.rollback()
+        raise _publish_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially applied publication or a session holding a failed unit of
+        # work.
         db.rollback()
         raise
 

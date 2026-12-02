@@ -840,6 +840,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # configuration; the FR-01 edit lock is decided by the Issue #65 service.
         # It exposes no attempt, candidate, question, answer, or key data.
         "/api/v1/exams/{exam_id}",
+        # Issue #77: authenticated HR exam publication. It accepts no request
+        # body, takes the exam id in the path, and returns the persisted exam
+        # configuration with status Published. Eligibility, the FR-08 validation,
+        # and the state transition are decided by the Issue #76 service. It
+        # exposes no question text, option text, answer key, candidate, or
+        # attempt data, and it creates no invitation.
+        "/api/v1/exams/{exam_id}/publication",
         # Issue #71: authenticated HR template question creation. It accepts a
         # question and its complete option set and returns the persisted
         # question with correctness flags to the authorized HR caller only.
