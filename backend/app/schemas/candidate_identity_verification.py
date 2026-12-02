@@ -34,13 +34,12 @@ validator would copy the raw token into the response body and, through request
 logging, into the logs. ``hide_input_in_errors`` does not prevent this, because
 the echo is produced by FastAPI's handler rather than by Pydantic's message.
 
-Every validator in this module is therefore field-level, so the echoed input is
-at most the single offending field. The cross-field rules (at least one contact
-identifier, phone region handling, canonical phone normalization) live in
-``normalize_identity_contact``, a plain function that raises a domain error
-instead of a validation error. Callers run it after model construction, so a
-missing-identifier or bad-phone request never produces a 422 body containing the
-token.
+The token field deliberately uses ``SkipValidation[str]``: Pydantic must not
+validate its value or echo it in a 422 response, even for malformed, overlong,
+or non-string input. The plain ``normalize_identity_contact`` function validates
+the token and cross-field rules after model construction, raising a fixed domain
+error with no user input. The caller must invoke this function before using the
+token or its normalized contact values.
 
 This is a deliberate departure from ``CandidateRegistrationRequest``, which does
 use a model validator. That schema carries no credential, so the echo is
@@ -51,7 +50,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 import phonenumbers
-from pydantic import EmailStr, Field, field_validator
+from pydantic import EmailStr, Field, SkipValidation, field_validator
 
 from app.schemas.base import StrictModel
 from app.services.candidate_identity import (
@@ -112,29 +111,10 @@ class CandidateIdentityVerificationRequest(StrictModel):
     ``candidate_code`` without naming them anywhere in the contract.
     """
 
-    token: str = Field(min_length=1, max_length=MAX_TOKEN_LENGTH)
+    token: SkipValidation[str]
     email: EmailStr | None = None
     phone: str | None = Field(default=None, max_length=50)
     phone_region: str | None = None
-
-    @field_validator("token")
-    @classmethod
-    def validate_token_shape(cls, value: str) -> str:
-        """Reject a blank or malformed token before any lookup happens.
-
-        The value is stripped but otherwise returned unchanged: the token is an
-        opaque credential and must not be normalized, case-folded, or truncated,
-        because the digest is computed over the exact issued string.
-        """
-
-        token = value.strip()
-        if not token:
-            raise ValueError("Invitation token must not be blank")
-        if len(token) < MIN_TOKEN_LENGTH:
-            raise ValueError("Invitation token is malformed")
-        if not _TOKEN_ALPHABET.issuperset(token):
-            raise ValueError("Invitation token is malformed")
-        return token
 
     @field_validator("email")
     @classmethod
@@ -192,6 +172,21 @@ class NormalizedIdentityContact:
     phone: str | None
 
 
+def _validate_invitation_token(value: object) -> str:
+    """Validate an opaque token without creating a Pydantic error containing it."""
+
+    if not isinstance(value, str):
+        raise CandidateIdentityInputError("Invalid invitation token")
+
+    # Do not trim or otherwise normalize bearer credentials: the issued token
+    # must be hashed exactly as received. Whitespace therefore makes it invalid.
+    if not MIN_TOKEN_LENGTH <= len(value) <= MAX_TOKEN_LENGTH:
+        raise CandidateIdentityInputError("Invalid invitation token")
+    if not _TOKEN_ALPHABET.issuperset(value):
+        raise CandidateIdentityInputError("Invalid invitation token")
+    return value
+
+
 def normalize_identity_contact(
     request: CandidateIdentityVerificationRequest,
 ) -> NormalizedIdentityContact:
@@ -216,6 +211,8 @@ def normalize_identity_contact(
         CandidateIdentityInputError: The combination is unusable. The message is
             fixed and carries no token, contact value, or candidate identifier.
     """
+
+    _validate_invitation_token(request.token)
 
     if request.email is None and request.phone is None:
         raise CandidateIdentityInputError(
