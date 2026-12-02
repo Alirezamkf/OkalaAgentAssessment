@@ -140,10 +140,10 @@ export const ResultsView: React.FC = () => {
     const q = (customText ?? chatInput).trim();
     if (!q) return;
 
-    const userMsg: ChatMessage = { id: `u-${Date.now()}`, sender: 'user', text: q };
+    const userMsg: ChatMessage = { id: `u-${messages.length}`, sender: 'user', text: q };
     const reply = computeDataBoundResponse(q);
     const botMsg: ChatMessage = {
-      id: `a-${Date.now() + 1}`,
+      id: `a-${messages.length + 1}`,
       sender: 'assistant',
       text: reply.text,
       isGuardrailRefusal: reply.refused,

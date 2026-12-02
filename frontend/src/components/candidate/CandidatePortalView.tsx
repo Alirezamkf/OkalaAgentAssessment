@@ -42,6 +42,13 @@ export const CandidatePortalView: React.FC = () => {
   const [loginMode, setLoginMode] = useState<CandidateLoginPreview>('both');
   const [phone, setPhone] = useState('09123456789');
   const [email, setEmail] = useState(activeAssignment?.contact ?? 'amir.rezaei@example.com');
+  const [previousAssignment, setPreviousAssignment] = useState(activeAssignment);
+  if (activeAssignment !== previousAssignment) {
+    setPreviousAssignment(activeAssignment);
+    if (activeAssignment?.contact && activeAssignment.contact.includes('@')) {
+      setEmail(activeAssignment.contact);
+    }
+  }
   const [lockSeconds, setLockSeconds] = useState(54);
   const [consentAgreed, setConsentAgreed] = useState(true);
 
@@ -51,7 +58,18 @@ export const CandidatePortalView: React.FC = () => {
   const [screenReady, setScreenReady] = useState(false);
 
   // Exam Runner State
-  const [examSecondsLeft, setExamSecondsLeft] = useState((activeTemplate?.durationMinutes ?? 25) * 60);
+  const examDurationSeconds =
+    (activeAssignment?.durationMinutes ?? activeTemplate?.durationMinutes ?? 25) * 60;
+  const [examSecondsLeft, setExamSecondsLeft] = useState(examDurationSeconds);
+  const [examTimerSource, setExamTimerSource] = useState({ step, activeAssignment, activeTemplate });
+  if (
+    examTimerSource.step !== step ||
+    examTimerSource.activeAssignment !== activeAssignment ||
+    examTimerSource.activeTemplate !== activeTemplate
+  ) {
+    setExamTimerSource({ step, activeAssignment, activeTemplate });
+    if (step === 'exam') setExamSecondsLeft(examDurationSeconds);
+  }
   const [currentQIdx, setCurrentQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const [tabExitCount, setTabExitCount] = useState(0);
@@ -59,14 +77,7 @@ export const CandidatePortalView: React.FC = () => {
   const [submittedAttempt, setSubmittedAttempt] = useState<ExamAttempt | null>(null);
 
   useEffect(() => {
-    if (activeAssignment?.contact && activeAssignment.contact.includes('@')) {
-      setEmail(activeAssignment.contact);
-    }
-  }, [activeAssignment]);
-
-  useEffect(() => {
     if (loginMode !== 'lockout') return;
-    setLockSeconds(54);
     const id = window.setInterval(() => {
       setLockSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
@@ -75,7 +86,6 @@ export const CandidatePortalView: React.FC = () => {
 
   useEffect(() => {
     if (step !== 'exam') return;
-    setExamSecondsLeft((activeAssignment?.durationMinutes ?? activeTemplate?.durationMinutes ?? 25) * 60);
     const id = window.setInterval(() => {
       setExamSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
@@ -96,7 +106,12 @@ export const CandidatePortalView: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVis);
       document.removeEventListener('copy', handleCopy);
     };
-  }, [step, activeAssignment, activeTemplate]);
+  }, [step]);
+
+  const handleLoginModeChange = (mode: CandidateLoginPreview) => {
+    if (mode === 'lockout') setLockSeconds(54);
+    setLoginMode(mode);
+  };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,7 +261,7 @@ export const CandidatePortalView: React.FC = () => {
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => setLoginMode(m.id)}
+                    onClick={() => handleLoginModeChange(m.id)}
                     className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                       loginMode === m.id
                         ? 'bg-[#28252E] text-white'

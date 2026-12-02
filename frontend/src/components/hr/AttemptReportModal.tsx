@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { ExamAttempt, HrDecision } from '../../types';
 import { toFa } from '../../utils/persian';
@@ -24,13 +24,14 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({
   const { updateAttemptDecision, showToast } = useApp();
   const [decision, setDecision] = useState<HrDecision>('نامشخص');
   const [note, setNote] = useState('');
-
-  useEffect(() => {
+  const [previousAttempt, setPreviousAttempt] = useState(attempt);
+  if (attempt !== previousAttempt) {
+    setPreviousAttempt(attempt);
     if (attempt) {
       setDecision(attempt.hrDecision);
       setNote(attempt.hrNote ?? '');
     }
-  }, [attempt]);
+  }
 
   if (!attempt) return null;
 

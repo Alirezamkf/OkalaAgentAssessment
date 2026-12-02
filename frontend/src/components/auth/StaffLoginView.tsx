@@ -17,7 +17,6 @@ export const StaffLoginView: React.FC = () => {
 
   useEffect(() => {
     if (previewMode !== 'lockout') return;
-    setLockSeconds(54);
     const timer = window.setInterval(() => {
       setLockSeconds((prev) => {
         if (prev <= 1) {
@@ -31,6 +30,7 @@ export const StaffLoginView: React.FC = () => {
   }, [previewMode]);
 
   const handleModeSwitch = (mode: LoginPreviewMode) => {
+    if (mode === 'lockout') setLockSeconds(54);
     setPreviewMode(mode);
     setErrorMsg(
       mode === 'error'

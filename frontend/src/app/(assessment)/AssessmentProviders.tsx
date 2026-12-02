@@ -170,15 +170,25 @@ function RouteSync({ pathname, search }: { pathname: string; search: string }) {
   });
   const userRoleRef = useRef(app.currentUser?.role ?? null);
 
-  navigateRef.current = app.navigate;
-  stateRef.current = {
-    route: app.route,
-    hrExamSection: app.hrExamSection,
-    selectedExamReportId: app.selectedExamReportId,
-    techOpsTab: app.techOpsTab,
-    activeCandidateToken: app.activeCandidateToken,
-  };
-  userRoleRef.current = app.currentUser?.role ?? null;
+  useEffect(() => {
+    navigateRef.current = app.navigate;
+    stateRef.current = {
+      route: app.route,
+      hrExamSection: app.hrExamSection,
+      selectedExamReportId: app.selectedExamReportId,
+      techOpsTab: app.techOpsTab,
+      activeCandidateToken: app.activeCandidateToken,
+    };
+    userRoleRef.current = app.currentUser?.role ?? null;
+  }, [
+    app.activeCandidateToken,
+    app.currentUser?.role,
+    app.hrExamSection,
+    app.navigate,
+    app.route,
+    app.selectedExamReportId,
+    app.techOpsTab,
+  ]);
 
   useEffect(() => {
     const target = parseRoute(pathname, search, stateRef.current);
