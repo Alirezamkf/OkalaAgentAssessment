@@ -264,6 +264,7 @@ def make_exam(db, *, exam_id=1, available_until=None, storage_ref=None):
             id=exam_id,
             exam_invitation_id=invitation.id,
             accepted_at=NOW - 190 * DAY,
+            consent_text_version=1,
         )
     )
     db.commit()

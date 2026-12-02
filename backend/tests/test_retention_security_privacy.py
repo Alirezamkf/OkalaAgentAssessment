@@ -340,6 +340,7 @@ def seed_exam(
             id=exam_id,
             exam_invitation_id=invitation.id,
             accepted_at=NOW - 190 * DAY,
+            consent_text_version=1,
         )
     )
     db.commit()
