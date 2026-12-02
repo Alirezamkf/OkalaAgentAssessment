@@ -523,3 +523,165 @@ def test_migration_pins_the_initial_version_as_a_literal() -> None:
     )
     assert "from app.services" not in source
     assert "import app.services" not in source
+
+
+# ---------------------------------------------------------------------------
+# Authoritative state under the row lock
+# ---------------------------------------------------------------------------
+
+
+def _insert_attempt(engine, invitation_id: int, status: str) -> None:
+    """Insert the invitation's attempt row directly, as another writer would."""
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO assessment_attempts "
+                "(exam_id, candidate_id, exam_invitation_id, status, started_at, "
+                "deadline_at) "
+                "SELECT exam_id, candidate_id, id, :status, :started_at, :deadline_at "
+                "FROM exam_invitations WHERE id = :invitation_id"
+            ),
+            {
+                "status": status,
+                "started_at": NOW - timedelta(minutes=5),
+                "deadline_at": NOW + timedelta(minutes=20),
+                "invitation_id": invitation_id,
+            },
+        )
+
+
+def test_consent_waits_for_a_concurrent_invitation_lock(engine) -> None:
+    """A committed cancellation under the lock blocks the consent write.
+
+    This is the Finding 2 race on a real server: transaction A holds the
+    invitation row lock and cancels the invitation, transaction B submits consent
+    and must wait. When A commits, B's locked read sees the cancellation and
+    refuses to create a row. Without the lock B would decide from its pre-lock
+    snapshot and write consent against a cancelled invitation.
+    """
+
+    invitation_id, raw = seed(engine)
+    locked = threading.Event()
+    release = threading.Event()
+    errors: list[BaseException] = []
+    outcome: dict[str, object] = {}
+
+    def cancel_under_lock() -> None:
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "SELECT id FROM exam_invitations WHERE id = :invitation_id "
+                        "FOR UPDATE"
+                    ),
+                    {"invitation_id": invitation_id},
+                ).scalar_one()
+                connection.execute(
+                    text(
+                        "UPDATE exam_invitations SET status = 'Cancelled' "
+                        "WHERE id = :invitation_id"
+                    ),
+                    {"invitation_id": invitation_id},
+                )
+                locked.set()
+                # Hold the lock until the submitting thread is provably waiting.
+                release.wait(timeout=20)
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+            locked.set()
+
+    def submit() -> None:
+        try:
+            with Session(engine) as session:
+                result = record_candidate_consent(
+                    session, request_for(raw), now_fn=lambda: NOW
+                )
+                session.commit()
+                outcome["status"] = result.status
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    holder = threading.Thread(target=cancel_under_lock)
+    holder.start()
+    assert locked.wait(timeout=20), "the cancelling transaction never took the lock"
+
+    submitter = threading.Thread(target=submit)
+    submitter.start()
+
+    # The submitter must still be blocked on the row lock while it is held.
+    submitter.join(timeout=1.5)
+    assert submitter.is_alive(), (
+        "consent submission did not block on the invitation row lock"
+    )
+
+    release.set()
+    holder.join(timeout=30)
+    submitter.join(timeout=30)
+
+    assert errors == []
+    assert outcome["status"] is ConsentSubmissionStatus.UNUSABLE_INVITATION
+    assert consent_rows(engine, invitation_id) == []
+
+
+def test_in_progress_attempt_without_consent_is_refused_on_postgres(engine) -> None:
+    """Section 5.2 ordering holds on a real server: no consent after the start."""
+
+    invitation_id, raw = seed(engine)
+    _insert_attempt(engine, invitation_id, "In Progress")
+
+    with Session(engine) as session:
+        result = record_candidate_consent(
+            session, request_for(raw), now_fn=lambda: NOW
+        )
+        session.commit()
+
+    assert result.status is ConsentSubmissionStatus.ATTEMPT_ALREADY_STARTED
+    assert result.response is None
+    assert consent_rows(engine, invitation_id) == []
+
+    with engine.connect() as connection:
+        attempt = connection.execute(
+            text(
+                "SELECT status, started_at, completed_at FROM assessment_attempts "
+                "WHERE exam_invitation_id = :invitation_id"
+            ),
+            {"invitation_id": invitation_id},
+        ).one()
+    assert attempt.status == "In Progress"
+    assert attempt.started_at is not None
+    assert attempt.completed_at is None
+
+
+def test_in_progress_attempt_with_existing_consent_returns_it_on_postgres(
+    engine,
+) -> None:
+    """Re-entry reports the consent already on record, unchanged."""
+
+    invitation_id, raw = seed(engine)
+
+    accepted_at = NOW - timedelta(minutes=20)
+    with Session(engine) as session:
+        first = record_candidate_consent(
+            session, request_for(raw), now_fn=lambda: accepted_at
+        )
+        session.commit()
+    assert first.status is ConsentSubmissionStatus.ACCEPTED
+
+    _insert_attempt(engine, invitation_id, "In Progress")
+
+    with Session(engine) as session:
+        result = record_candidate_consent(
+            session, request_for(raw), now_fn=lambda: NOW
+        )
+        session.commit()
+
+    assert result.status is ConsentSubmissionStatus.ALREADY_ACCEPTED
+    assert result.created is False
+    assert result.response is not None
+    assert result.response.accepted_at == accepted_at
+
+    rows = consent_rows(engine, invitation_id)
+    assert len(rows) == 1
+    assert rows[0].accepted_at == accepted_at
+    assert rows[0].consent_text_version == CONSENT_TEXT_VERSION

@@ -550,10 +550,13 @@ def test_terminal_attempt_is_refused(db: Session) -> None:
     assert consents(db) == []
 
 
-def test_in_progress_attempt_may_still_record_a_missing_consent(
-    db: Session,
-) -> None:
-    """Section 5.3 permits re-entry; a missing row is still recordable."""
+def test_in_progress_attempt_without_consent_is_refused(db: Session) -> None:
+    """Section 5.2: consent precedes the start, so it cannot be created after it.
+
+    Section 5.3 permits re-entry with the same link, but re-entry does not
+    authorize collecting a consent that was never collected. The submission is
+    refused and nothing is written.
+    """
 
     hr = make_hr(db)
     exam = make_exam(db, hr)
@@ -561,23 +564,78 @@ def test_in_progress_attempt_may_still_record_a_missing_consent(
     invitation, raw = make_invitation(
         db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=5)
     )
+    attempt = AssessmentAttempt(
+        exam_invitation_id=invitation.id,
+        candidate_id=candidate.id,
+        exam_id=exam.id,
+        status=AttemptStatus.IN_PROGRESS,
+        started_at=NOW - timedelta(minutes=5),
+        deadline_at=NOW + timedelta(minutes=20),
+    )
+    db.add(attempt)
+    db.commit()
+    attempt_id = attempt.id
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.ATTEMPT_ALREADY_STARTED
+    assert result.accepted is False
+    assert result.response is None
+    assert consents(db) == []
+
+    # The attempt is untouched: still running, same start, same deadline.
+    db.expire_all()
+    stored = db.get(AssessmentAttempt, attempt_id)
+    assert stored is not None
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert stored.started_at is not None
+    assert stored.completed_at is None
+
+
+def test_in_progress_attempt_with_existing_consent_returns_it_unchanged(
+    db: Session,
+) -> None:
+    """Re-entry reports the consent already on record, without changing it."""
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=30)
+    )
+    db.commit()
+
+    # The consent was collected before the start, as the PRD requires.
+    accepted_at = NOW - timedelta(minutes=20)
+    first = record(db, raw, at=accepted_at)
+    db.commit()
+    assert first.status is ConsentSubmissionStatus.ACCEPTED
+
+    # Then the attempt starts and the candidate re-enters the link.
     db.add(
         AssessmentAttempt(
             exam_invitation_id=invitation.id,
             candidate_id=candidate.id,
             exam_id=exam.id,
             status=AttemptStatus.IN_PROGRESS,
-            started_at=NOW - timedelta(minutes=5),
-            deadline_at=NOW + timedelta(minutes=20),
+            started_at=NOW - timedelta(minutes=10),
+            deadline_at=NOW + timedelta(minutes=15),
         )
     )
     db.commit()
 
-    result = record(db, raw)
+    result = record(db, raw, at=NOW)
     db.commit()
 
-    assert result.status is ConsentSubmissionStatus.ACCEPTED
+    assert result.status is ConsentSubmissionStatus.ALREADY_ACCEPTED
+    assert result.created is False
+    assert result.response is not None
+    # The original instant is preserved, not the re-entry time.
+    assert result.response.accepted_at == accepted_at
     assert len(consents(db)) == 1
+    assert consents(db)[0].accepted_at.replace(tzinfo=timezone.utc) == accepted_at
+    assert consents(db)[0].consent_text_version == CONSENT_TEXT_VERSION
 
 
 # ---------------------------------------------------------------------------
@@ -1099,3 +1157,244 @@ def test_service_has_no_revocation_or_update_operation() -> None:
 
     for forbidden in ("revoke", "withdraw", "update", "delete", "change"):
         assert not any(forbidden in name.lower() for name in public)
+
+
+# ---------------------------------------------------------------------------
+# 10. Authoritative state is re-read under the invitation lock
+# ---------------------------------------------------------------------------
+#
+# These tests reproduce the Finding 2 race: a state change is committed by
+# another transaction between the moment the invitation is first resolved and
+# the moment this transaction would write. The service must act on the locked,
+# refreshed state and not on a pre-lock snapshot.
+#
+# SQLite ignores ``FOR UPDATE``, so the lock itself is not what is proved here;
+# ``test_candidate_consent_postgres.py`` proves that. What these tests prove is
+# the part that is portable and that the bug actually lived in: the decision is
+# recomputed from refreshed database values, so a committed cancellation or a
+# committed start is honoured even when the session already holds the old
+# objects in its identity map.
+
+
+def _commit_elsewhere(db: Session, mutate) -> None:
+    """Apply ``mutate`` in a separate session and commit it.
+
+    A second session on the same engine is a second connection, so this is a
+    real commit by another transaction rather than an in-session flush. The
+    caller's session keeps its already-loaded objects, which is exactly the
+    stale-identity-map condition the fix has to survive.
+    """
+
+    with Session(db.get_bind()) as other:
+        mutate(other)
+        other.commit()
+
+
+def test_invitation_cancelled_before_the_locked_read_is_refused(db: Session) -> None:
+    """A cancellation committed before the write must prevent consent creation."""
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=5)
+    )
+    db.commit()
+    invitation_id = invitation.id
+
+    # The caller's session now holds a Pending invitation in its identity map.
+    assert invitation.status is InvitationStatus.PENDING
+
+    def cancel(other: Session) -> None:
+        stored = other.get(ExamInvitation, invitation_id)
+        stored.status = InvitationStatus.CANCELLED
+
+    _commit_elsewhere(db, cancel)
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.UNUSABLE_INVITATION
+    assert result.response is None
+    assert consents(db) == []
+
+
+def test_exam_cancelled_before_the_locked_read_is_refused(db: Session) -> None:
+    """An exam cancellation committed before the write must also refuse."""
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=5)
+    )
+    db.commit()
+    exam_id = exam.id
+
+    assert exam.status is ExamStatus.PUBLISHED
+
+    def cancel(other: Session) -> None:
+        stored = other.get(Exam, exam_id)
+        stored.status = ExamStatus.CANCELLED
+
+    _commit_elsewhere(db, cancel)
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.UNUSABLE_INVITATION
+    assert consents(db) == []
+
+
+def test_attempt_started_before_the_locked_read_is_refused(db: Session) -> None:
+    """A start committed before the write must prevent first-time consent.
+
+    The session already holds a Not Started attempt, so a decision made from the
+    identity map would wrongly create the consent.
+    """
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=5)
+    )
+    attempt = AssessmentAttempt(
+        exam_invitation_id=invitation.id,
+        candidate_id=candidate.id,
+        exam_id=exam.id,
+        status=AttemptStatus.NOT_STARTED,
+        deadline_at=NOW + timedelta(minutes=25),
+    )
+    db.add(attempt)
+    db.commit()
+    attempt_id = attempt.id
+
+    assert attempt.status is AttemptStatus.NOT_STARTED
+
+    def start(other: Session) -> None:
+        stored = other.get(AssessmentAttempt, attempt_id)
+        stored.status = AttemptStatus.IN_PROGRESS
+        stored.started_at = NOW - timedelta(minutes=1)
+        stored.deadline_at = NOW + timedelta(minutes=24)
+
+    _commit_elsewhere(db, start)
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.ATTEMPT_ALREADY_STARTED
+    assert result.response is None
+    assert consents(db) == []
+
+    # The attempt was not modified by the refusal.
+    db.expire_all()
+    stored = db.get(AssessmentAttempt, attempt_id)
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert stored.started_at is not None
+
+
+def test_terminal_attempt_before_the_locked_read_is_refused(db: Session) -> None:
+    """An attempt that reached a terminal state before the write is refused."""
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=5)
+    )
+    attempt = AssessmentAttempt(
+        exam_invitation_id=invitation.id,
+        candidate_id=candidate.id,
+        exam_id=exam.id,
+        status=AttemptStatus.NOT_STARTED,
+        deadline_at=NOW + timedelta(minutes=25),
+    )
+    db.add(attempt)
+    db.commit()
+    attempt_id = attempt.id
+
+    def submit(other: Session) -> None:
+        stored = other.get(AssessmentAttempt, attempt_id)
+        stored.status = AttemptStatus.SUBMITTED
+        stored.started_at = NOW - timedelta(minutes=20)
+        stored.deadline_at = NOW + timedelta(minutes=5)
+        stored.completed_at = NOW - timedelta(minutes=1)
+
+    _commit_elsewhere(db, submit)
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.UNUSABLE_INVITATION
+    assert consents(db) == []
+
+
+def test_identity_verified_after_the_initial_resolution_is_honoured(
+    db: Session,
+) -> None:
+    """The precondition is read under the lock, not from the earlier snapshot.
+
+    The mirror image of the race: the session holds an unverified invitation, and
+    verification is committed elsewhere before the write. Acting on the stale copy
+    would refuse a submission that is now legitimate.
+    """
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(db, exam, candidate)
+    db.commit()
+    invitation_id = invitation.id
+
+    assert invitation.identity_verified_at is None
+
+    verified_at = NOW - timedelta(minutes=2)
+
+    def verify(other: Session) -> None:
+        stored = other.get(ExamInvitation, invitation_id)
+        stored.identity_verified_at = verified_at
+
+    _commit_elsewhere(db, verify)
+
+    result = record(db, raw)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.ACCEPTED
+    assert len(consents(db)) == 1
+    assert consents(db)[0].consent_text_version == CONSENT_TEXT_VERSION
+
+
+def test_cancellation_after_a_recorded_consent_still_reports_it(db: Session) -> None:
+    """A cancellation does not erase the consent already on record.
+
+    Reading an existing row creates nothing, so the honest answer survives even
+    when the invitation is no longer usable.
+    """
+
+    hr = make_hr(db)
+    exam = make_exam(db, hr)
+    candidate = make_candidate(db)
+    invitation, raw = make_invitation(
+        db, exam, candidate, identity_verified_at=NOW - timedelta(minutes=30)
+    )
+    db.commit()
+    invitation_id = invitation.id
+
+    accepted_at = NOW - timedelta(minutes=20)
+    assert record(db, raw, at=accepted_at).status is ConsentSubmissionStatus.ACCEPTED
+    db.commit()
+
+    def cancel(other: Session) -> None:
+        stored = other.get(ExamInvitation, invitation_id)
+        stored.status = InvitationStatus.CANCELLED
+
+    _commit_elsewhere(db, cancel)
+
+    result = record(db, raw, at=NOW)
+    db.commit()
+
+    assert result.status is ConsentSubmissionStatus.ALREADY_ACCEPTED
+    assert result.response is not None
+    assert result.response.accepted_at == accepted_at
+    assert len(consents(db)) == 1

@@ -50,8 +50,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.assessment_attempt import AttemptStatus
 from app.models.candidate_consent import CandidateConsent
-from app.models.exam_invitation import ExamInvitation
 from app.schemas.candidate_consent import (
     CandidateConsentSubmissionRequest,
     CandidateConsentSubmissionResponse,
@@ -82,14 +82,30 @@ CONSENT_UNIQUE_CONSTRAINT = "uq_candidate_consents_exam_invitation_id"
 
 # Invitation states in which a candidate may record consent.
 #
-# ELIGIBLE is the normal path (section 5.2 step 4). IN_PROGRESS is included
-# because section 5.3 permits re-entry with the same link before the attempt
-# deadline; a candidate who re-enters must not be asked to consent again, but if
-# the row is somehow missing the service must still be able to record it rather
-# than dead-end. Every other outcome (invalid token, not yet active, expired,
-# cancelled, terminal attempt) means the invitation cannot be used right now, so
-# consent must not be recorded against it.
-CONSENT_SUBMITTABLE_OUTCOMES = frozenset(
+# ELIGIBLE is the only state that permits *creating* a consent row, because
+# section 5.2 (page 4) fixes the order: identity (step 3), then consent (step 4),
+# then the camera and screen checks (step 5), and only then the start (step 6).
+# A consent recorded after the start would be consent obtained after the
+# recording it authorizes had already begun, which is the opposite of FR-15's
+# informed consent.
+#
+# IN_PROGRESS is deliberately absent. Section 5.3 (page 4) permits re-entry with
+# the same link before the attempt deadline, but re-entry is not authorization to
+# create a consent record that was never collected. An in-progress invitation is
+# still *readable* so a repeat submission can return the consent already on
+# record; it is never *writable*.
+#
+# Every other outcome (invalid token, not yet active, expired, cancelled,
+# terminal attempt) means the invitation cannot be used right now, so consent
+# must not be recorded against it.
+CONSENT_SUBMITTABLE_OUTCOMES = frozenset({InvitationValidationOutcome.ELIGIBLE})
+
+# Outcomes in which an existing consent row may still be reported back.
+#
+# IN_PROGRESS belongs here for the re-entry path: the candidate reopens the link,
+# the Frontend asks again, and the honest answer is "you already accepted, here
+# is when". Nothing is written in that case.
+CONSENT_READABLE_OUTCOMES = frozenset(
     {
         InvitationValidationOutcome.ELIGIBLE,
         InvitationValidationOutcome.IN_PROGRESS,
@@ -106,14 +122,18 @@ class ConsentSubmissionStatus(str, Enum):
 
     ``ACCEPTED`` and ``ALREADY_ACCEPTED`` both mean a consent row exists; they
     differ only in whether this call created it. ``IDENTITY_NOT_VERIFIED`` is the
-    FR-15 ordering rule. ``UNUSABLE_INVITATION`` covers every outcome the
-    invitation service rejects, without saying which one, so a caller cannot use
-    the difference to probe for a candidate or an exam (section 9).
+    FR-15 ordering rule. ``ATTEMPT_ALREADY_STARTED`` is the section 5.2 ordering
+    rule: consent is collected before the start, so a missing consent on an
+    invitation whose attempt is already running cannot be created now.
+    ``UNUSABLE_INVITATION`` covers every outcome the invitation service rejects,
+    without saying which one, so a caller cannot use the difference to probe for a
+    candidate or an exam (section 9).
     """
 
     ACCEPTED = "Accepted"
     ALREADY_ACCEPTED = "Already Accepted"
     IDENTITY_NOT_VERIFIED = "Identity Not Verified"
+    ATTEMPT_ALREADY_STARTED = "Attempt Already Started"
     UNUSABLE_INVITATION = "Unusable Invitation"
 
 
@@ -161,28 +181,6 @@ class ConsentSubmissionResult:
             ConsentSubmissionStatus.ACCEPTED,
             ConsentSubmissionStatus.ALREADY_ACCEPTED,
         }
-
-
-def _lock_invitation(db: Session, invitation_id: int) -> ExamInvitation | None:
-    """Select the invitation row and lock it for the rest of the transaction.
-
-    ``populate_existing`` forces the loaded row to overwrite any stale attribute
-    values already sitting in the session's identity map. Without it a second
-    concurrent request would hold the lock but still read its own pre-lock copy of
-    ``identity_verified_at``, and the precondition could be evaluated against
-    stale state.
-
-    ``FOR UPDATE`` is a no-op on SQLite; on PostgreSQL it serializes concurrent
-    consent submissions for the same invitation, so the second one blocks and then
-    sees the first one's committed consent row.
-    """
-
-    return db.scalars(
-        select(ExamInvitation)
-        .where(ExamInvitation.id == invitation_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).one_or_none()
 
 
 def is_consent_unique_violation(error: IntegrityError) -> bool:
@@ -256,21 +254,25 @@ def record_candidate_consent(
 
     1. Validate the token shape. This runs before any database work, so a
        malformed submission costs no query and never echoes the token.
-    2. Resolve the invitation through the Issue #85 service. An unusable
-       invitation (invalid token, not yet active, expired, cancelled, terminal
-       attempt) is refused and nothing is written.
-    3. Lock the invitation row and re-read its state under that lock.
-    4. Require ``identity_verified_at`` to be set. FR-15 and section 5.2 place
+    2. Resolve the invitation through the Issue #85 service *under the invitation
+       row lock*, so the outcome acted on here is the authoritative one and not a
+       pre-lock snapshot. An unusable token resolves no invitation and is refused.
+    3. Return the existing consent unchanged if one is already recorded. The
+       original ``accepted_at`` and ``consent_text_version`` are preserved: a
+       repeat submission is not an update, and the decision is one-time. This
+       applies even when the attempt has since started or the window has closed,
+       because reporting an existing row creates nothing.
+    4. Refuse an invitation that is not usable for a new consent.
+    5. Require ``identity_verified_at`` to be set. FR-15 and section 5.2 place
        consent after identity, so consent without a recorded verification is
        refused and nothing is written.
-    5. Return the existing consent unchanged if one is already recorded. The
-       original ``accepted_at`` and ``consent_text_version`` are preserved: a
-       repeat submission is not an update, and the decision is one-time.
-    6. Otherwise insert exactly one row with the server clock as ``accepted_at``
+    6. Refuse when the attempt has already started. Section 5.2 places consent
+       before the start, so a missing consent cannot be created after it.
+    7. Otherwise insert exactly one row with the server clock as ``accepted_at``
        and ``CONSENT_TEXT_VERSION`` as the version. A concurrent insert that wins
        the unique constraint is treated as an already-accepted invitation rather
        than as an error.
-    7. Flush. The caller commits.
+    8. Flush. The caller commits.
 
     Args:
         db: Caller-owned session. Flushed, never committed or rolled back.
@@ -295,40 +297,38 @@ def record_candidate_consent(
     now = _as_utc((now_fn or _utc_now)())
     clock = lambda: now  # noqa: E731 - single fixed instant for the whole call
 
-    # Step 2: resolve through the existing service; no token logic is duplicated.
-    validation = validate_invitation_token(db, token, now_fn=clock)
+    # Step 2: resolve through the existing service, under the invitation row
+    # lock, so the outcome this service acts on is the authoritative one.
+    #
+    # Validating first and locking afterwards would leave a window in which the
+    # invitation or the exam is cancelled, or the attempt starts, and the
+    # committed change is then invisible to this transaction: the outcome would
+    # come from the pre-lock read, and a plain SELECT would hand back the
+    # already-loaded object with its stale attributes. ``for_update=True`` closes
+    # that window by locking the invitation and refreshing the invitation, exam
+    # and attempt from the database before the outcome is computed. The business
+    # rules stay in Issue #85; this service only asks for them under a lock.
+    validation = validate_invitation_token(db, token, now_fn=clock, for_update=True)
 
-    if (
-        validation.outcome not in CONSENT_SUBMITTABLE_OUTCOMES
-        or validation.invitation is None
-    ):
+    if validation.invitation is None:
+        # An unusable token resolves no invitation, so there is nothing to lock
+        # or read. Fail closed.
         return ConsentSubmissionResult(
             status=ConsentSubmissionStatus.UNUSABLE_INVITATION,
             response=None,
             invitation=validation,
         )
 
-    # Step 3: authoritative state, under the row lock.
-    invitation = _lock_invitation(db, validation.invitation.id)
-    if invitation is None:
-        # The invitation vanished between resolution and locking. Treat it as
-        # unusable rather than inventing state.
-        return ConsentSubmissionResult(
-            status=ConsentSubmissionStatus.UNUSABLE_INVITATION,
-            response=None,
-            invitation=validation,
-        )
+    invitation = validation.invitation
 
-    # Step 4: FR-15 and section 5.2 order consent after identity.
-    if invitation.identity_verified_at is None:
-        return ConsentSubmissionResult(
-            status=ConsentSubmissionStatus.IDENTITY_NOT_VERIFIED,
-            response=None,
-            invitation=validation,
-        )
-
-    # Step 5: a recorded consent is final. Never overwrite its timestamp or
+    # Step 3: a recorded consent is final. Never overwrite its timestamp or
     # version, and never create a second row.
+    #
+    # This runs before the usability gate on purpose. A candidate who already
+    # accepted and then reopens the link after the attempt started, or after the
+    # window closed, must still be told they already accepted, with the original
+    # instant. Reading an existing row is not creating one, so this cannot
+    # violate the ordering rule below.
     existing = _existing_consent(db, invitation.id)
     if existing is not None:
         return ConsentSubmissionResult(
@@ -339,7 +339,37 @@ def record_candidate_consent(
             created=False,
         )
 
-    # Step 6: insert exactly one row. The version comes from the server constant,
+    # Step 4: the invitation must be usable for a *new* consent.
+    if validation.outcome not in CONSENT_READABLE_OUTCOMES:
+        return ConsentSubmissionResult(
+            status=ConsentSubmissionStatus.UNUSABLE_INVITATION,
+            response=None,
+            invitation=validation,
+        )
+
+    # Step 5: FR-15 and section 5.2 order consent after identity.
+    if invitation.identity_verified_at is None:
+        return ConsentSubmissionResult(
+            status=ConsentSubmissionStatus.IDENTITY_NOT_VERIFIED,
+            response=None,
+            invitation=validation,
+        )
+
+    # Step 6: section 5.2 orders consent before the start, so a missing consent
+    # on an invitation whose attempt has already begun cannot be created now.
+    # ``validation.attempt`` is the row read under the lock, so this sees a start
+    # committed before the lock rather than a stale pre-lock copy.
+    if validation.outcome not in CONSENT_SUBMITTABLE_OUTCOMES or (
+        validation.attempt is not None
+        and validation.attempt.status != AttemptStatus.NOT_STARTED
+    ):
+        return ConsentSubmissionResult(
+            status=ConsentSubmissionStatus.ATTEMPT_ALREADY_STARTED,
+            response=None,
+            invitation=validation,
+        )
+
+    # Step 7: insert exactly one row. The version comes from the server constant,
     # never from the request.
     consent = CandidateConsent(
         exam_invitation_id=invitation.id,
@@ -354,7 +384,7 @@ def record_candidate_consent(
         # session usable for the follow-up read below.
         with db.begin_nested():
             db.add(consent)
-            # Step 7: flush only. The caller owns the commit.
+            # Step 8: flush only. The caller owns the commit.
             db.flush()
     except IntegrityError as error:
         if not is_consent_unique_violation(error):
