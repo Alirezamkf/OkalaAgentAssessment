@@ -108,6 +108,8 @@ SCHEMA_DDL = (
     "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
     "expires_at DATETIME NOT NULL, failed_identity_attempts INTEGER NOT NULL DEFAULT 0, "
     "identity_locked_until DATETIME, "
+    # Issue #96: the successful identity-verification timestamp.
+    "identity_verified_at DATETIME, "
     "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
     "FOREIGN KEY(exam_id) REFERENCES exams(id), "
     "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
