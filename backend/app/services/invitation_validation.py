@@ -128,6 +128,7 @@ def validate_invitation_token(
     token: object,
     *,
     now_fn: Callable[[], datetime] | None = None,
+    for_update: bool = False,
 ) -> InvitationValidationResult:
     """Validate an invitation token and resolve its invitation-scoped entities.
 
@@ -136,6 +137,22 @@ def validate_invitation_token(
         token: Raw invitation bearer token. No candidate or exam identifier is
             accepted as an alternative credential.
         now_fn: Injectable server-side UTC clock for deterministic tests.
+        for_update: Take a row lock on the resolved invitation and re-read the
+            invitation, exam and attempt from the database instead of trusting
+            whatever the session's identity map already holds.
+
+            This exists for callers that make a *write* decision from the
+            outcome (Issue #97 records consent). Without it, a caller that
+            validated first and wrote later would decide on state that may have
+            been changed and committed in between, and a plain ``SELECT`` would
+            not even notice, because SQLAlchemy returns the already-loaded
+            object with its stale attributes. With it, the lock and the
+            refreshed reads make the outcome authoritative for the rest of the
+            caller's transaction.
+
+            It defaults to ``False`` so every existing read-only caller keeps
+            its current behaviour. ``FOR UPDATE`` is a no-op on SQLite; on
+            PostgreSQL it serializes concurrent writers for one invitation.
 
     Returns:
         A result whose ``response`` is the privacy-safe public outcome. Every
@@ -149,9 +166,16 @@ def validate_invitation_token(
 
     # Autoflush is disabled so validation cannot flush caller-pending writes.
     with db.no_autoflush:
-        invitations = db.scalars(
-            select(ExamInvitation).where(ExamInvitation.token_hash == digest)
-        ).all()
+        invitation_query = select(ExamInvitation).where(
+            ExamInvitation.token_hash == digest
+        )
+        if for_update:
+            # Lock first, then read everything else under that lock, so the
+            # whole decision sees one authoritative snapshot.
+            invitation_query = invitation_query.with_for_update().execution_options(
+                populate_existing=True
+            )
+        invitations = db.scalars(invitation_query).all()
         if len(invitations) != 1:
             return _invalid()
         invitation = invitations[0]
@@ -161,9 +185,20 @@ def validate_invitation_token(
         candidates = db.scalars(
             select(Candidate).where(Candidate.id == invitation.candidate_id)
         ).all()
-        exams = db.scalars(
-            select(Exam).where(Exam.id == invitation.exam_id)
-        ).all()
+
+        # The exam and the attempt decide the outcome, so a write caller must
+        # read them from the database rather than from the identity map. The
+        # invitation lock already serializes writers for this invitation, and
+        # these refreshed reads then see any transition committed before them.
+        exam_query = select(Exam).where(Exam.id == invitation.exam_id)
+        attempt_query = select(AssessmentAttempt).where(
+            AssessmentAttempt.exam_invitation_id == invitation.id
+        )
+        if for_update:
+            exam_query = exam_query.execution_options(populate_existing=True)
+            attempt_query = attempt_query.execution_options(populate_existing=True)
+
+        exams = db.scalars(exam_query).all()
         if len(candidates) != 1 or len(exams) != 1:
             return _invalid()
         candidate = candidates[0]
@@ -171,11 +206,7 @@ def validate_invitation_token(
         if candidate.id != invitation.candidate_id or exam.id != invitation.exam_id:
             return _invalid()
 
-        attempts = db.scalars(
-            select(AssessmentAttempt).where(
-                AssessmentAttempt.exam_invitation_id == invitation.id
-            )
-        ).all()
+        attempts = db.scalars(attempt_query).all()
         if len(attempts) > 1:
             return _invalid()
         attempt = attempts[0] if attempts else None

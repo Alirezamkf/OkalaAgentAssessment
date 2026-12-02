@@ -63,12 +63,21 @@ def _columns(engine, table: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_revision_chain_has_one_head_and_this_revision_is_the_tip():
+def test_revision_chain_has_one_head_and_this_revision_is_in_it():
+    """This revision must sit on the single chain, not necessarily at its tip.
+
+    A later migration (Issue #97 adds ``20261202_0100``) legitimately becomes the
+    head, so the assertion is that the chain still has exactly one head and that
+    this revision is reachable from it, rather than that this revision is the tip.
+    """
+
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    assert REVISION in {revision.revision for revision in scripts.walk_revisions()}
     revision = scripts.get_revision(REVISION)
     assert revision.down_revision == PARENT_REVISION
 

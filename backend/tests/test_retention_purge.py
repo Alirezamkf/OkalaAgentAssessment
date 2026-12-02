@@ -267,7 +267,8 @@ def make_full_attempt(db, *, exam_id, candidate_id, invitation_id, attempt_id,
         status=RecordingStatus.COMPLETED, storage_reference=storage_ref,
     ))
     db.add(CandidateConsent(id=invitation_id, exam_invitation_id=invitation_id,
-                            accepted_at=NOW - 150 * DAY))
+                            accepted_at=NOW - 150 * DAY,
+                            consent_text_version=1))
     db.flush()
 
 

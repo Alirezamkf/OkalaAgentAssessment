@@ -44,7 +44,8 @@ def consent_db():
 def test_accepted_consent_uses_database_default_and_reloads_association(consent_db) -> None:
     with consent_db.begin() as connection:
         connection.exec_driver_sql(
-            "INSERT INTO candidate_consents (id, exam_invitation_id) VALUES (1, 1)"
+            "INSERT INTO candidate_consents "
+            "(id, exam_invitation_id, consent_text_version) VALUES (1, 1, 1)"
         )
         raw_timestamp = connection.exec_driver_sql(
             "SELECT accepted_at FROM candidate_consents WHERE id = 1"
@@ -63,18 +64,21 @@ def test_accepted_consent_uses_database_default_and_reloads_association(consent_
 def test_database_rejects_second_consent_for_same_invitation(consent_db) -> None:
     with consent_db.begin() as connection:
         connection.exec_driver_sql(
-            "INSERT INTO candidate_consents (id, exam_invitation_id) VALUES (1, 1)"
+            "INSERT INTO candidate_consents "
+            "(id, exam_invitation_id, consent_text_version) VALUES (1, 1, 1)"
         )
     with consent_db.begin() as connection, pytest.raises(IntegrityError):
         connection.exec_driver_sql(
-            "INSERT INTO candidate_consents (id, exam_invitation_id) VALUES (2, 1)"
+            "INSERT INTO candidate_consents "
+            "(id, exam_invitation_id, consent_text_version) VALUES (2, 1, 1)"
         )
 
 
 def test_database_rejects_consent_for_nonexistent_invitation(consent_db) -> None:
     with consent_db.begin() as connection, pytest.raises(IntegrityError):
         connection.exec_driver_sql(
-            "INSERT INTO candidate_consents (id, exam_invitation_id) VALUES (1, 404)"
+            "INSERT INTO candidate_consents "
+            "(id, exam_invitation_id, consent_text_version) VALUES (1, 404, 1)"
         )
 
 
@@ -92,5 +96,13 @@ def test_candidate_consent_mapping_matches_one_time_positive_contract() -> None:
     )
     assert CandidateConsent.exam_invitation.property.uselist is False
     assert ExamInvitation.consent.property.uselist is False
-    assert set(table.c.keys()) == {"id", "exam_invitation_id", "accepted_at"}
+    # Issue #97 / FR-15 adds the accepted consent-text version. Issue #94 shipped
+    # without it; the PRD requires it, so the column is part of the contract now.
+    assert set(table.c.keys()) == {
+        "id",
+        "exam_invitation_id",
+        "accepted_at",
+        "consent_text_version",
+    }
+    assert table.c.consent_text_version.nullable is False
     assert not any("AssessmentAttempt" in str(fk.column) for fk in table.foreign_keys)
