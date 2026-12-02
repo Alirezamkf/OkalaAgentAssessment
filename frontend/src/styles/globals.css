@@ -1,7 +1,9 @@
-@import "./variables.css";
+@import "tailwindcss";
 @import "./bootstrap-overrides.css";
 
 :root {
+  --okala-background: #f5f7fa;
+  --okala-ink: #17202a;
   color-scheme: light;
 }
 
@@ -9,3 +11,4 @@ body {
   background: var(--okala-background);
   color: var(--okala-ink);
 }
+

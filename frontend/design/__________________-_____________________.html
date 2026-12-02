@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_blank" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"primary-fixed-dim":"#ffb3b0","on-background":"#1a1b22","secondary-fixed":"#e5e2e1","secondary":"#5f5e5e","on-tertiary-container":"#f8fdff","on-primary":"#ffffff","secondary-container":"#e2dfde","inverse-on-surface":"#f1effa","on-error":"#ffffff","surface-container-low":"#f4f2fd","on-secondary-fixed":"#1b1b1c","on-surface":"#1a1b22","on-primary-container":"#fffbff","border-light":"#F1F1F4","text-secondary":"#3D3D3D","border":"#E4E4E7","surface-card":"#FFFFFF","secondary-fixed-dim":"#c8c6c5","primary-light":"#FFF0F2","warning":"#F59E0B","warning-bg":"#FFFBEB","outline":"#936e6c","on-tertiary-fixed-variant":"#004e5a","surface-container":"#eeedf7","surface-container-highest":"#e3e1ec","tertiary-container":"#008093","error-container":"#ffdad6","info-bg":"#EFF6FF","primary":"#bb0025","surface-dim":"#dad9e3","on-primary-fixed":"#410006","tertiary-fixed":"#a4eeff","surface-tint":"#bf0026","surface-bright":"#fbf8ff","on-secondary-container":"#636262","inverse-primary":"#ffb3b0","primary-hover":"#D0102E","inverse-surface":"#2f3038","error":"#ba1a1a","text-muted":"#71717A","info":"#3B82F6","on-tertiary-fixed":"#001f25","tertiary-fixed-dim":"#73d4e9","outline-variant":"#e8bcba","surface-variant":"#e3e1ec","surface":"#F5F5F5","on-secondary-fixed-variant":"#474746","tertiary":"#006574","surface-container-lowest":"#ffffff","success":"#10B981","on-tertiary":"#ffffff","surface-container-high":"#e8e7f1","success-bg":"#ECFDF5","on-primary-fixed-variant":"#93001b","background":"#fbf8ff","primary-container":"#e80732","text-primary":"#1E1E1E","on-secondary":"#ffffff","on-error-container":"#93000a","primary-fixed":"#ffdad8","on-surface-variant":"#5e3f3e"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"margin":"1.5rem","space-md":"1rem","space-xs":"0.25rem","space-lg":"1.5rem","gutter":"1.25rem","space-sm":"0.5rem","space-xl":"2rem"},"fontFamily":{"headline-md":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"title-md":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"]},"fontSize":{"headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],"headline-lg":["24px",{"lineHeight":"34px","fontWeight":"700"}],"title-md":["16px",{"lineHeight":"24px","fontWeight":"600"}],"body-sm":["13px",{"lineHeight":"20px","fontWeight":"400"}],"body-md":["14px",{"lineHeight":"22px","fontWeight":"400"}],"body-lg":["15px",{"lineHeight":"24px","fontWeight":"400"}],"label-sm":["11px",{"lineHeight":"16px","fontWeight":"500"}],"headline-xl":["32px",{"lineHeight":"44px","fontWeight":"700"}],"label-md":["13px",{"lineHeight":"18px","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface antialiased"><header class="fixed top-0 w-full z-50 bg-surface-card/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full max-w-7xl mx-auto px-margin flex items-center justify-between"><div class="flex items-center gap-space-sm"><div class="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shadow-[0_2px_8px_rgba(187,0,37,0.2)]"><span class="material-symbols-outlined text-on-primary text-[22px]">local_mall</span></div><div class="flex flex-col"><span class="font-headline-md text-headline-md text-primary tracking-tight leading-none">اُکالا</span><span class="font-label-sm text-label-sm text-text-muted leading-tight">سامانه ارزیابی عملیاتی</span></div></div><div class="flex items-center gap-space-xs px-space-sm py-1 bg-success-bg rounded-full text-success"><span class="material-symbols-outlined text-[16px]">lock</span><span class="font-label-sm text-label-sm font-medium">ارتباط امن ۲۵۶ بیتی SSL</span></div></div></header><main class="w-full pt-16 min-h-screen flex flex-col justify-center items-center px-margin py-space-xl bg-surface"><div class="flex flex-col w-full max-w-5xl mx-auto space-y-space-lg text-right font-body-md text-on-surface">
+<!-- Interactive Scenario Controller Bar (For Testing & Reviewing States) -->
+<aside aria-label="شبیه‌ساز وضعیت سیستم" class="bg-surface-container-high rounded-full p-space-xs shadow-sm flex flex-wrap items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-xs px-space-sm text-text-secondary font-label-md">
+<span class="material-symbols-outlined text-[18px] text-tertiary">tune</span>
+<span>پیش‌نمایش سناریوهای بارگذاری و آغاز آزمون:</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<button class="px-space-md py-1.5 rounded-full font-label-md text-label-md transition-all duration-200 bg-surface-card text-primary shadow-sm ring-2 ring-primary/20" id="btn-state-ready" onclick="setScenario('ready')" type="button">
+        ۱. آماده شروع (پیش‌فرض)
+      </button>
+<button class="px-space-md py-1.5 rounded-full font-label-md text-label-md text-text-muted hover:text-text-primary transition-all duration-200" id="btn-state-loading" onclick="setScenario('loading')" type="button">
+        ۲. در حال پردازش سرور
+      </button>
+<button class="px-space-md py-1.5 rounded-full font-label-md text-label-md text-text-muted hover:text-error transition-all duration-200" id="btn-state-error" onclick="setScenario('error')" type="button">
+        ۳. خطای سرور
+      </button>
+</div>
+</aside>
+<!-- Stepper (Step 4 of 4: Final Step) -->
+<section class="bg-surface-card rounded-xl p-space-md shadow-sm">
+<div class="grid grid-cols-1 md:grid-cols-4 gap-space-md relative">
+<!-- Step 1 (Completed) -->
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-success text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-sm text-label-sm text-text-muted">مرحله ۱</span>
+<span class="font-label-md text-label-md text-text-primary truncate">تأیید هویت</span>
+</div>
+</div>
+<!-- Step 2 (Completed) -->
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-success text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-sm text-label-sm text-text-muted">مرحله ۲</span>
+<span class="font-label-md text-label-md text-text-primary truncate">رضایت‌نامه امنیتی</span>
+</div>
+</div>
+<!-- Step 3 (Completed) -->
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-success text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-sm text-label-sm text-text-muted">مرحله ۳</span>
+<span class="font-label-md text-label-md text-text-primary truncate">بررسی تجهیزات</span>
+</div>
+</div>
+<!-- Step 4 (Current / Final) -->
+<div class="flex items-center gap-space-sm bg-primary-light px-space-sm py-1.5 rounded-lg">
+<div class="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">flag</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-sm text-label-sm text-primary font-bold">مرحله ۴ از ۴ (گام نهایی)</span>
+<span class="font-label-md text-label-md text-primary font-bold truncate">آمادگی شروع آزمون</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Server Feedback Alerts (Hidden by default, triggered by scenarios) -->
+<div class="hidden bg-error-container text-on-error-container rounded-xl p-space-md shadow-sm transition-all duration-300" id="alert-error">
+<div class="flex items-start gap-space-sm">
+<span class="material-symbols-outlined text-error text-[24px] mt-0.5">error</span>
+<div class="flex-1">
+<h3 class="font-title-md text-title-md font-bold mb-1">خطا در برقراری اتصال با سرور مرکزی آزمون</h3>
+<p class="font-body-sm text-body-sm opacity-90 leading-relaxed">
+          سامانه موفق به ایجاد نشست امن آزمون نشد (کد خطا: ERR_CONN_TIMEOUT_504). داده‌های احراز هویت و پایش تجهیزات شما محفوظ است. لطفاً وضعیت شبکه خود را بررسی نموده و مجدداً روی دکمه شروع آزمون کلیک فرمایید.
+        </p>
+<button class="mt-space-sm px-space-md py-1.5 bg-primary text-on-primary rounded-lg font-label-md text-label-md shadow-sm hover:bg-primary-hover transition-colors" onclick="setScenario('loading')" type="button">
+          تلاش مجدد اتصال
+        </button>
+</div>
+</div>
+</div>
+<!-- Page Heading & Subtitle -->
+<section class="space-y-space-xs">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-xl bg-primary-light text-primary flex items-center justify-center">
+<span class="material-symbols-outlined text-[24px]">verified</span>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-text-primary">
+        آمادگی شروع آزمون
+      </h1>
+</div>
+<p class="font-body-md text-body-md text-text-secondary leading-relaxed max-w-4xl">
+      داوطلب گرامی، تمامی مراحل پیش‌نیاز (احراز هویت، رضایت‌نامه و بررسی سلامت تجهیزات) با موفقیت به پایان رسید. لطفاً اطلاعات و ضوابط زیر را با دقت مرور کرده و آزمون را آغاز نمایید.
+    </p>
+</section>
+<!-- Section C: Compact Readiness Recap Badge -->
+<section class="bg-surface-card rounded-xl p-space-md shadow-sm">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md">
+<div class="flex items-center gap-space-xs text-text-secondary">
+<span class="material-symbols-outlined text-success text-[20px]">task_alt</span>
+<span class="font-label-md text-label-md font-bold">وضعیت تجهیزات و پایش:</span>
+</div>
+<div class="flex flex-wrap items-center gap-space-sm">
+<!-- Badge 1: Camera -->
+<div class="flex items-center gap-space-xs bg-success-bg text-success px-space-sm py-1 rounded-full font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px]">videocam</span>
+<span>دوربین (Webcam): فعال و تأییدشده ✓</span>
+</div>
+<!-- Badge 2: Screen Share -->
+<div class="flex items-center gap-space-xs bg-success-bg text-success px-space-sm py-1 rounded-full font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px]">screen_share</span>
+<span>اشتراک صفحه (Screen Share): فعال و متصل ✓</span>
+</div>
+<!-- Badge 3: Identity -->
+<div class="flex items-center gap-space-xs bg-success-bg text-success px-space-sm py-1 rounded-full font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[16px]">badge</span>
+<span>هویت: احراز هویت موفق ✓</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Grid: Section A (Specifications) & Section B (Rules) -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+<!-- Section A: مشخصات و زمان‌بندی آزمون (5 Columns on Desktop) -->
+<section class="lg:col-span-5 bg-surface-card rounded-xl p-space-lg shadow-sm space-y-space-md">
+<div class="flex items-center justify-between pb-space-sm">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[20px]">analytics</span>
+          مدت زمان آزمون و ساختار ارزیابی
+        </h2>
+<span class="bg-primary-light text-primary font-label-sm text-label-sm px-space-sm py-0.5 rounded-full font-medium">
+          رسمی و غیرقابل ویرایش
+        </span>
+</div>
+<!-- Allocated Duration Hero Unit -->
+<div class="bg-gradient-to-br from-primary-light/80 via-primary-light/40 to-surface-card rounded-xl p-space-md text-center space-y-space-xs relative overflow-hidden">
+<div class="absolute -top-4 -right-4 w-16 h-16 bg-primary/10 rounded-full blur-xl pointer-events-none"></div>
+<span class="font-label-sm text-label-sm text-text-muted block">زمان تخصیص‌یافته رسمی</span>
+<div class="flex items-center justify-center gap-space-xs text-primary">
+<span class="material-symbols-outlined text-[32px]">schedule</span>
+<span class="font-headline-xl text-headline-xl tracking-tight">۴۵ دقیقه</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-secondary leading-normal">
+          مدت زمان محاسبه‌شده از زمان تایید نهایی آغاز ارزیابی
+        </p>
+</div>
+<!-- Exam Metadata Key-Values -->
+<div class="space-y-space-sm bg-surface-container-low rounded-xl p-space-md">
+<div class="flex items-center justify-between py-1 text-text-secondary">
+<span class="flex items-center gap-space-xs font-label-md text-label-md">
+<span class="material-symbols-outlined text-[18px] text-text-muted">quiz</span>
+            تعداد سؤالات:
+          </span>
+<span class="font-title-md text-title-md text-text-primary font-bold">۲۰ سؤال تخصصی و تحلیلی</span>
+</div>
+<div class="flex items-center justify-between py-1 text-text-secondary">
+<span class="flex items-center gap-space-xs font-label-md text-label-md">
+<span class="material-symbols-outlined text-[18px] text-text-muted">tag</span>
+            کد پیگیری آزمون:
+          </span>
+<span class="font-label-md text-label-md text-text-primary font-bold tracking-wider font-mono">OKL-TEST-8942</span>
+</div>
+<div class="flex items-center justify-between py-1 text-text-secondary">
+<span class="flex items-center gap-space-xs font-label-md text-label-md">
+<span class="material-symbols-outlined text-[18px] text-text-muted">domain_verification</span>
+            پایش جلسه:
+          </span>
+<span class="font-label-md text-label-md text-success font-semibold">پایش همزمان وب‌کم و تصویر دسکتاپ</span>
+</div>
+</div>
+<!-- Test Title Metadata Box -->
+<div class="bg-surface rounded-xl p-space-sm text-text-secondary">
+<span class="font-label-sm text-label-sm text-text-muted block mb-1">عنوان آزمون تخصصی:</span>
+<span class="font-label-md text-label-md text-text-primary font-semibold leading-relaxed">
+          سنجش مهارت‌های تخصصی سفیران و سرپرستان عملیات اُکالا
+        </span>
+</div>
+<!-- Important Immediate Notice -->
+<div class="flex items-start gap-space-xs p-space-sm bg-warning-bg rounded-lg text-text-secondary">
+<span class="material-symbols-outlined text-warning text-[20px] shrink-0 mt-0.5">info</span>
+<p class="font-label-sm text-label-sm leading-relaxed">
+<strong>توجه مهم:</strong> زمان‌سنج آزمون بلافاصله پس از فشردن دکمه تأیید و پاسخ مثبت سرور آغاز خواهد شد و امکان مکث یا توقف موقت زمان‌سنج وجود ندارد.
+        </p>
+</div>
+</section>
+<!-- Section B: راهنمای آزمون و ضوابط اجرایی (7 Columns on Desktop) -->
+<section class="lg:col-span-7 bg-surface-card rounded-xl p-space-lg shadow-sm space-y-space-md">
+<div class="flex items-center justify-between pb-space-sm">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[20px]">menu_book</span>
+          راهنمای شرکت در جلسه آزمون و ضوابط اجرایی
+        </h2>
+<span class="font-label-sm text-label-sm text-text-muted">نسخه دستورالعمل: ۱۴۰۳/۱۱</span>
+</div>
+<div class="space-y-space-md">
+<!-- Rule 1 -->
+<div class="flex items-start gap-space-sm p-space-sm rounded-lg hover:bg-surface transition-colors">
+<div class="w-8 h-8 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">timer</span>
+</div>
+<div class="space-y-1">
+<h3 class="font-label-md text-label-md text-text-primary font-bold">۱. ثبت زمان برخط (Real-Time Countdown)</h3>
+<p class="font-body-sm text-body-sm text-text-secondary leading-relaxed">
+              زمان آزمون به صورت معکوس در بالای صفحه آزمون نمایش داده می‌شود و با پایان زمان، پاسخ‌ها به صورت خودکار ذخیره و ارسال می‌گردند.
+            </p>
+</div>
+</div>
+<!-- Rule 2 -->
+<div class="flex items-start gap-space-sm p-space-sm rounded-lg hover:bg-surface transition-colors">
+<div class="w-8 h-8 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+</div>
+<div class="space-y-1">
+<h3 class="font-label-md text-label-md text-text-primary font-bold">۲. پایش هوشمند تجهیزات</h3>
+<p class="font-body-sm text-body-sm text-text-secondary leading-relaxed">
+              وب‌کم و اشتراک‌گذاری صفحه‌نمایش شما از لحظه شروع رسمی آزمون تا پایان پاسخ‌دهی پایش خواهند شد. لطفاً در طول آزمون از جابه‌جایی تب‌ها یا بستن پنجره اشتراک خودداری فرمایید.
+            </p>
+</div>
+</div>
+<!-- Rule 3 -->
+<div class="flex items-start gap-space-sm p-space-sm rounded-lg hover:bg-surface transition-colors">
+<div class="w-8 h-8 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">sync_alt</span>
+</div>
+<div class="space-y-1">
+<h3 class="font-label-md text-label-md text-text-primary font-bold">۳. ناوبری بین سؤالات</h3>
+<p class="font-body-sm text-body-sm text-text-secondary leading-relaxed">
+              امکان بازگشت و مرور سؤالات پیشین در طول مدت زمان مجاز آزمون فراهم است و شما می‌توانید بدون ترتیب به سوالات پاسخ دهید یا پاسخ‌های ثبت‌شده را اصلاح کنید.
+            </p>
+</div>
+</div>
+<!-- Rule 4 -->
+<div class="flex items-start gap-space-sm p-space-sm rounded-lg hover:bg-surface transition-colors">
+<div class="w-8 h-8 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">wifi_tethering</span>
+</div>
+<div class="space-y-1">
+<h3 class="font-label-md text-label-md text-text-primary font-bold">۴. پایداری اتصال اینترنت</h3>
+<p class="font-body-sm text-body-sm text-text-secondary leading-relaxed">
+              در صورت قطعی لحظه‌ای اینترنت، اتصال مجدد با حفظ سوابق پاسخ‌ها در محدوده زمانی آزمون امکان‌پذیر خواهد بود. سامانه آخرین وضعیت گزینه‌ها را در سرور ذخیره نموده است.
+            </p>
+</div>
+</div>
+</div>
+<!-- Integrity Pledge Checklist item -->
+<div class="bg-surface-container-low rounded-xl p-space-md flex items-center gap-space-sm mt-space-md">
+<input checked="" class="w-4 h-4 rounded text-primary accent-primary cursor-pointer" id="pledge-agree" type="checkbox"/>
+<label class="font-label-sm text-label-sm text-text-secondary cursor-pointer select-none" for="pledge-agree">
+          کلیه قوانین و ضوابط اجرایی آزمون را خوانده و با نظارت تصویری هوشمند در طول زمان آزمون موافقم.
+        </label>
+</div>
+</section>
+</div>
+<!-- Section D: دکمه اقدام اصلی شروع آزمون (Start Confirmation Card) -->
+<section class="bg-surface-card rounded-xl p-space-lg shadow-md space-y-space-md">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+<!-- Secondary Action: Back to step 3 -->
+<button class="inline-flex items-center justify-center gap-space-xs px-space-md py-2.5 rounded-lg font-label-md text-label-md text-text-secondary bg-surface hover:bg-surface-container transition-colors" onclick="alert('انتقال به مرحله ۳: بررسی سلامت تجهیزات')" type="button">
+<span class="material-symbols-outlined text-[18px] rotate-180">arrow_back</span>
+        بازگشت به بررسی تجهیزات
+      </button>
+<!-- Primary Action Container -->
+<div class="flex flex-col sm:items-end gap-space-xs">
+<!-- Ready State Button -->
+<button class="inline-flex items-center justify-center gap-space-sm px-space-xl py-3 rounded-lg font-title-md text-title-md font-bold text-on-primary bg-primary hover:bg-primary-hover active:scale-[0.99] transition-all shadow-md hover:shadow-lg w-full sm:w-auto" id="btn-start-exam" onclick="handleStartClick()" type="button">
+<span>تأیید و شروع آزمون</span>
+<span class="material-symbols-outlined text-[22px]">arrow_forward</span>
+</button>
+<!-- Loading State Button (Hidden by default) -->
+<button class="hidden inline-flex items-center justify-center gap-space-sm px-space-xl py-3 rounded-lg font-title-md text-title-md font-bold text-on-primary bg-primary/70 cursor-not-allowed w-full sm:w-auto" disabled="" id="btn-loading-exam" type="button">
+<svg class="animate-spin h-5 w-5 text-on-primary" fill="none" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+<path class="opacity-75" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" fill="currentColor"></path>
+</svg>
+<span>در حال برقراری ارتباط با سرور و آغاز آزمون...</span>
+</button>
+</div>
+</div>
+<!-- Explanatory note underneath primary action -->
+<div class="pt-space-xs text-text-muted font-label-sm text-label-sm text-center sm:text-left flex items-center justify-center sm:justify-start gap-space-xs">
+<span class="material-symbols-outlined text-[16px] text-text-muted">lock_clock</span>
+<span>با کلیک بر روی دکمه فوق، درخواست آغاز رسمی آزمون به سرور ارسال شده، تایمر معکوس شروع و ضبط وب‌کم و صفحه آغاز می‌گردد.</span>
+</div>
+</section>
+<!-- Footer Notice & Credentials -->
+<footer class="pt-space-sm pb-space-md text-center space-y-space-xs text-text-muted font-label-sm text-label-sm">
+<div class="flex items-center justify-center gap-space-xs">
+<span class="material-symbols-outlined text-[16px] text-success">verified_user</span>
+<span>کلیه فعالیت‌های این نشست در سامانه نظارت هوشمند اُکالا ثبت و رمزنگاری می‌شود.</span>
+</div>
+<p>© ۱۴۰۳ سامانه ارزیابی عملیاتی اُکالا | کلیه حقوق محفوظ است.</p>
+</footer>
+</div>
+<script>
+  function setScenario(state) {
+    const btnReady = document.getElementById('btn-state-ready');
+    const btnLoading = document.getElementById('btn-state-loading');
+    const btnError = document.getElementById('btn-state-error');
+
+    const startBtn = document.getElementById('btn-start-exam');
+    const loadingBtn = document.getElementById('btn-loading-exam');
+    const alertError = document.getElementById('alert-error');
+
+    // Reset button pills styling
+    [btnReady, btnLoading, btnError].forEach(btn => {
+      btn.className = "px-space-md py-1.5 rounded-full font-label-md text-label-md text-text-muted hover:text-text-primary transition-all duration-200";
+    });
+
+    if (state === 'ready') {
+      btnReady.className = "px-space-md py-1.5 rounded-full font-label-md text-label-md transition-all duration-200 bg-surface-card text-primary shadow-sm ring-2 ring-primary/20";
+      startBtn.classList.remove('hidden');
+      loadingBtn.classList.add('hidden');
+      alertError.classList.add('hidden');
+    } else if (state === 'loading') {
+      btnLoading.className = "px-space-md py-1.5 rounded-full font-label-md text-label-md transition-all duration-200 bg-surface-card text-primary shadow-sm ring-2 ring-primary/20";
+      startBtn.classList.add('hidden');
+      loadingBtn.classList.remove('hidden');
+      alertError.classList.add('hidden');
+    } else if (state === 'error') {
+      btnError.className = "px-space-md py-1.5 rounded-full font-label-md text-label-md transition-all duration-200 bg-surface-card text-error shadow-sm ring-2 ring-error/20";
+      startBtn.classList.remove('hidden');
+      loadingBtn.classList.add('hidden');
+      alertError.classList.remove('hidden');
+      alertError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  function handleStartClick() {
+    setScenario('loading');
+    // Simulate server response transition after 3 seconds
+    setTimeout(() => {
+      setScenario('ready');
+      alert('اتصال با موفقیت برقرار شد. در محیط عملیاتی، کاربر به صفحه نخست سوالات هدایت می‌شود.');
+    }, 2800);
+  }
+</script></main></body></html>

@@ -11,18 +11,20 @@
   "dependencies": {
     "@popperjs/core": "^2.11.8",
     "bootstrap": "^5.3.8",
-    "next": "^15.5.6",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.15.30",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
     "eslint": "^9.35.0",
-    "eslint-config-next": "^15.5.6",
+    "eslint-config-next": "^16.4.6",
     "postcss": "^8.5.6",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.2"
   }
 }

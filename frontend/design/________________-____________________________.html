@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"inverse-on-surface":"#f1effa","text-secondary":"#3D3D3D","warning":"#F59E0B","on-secondary-container":"#636262","surface-container-high":"#e8e7f1","secondary":"#5f5e5e","on-tertiary-fixed-variant":"#004e5a","on-primary-fixed":"#410006","surface-container-highest":"#e3e1ec","on-primary-container":"#fffbff","border":"#E4E4E7","error":"#ba1a1a","on-background":"#1a1b22","on-surface-variant":"#5e3f3e","secondary-fixed-dim":"#c8c6c5","primary-fixed":"#ffdad8","surface-container":"#eeedf7","on-error-container":"#93000a","success":"#10B981","secondary-fixed":"#e5e2e1","primary-hover":"#D0102E","surface":"#F5F5F5","on-secondary":"#ffffff","error-container":"#ffdad6","surface-bright":"#fbf8ff","surface-variant":"#e3e1ec","tertiary-fixed":"#a4eeff","on-error":"#ffffff","on-secondary-fixed":"#1b1b1c","primary":"#bb0025","outline":"#936e6c","on-tertiary-container":"#f8fdff","text-muted":"#71717A","inverse-surface":"#2f3038","on-secondary-fixed-variant":"#474746","success-bg":"#ECFDF5","inverse-primary":"#ffb3b0","on-primary-fixed-variant":"#93001b","outline-variant":"#e8bcba","info-bg":"#EFF6FF","warning-bg":"#FFFBEB","primary-container":"#e80732","surface-container-lowest":"#ffffff","primary-fixed-dim":"#ffb3b0","on-tertiary":"#ffffff","text-primary":"#1E1E1E","on-primary":"#ffffff","tertiary-fixed-dim":"#73d4e9","on-tertiary-fixed":"#001f25","background":"#fbf8ff","surface-dim":"#dad9e3","tertiary-container":"#008093","surface-container-low":"#f4f2fd","primary-light":"#FFF0F2","info":"#3B82F6","tertiary":"#006574","surface-card":"#FFFFFF","on-surface":"#1a1b22","secondary-container":"#e2dfde","surface-tint":"#bf0026","border-light":"#F1F1F4"},borderRadius:{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},spacing:{"space-xl":"2rem","space-md":"1rem","space-lg":"1.5rem","space-xs":"0.25rem","margin":"1.5rem","gutter":"1.25rem","space-sm":"0.5rem"},fontFamily:{"headline-xl":["Plus Jakarta Sans"],"title-md":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"]},fontSize:{"headline-xl":["32px",{"lineHeight":"44px","fontWeight":"700"}],"title-md":["16px",{"lineHeight":"24px","fontWeight":"600"}],"body-md":["14px",{"lineHeight":"22px","fontWeight":"400"}],"label-sm":["11px",{"lineHeight":"16px","fontWeight":"500"}],"headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],"headline-lg":["24px",{"lineHeight":"34px","fontWeight":"700"}],"label-md":["13px",{"lineHeight":"18px","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","fontWeight":"400"}],"body-sm":["13px",{"lineHeight":"20px","fontWeight":"400"}]}}}}</script></head><body class="bg-surface font-body-md text-text-primary min-h-screen"><aside class="fixed right-0 top-0 h-full w-64 bg-surface-card z-50 flex flex-col shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 px-space-md flex items-center justify-between bg-surface-card"><div class="flex items-center gap-space-sm"><div class="w-8 h-8 rounded-xl bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[20px]">tune</span></div><div class="flex flex-col"><span class="font-label-md text-label-md text-text-primary leading-tight">پنل فنی اکالا</span><span class="font-label-sm text-label-sm text-text-muted">Okala Tech Ops</span></div></div><div class="w-2 h-2 rounded-full bg-success"></div></div><div class="px-space-md py-space-sm"><div class="font-label-sm text-label-sm text-text-muted px-space-xs mb-space-xs">منوی ناوبری عملیاتی</div></div><nav class="flex-1 px-space-sm space-y-space-xs" data-active-classes="bg-primary-light text-primary font-semibold relative after:content-[''] after:absolute after:right-0 after:top-0 after:bottom-0 after:w-1 after:bg-primary"><a aria-current="page" class="flex items-center justify-between px-space-md py-space-sm rounded-lg transition-all bg-primary-light text-primary font-semibold relative after:content-[''] after:absolute after:right-0 after:top-0 after:bottom-0 after:w-1 after:bg-primary" data-path="technical-overview" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">dashboard</span><span class="font-body-md text-body-md">نمای کلی</span></div><span class="material-symbols-outlined text-[16px] text-text-muted">chevron_left</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-text-secondary hover:bg-surface-container-low hover:text-on-surface transition-all" data-path="operational-errors" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">warning</span><span class="font-body-md text-body-md">خطاهای عملیاتی</span></div><span class="px-space-xs py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm">۴</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-lg text-text-secondary hover:bg-surface-container-low hover:text-on-surface transition-all" data-path="technical-logs" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">terminal</span><span class="font-body-md text-body-md">گزارش‌های فنی</span></div><span class="material-symbols-outlined text-[16px] text-text-muted">chevron_left</span></a></nav><div class="p-space-md"><div class="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-success text-[18px]">verified</span><span class="font-label-sm text-label-sm text-text-secondary">سرویس‌ها آنلاین</span></div><span class="font-label-sm text-label-sm text-text-muted">v2.4.0</span></div></div></aside><div class="pr-64"><header class="fixed top-0 right-64 left-0 h-16 bg-surface-card/90 backdrop-blur-xl z-40 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="w-full h-full px-space-lg flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-sm"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span><span class="font-title-md text-title-md text-text-primary">سامانه ارزیابی هوشمند اکالا</span><span class="text-text-muted">|</span><span class="font-body-md text-body-md text-text-secondary">پنل تیم فنی</span></div><div class="hidden lg:flex items-center gap-space-xs text-text-muted font-body-sm text-body-sm"><span class="material-symbols-outlined text-[18px]">chevron_left</span><span class="text-text-secondary font-label-md text-label-md">نمای کلی عملیات و پایش سرویس‌ها</span></div></div><div class="flex items-center gap-space-md"><div class="hidden md:flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-success-bg text-success font-label-sm text-label-sm"><span class="w-2 h-2 rounded-full bg-success animate-pulse"></span><span>نشست فعال (پایدار)</span></div><div class="flex items-center gap-space-sm pl-space-sm"><div class="flex flex-col text-left"><span class="font-label-md text-label-md text-text-primary">مهندس پشتیبانی</span><span class="px-space-xs py-0.5 rounded bg-surface-container-low text-text-muted font-label-sm text-label-sm">تیم فنی</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div><a class="flex items-center gap-space-xs px-space-sm py-1.5 rounded-lg bg-primary-light text-primary hover:bg-primary hover:text-on-primary transition-colors font-label-md text-label-md" data-path="login" href="#"><span class="material-symbols-outlined text-[18px]">logout</span><span>خروج از حساب</span></a></div></div></header><main class="w-full pt-16 px-space-lg py-space-lg bg-surface min-h-[calc(100vh-4rem)]"><div class="flex flex-col w-full">
+<!-- Top Navigation & View Switcher Bar -->
+<div class="w-full flex flex-col md:flex-row md:items-center justify-between gap-space-md mb-space-lg bg-surface-card p-space-md rounded-xl shadow-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-on-primary">
+<span class="material-symbols-outlined text-[24px]">terminal</span>
+</div>
+<div>
+<h1 class="font-headline-md text-headline-md text-text-primary">داشبورد پایش فنی و عملیات اکالا</h1>
+<p class="font-body-sm text-body-sm text-text-muted">نظارت زیرساخت، سلامت سرویس‌ها و رخدادهای سیستمی (نسخه ۲.۴.۰)</p>
+</div>
+</div>
+<!-- Active Tab Navigation Tabs -->
+<div class="flex items-center bg-surface p-1 rounded-xl" id="nav-tab-container">
+<button class="flex items-center gap-space-xs px-space-md py-2 rounded-lg font-label-md text-label-md transition-all bg-surface-card text-primary shadow-sm font-semibold" id="tab-btn-overview" onclick="switchView('overview')" type="button">
+<span class="material-symbols-outlined text-[18px]">dashboard</span>
+<span>نمای کلی</span>
+</button>
+<button class="flex items-center gap-space-xs px-space-md py-2 rounded-lg font-label-md text-label-md transition-all text-text-secondary hover:text-text-primary" id="tab-btn-operational-errors" onclick="switchView('operational-errors')" type="button">
+<span class="material-symbols-outlined text-[18px]">warning</span>
+<span>خطاهای عملیاتی</span>
+<span class="px-space-xs py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm" id="tab-badge-errors">۴</span>
+</button>
+<button class="flex items-center gap-space-xs px-space-md py-2 rounded-lg font-label-md text-label-md transition-all text-text-secondary hover:text-text-primary" id="tab-btn-technical-logs" onclick="switchView('technical-logs')" type="button">
+<span class="material-symbols-outlined text-[18px]">receipt_long</span>
+<span>گزارش‌های فنی</span>
+</button>
+</div>
+</div>
+<!-- VIEW 1: OVERVIEW (نمای کلی) -->
+<section class="flex flex-col gap-space-lg w-full" id="view-overview">
+<!-- Service Simulation Control & Status Banner -->
+<div class="w-full bg-surface-card p-space-md rounded-xl flex flex-wrap items-center justify-between gap-space-md shadow-sm">
+<div class="flex items-center gap-space-sm">
+<span class="w-3 h-3 rounded-full bg-warning animate-ping"></span>
+<span class="font-title-md text-title-md text-text-primary">وضعیت سرویس‌های زیرساخت ارزیابی:</span>
+<span class="px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-md text-label-md font-semibold">۱ سرویس ناپایدار (Agent Service)</span>
+</div>
+<div class="flex items-center gap-space-xs flex-wrap">
+<span class="font-label-sm text-label-sm text-text-muted ml-space-xs">شبیه‌سازی سناریوهای تستی:</span>
+<button class="px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-success-bg hover:text-success font-label-sm text-label-sm transition-colors" onclick="setHealthPreset('all-healthy')" type="button">
+          همه پایدار
+        </button>
+<button class="px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-warning-bg hover:text-warning font-label-sm text-label-sm transition-colors" onclick="setHealthPreset('agent-lag')" type="button">
+          تأخیر در Agent
+        </button>
+<button class="px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-error-container hover:text-on-error-container font-label-sm text-label-sm transition-colors" onclick="setHealthPreset('backend-down')" type="button">
+          قطع دیتابیس / بک‌اند
+        </button>
+</div>
+</div>
+<!-- Service Health Grid: 4 Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-space-md">
+<!-- Frontend Card -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col justify-between h-40" id="service-card-frontend">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-title-md text-title-md text-text-primary">Frontend Web Client</span>
+<span class="px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1" id="frontend-badge">
+<span class="w-2 h-2 rounded-full bg-success"></span>سالم
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary" id="frontend-subtext">زمان پاسخ‌دهی پایدار، نسخه ۲.۴.۱</p>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-text-muted pt-space-xs">
+<span>Latency: ۴۲ms</span>
+<span class="text-success">Uptime: ۹۹.۹۸٪</span>
+</div>
+</div>
+<!-- Backend Card -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col justify-between h-40" id="service-card-backend">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-title-md text-title-md text-text-primary">Core Backend API</span>
+<span class="px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1" id="backend-badge">
+<span class="w-2 h-2 rounded-full bg-success"></span>سالم
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary" id="backend-subtext">سرویس‌های هسته و وب‌سوکت در دسترس</p>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-text-muted pt-space-xs">
+<span>Load Avg: ۰.۳۴</span>
+<span class="text-success">Sockets: ۱,۴۲۰ فعال</span>
+</div>
+</div>
+<!-- Agent Service Card (Amber Warning) -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col justify-between h-40" id="service-card-agent">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-title-md text-title-md text-text-primary">Agent Service</span>
+<span class="px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm flex items-center gap-1" id="agent-badge">
+<span class="w-2 h-2 rounded-full bg-warning animate-pulse"></span>با مشکل
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-warning font-medium" id="agent-subtext">تأخیر در پردازش کدهای تحلیلی (Warning: response lag)</p>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-text-muted pt-space-xs">
+<span class="text-warning">Dispatch Delay: +۱,۸۵۰ms</span>
+<span class="text-text-secondary">Worker Queue: ۳۲</span>
+</div>
+</div>
+<!-- Database Card -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col justify-between h-40" id="service-card-database">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-title-md text-title-md text-text-primary">Database Cluster</span>
+<span class="px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1" id="database-badge">
+<span class="w-2 h-2 rounded-full bg-success"></span>سالم
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary" id="database-subtext">اتصال فعال کلاستر Postgres و ردیس</p>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-text-muted pt-space-xs">
+<span>Connections: ۴۸ / ۲۰۰</span>
+<span class="text-success">Replication Lag: ۰ms</span>
+</div>
+</div>
+</div>
+<!-- Operational Error Summary & Quick Metrics -->
+<div class="grid grid-cols-1 lg:grid-cols-4 gap-space-md">
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex items-center gap-space-md">
+<div class="w-12 h-12 rounded-xl bg-surface flex items-center justify-center text-text-secondary">
+<span class="material-symbols-outlined text-[28px]">assessment</span>
+</div>
+<div>
+<span class="font-label-sm text-label-sm text-text-muted">کل خطاهای ثبت‌شده</span>
+<div class="font-headline-lg text-headline-lg text-text-primary">۲۴ <span class="font-label-md text-label-md text-text-muted">مورد</span></div>
+</div>
+</div>
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex items-center gap-space-md">
+<div class="w-12 h-12 rounded-xl bg-error-container text-on-error-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[28px]">error</span>
+</div>
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="font-label-sm text-label-sm text-text-muted">خطاهای بررسی‌نشده</span>
+<span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
+</div>
+<div class="font-headline-lg text-headline-lg text-primary font-bold">۴ <span class="font-label-md text-label-md text-primary">فوری</span></div>
+</div>
+</div>
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex items-center gap-space-md">
+<div class="w-12 h-12 rounded-xl bg-success-bg text-success flex items-center justify-center">
+<span class="material-symbols-outlined text-[28px]">check_circle</span>
+</div>
+<div>
+<span class="font-label-sm text-label-sm text-text-muted">رفع‌شده‌های اخیر</span>
+<div class="font-headline-lg text-headline-lg text-success font-bold">۲۰ <span class="font-label-md text-label-md text-text-muted">مورد</span></div>
+</div>
+</div>
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col justify-center">
+<button class="w-full py-2.5 px-space-md bg-primary hover:bg-primary-hover text-on-primary rounded-lg font-label-md text-label-md font-semibold flex items-center justify-between transition-colors shadow-sm" onclick="switchView('operational-errors')" type="button">
+<span>مشاهده و مدیریت خطاهای عملیاتی</span>
+<span class="material-symbols-outlined text-[20px]">arrow_back</span>
+</button>
+</div>
+</div>
+<!-- Recent Technical Activity Table -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm">
+<div class="flex items-center justify-between mb-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="w-2.5 h-2.5 rounded-full bg-primary"></span>
+<h2 class="font-title-md text-title-md text-text-primary">فعالیت‌های اخیر فنی و خطاهای عملیاتی لحظه‌ای</h2>
+</div>
+<button class="text-primary hover:text-primary-hover font-label-md text-label-md flex items-center gap-space-xs" onclick="switchView('technical-logs')" type="button">
+<span>مشاهده آرشیو لاگ‌های فنی</span>
+<span class="material-symbols-outlined text-[18px]">arrow_back</span>
+</button>
+</div>
+<div class="overflow-x-auto">
+<table class="w-full text-right">
+<thead>
+<tr class="bg-surface text-text-secondary font-label-md text-label-md">
+<th class="p-space-sm rounded-r-lg">زمان</th>
+<th class="p-space-sm">سرویس</th>
+<th class="p-space-sm">سطح</th>
+<th class="p-space-sm">نوع رخداد</th>
+<th class="p-space-sm">وضعیت بررسی</th>
+<th class="p-space-sm rounded-l-lg text-left">اقدام</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-border-light font-body-sm text-body-sm">
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۴۲:۱۵</td>
+<td class="p-space-sm font-semibold text-text-primary">Agent Service</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">Critical</span>
+</td>
+<td class="p-space-sm text-text-primary">Agent Service request failure (Gateway 504)</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">در انتظار بررسی</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm transition-colors" onclick="openDrawer('EVT-98421')" type="button">
+                  بررسی جزئیات
+                </button>
+</td>
+</tr>
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۳۸:۰۲</td>
+<td class="p-space-sm font-semibold text-text-primary">Core Backend API</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm">Error</span>
+</td>
+<td class="p-space-sm text-text-primary">Backend connection error (WebSocket handshake reconnect)</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">در حال پیگیری</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm transition-colors" onclick="openDrawer('EVT-98418')" type="button">
+                  بررسی جزئیات
+                </button>
+</td>
+</tr>
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۲۵:۴۴</td>
+<td class="p-space-sm font-semibold text-text-primary">Database Cluster</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-info-bg text-info font-label-sm text-label-sm">Info</span>
+</td>
+<td class="p-space-sm text-text-primary">Database connection pool restored after transient burst</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">بررسی‌شده</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm transition-colors" onclick="openDrawer('EVT-98354')" type="button">
+                  بررسی جزئیات
+                </button>
+</td>
+</tr>
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۱۰:۱۹</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend Web Client</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span>
+</td>
+<td class="p-space-sm text-text-primary">Frontend API request retry triggered on bundle loader</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">بررسی‌شده</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm transition-colors" onclick="openDrawer('EVT-98390')" type="button">
+                  بررسی جزئیات
+                </button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+<!-- VIEW 2: OPERATIONAL ERRORS (خطاهای عملیاتی) -->
+<section class="hidden flex-col gap-space-lg w-full" id="view-operational-errors">
+<!-- Summary Chips Bar -->
+<div class="flex flex-wrap items-center justify-between gap-space-sm bg-surface-card p-space-md rounded-xl shadow-sm">
+<div class="flex flex-wrap items-center gap-space-sm">
+<span class="px-space-sm py-1 rounded-full bg-primary-light text-primary font-label-md text-label-md font-bold">
+          کل خطاهای عملیاتی: ۴ مورد فعال
+        </span>
+<span class="px-space-sm py-1 rounded-full bg-error-container text-on-error-container font-label-md text-label-md flex items-center gap-1">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+          ۳ سطح بحرانی (Critical / Error)
+        </span>
+<span class="px-space-sm py-1 rounded-full bg-warning-bg text-warning font-label-md text-label-md">
+          ۱ هشدار (Warning)
+        </span>
+</div>
+<!-- State preview switch for empty errors -->
+<div class="flex items-center gap-space-xs">
+<span class="font-label-sm text-label-sm text-text-muted">حالت نما:</span>
+<button class="px-space-sm py-1 rounded bg-primary text-on-primary font-label-sm text-label-sm" id="btn-err-populated" onclick="toggleErrorTableState(false)" type="button">
+          داده‌دار (۴ مورد)
+        </button>
+<button class="px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-surface-container-low font-label-sm text-label-sm" id="btn-err-empty" onclick="toggleErrorTableState(true)" type="button">
+          حالت خالی (۰ مورد)
+        </button>
+</div>
+</div>
+<!-- Clean Filter Toolbar -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-space-md">
+<div class="grid grid-cols-2 md:grid-cols-4 gap-space-sm flex-1">
+<!-- Service filter -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">فیلتر سرویس</label>
+<select class="w-full h-10 px-space-sm rounded-lg bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none focus:ring-2 focus:ring-primary/20" id="filter-error-service" onchange="applyErrorFilters()">
+<option value="all">همه سرویس‌ها</option>
+<option value="Agent Service">Agent Service</option>
+<option value="Backend">Core Backend</option>
+<option value="Frontend">Frontend Client</option>
+<option value="Database">Database Cluster</option>
+</select>
+</div>
+<!-- Severity filter -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">سطح رخداد</label>
+<select class="w-full h-10 px-space-sm rounded-lg bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none focus:ring-2 focus:ring-primary/20" id="filter-error-severity" onchange="applyErrorFilters()">
+<option value="all">همه سطوح</option>
+<option value="Critical">بحرانی (Critical)</option>
+<option value="Error">خطا (Error)</option>
+<option value="Warning">هشدار (Warning)</option>
+</select>
+</div>
+<!-- Status filter -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">وضعیت بررسی</label>
+<select class="w-full h-10 px-space-sm rounded-lg bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none focus:ring-2 focus:ring-primary/20" id="filter-error-status" onchange="applyErrorFilters()">
+<option value="all">همه وضعیت‌ها</option>
+<option value="در انتظار بررسی">در انتظار بررسی</option>
+<option value="در حال پیگیری">در حال پیگیری</option>
+<option value="رفع‌شده">رفع‌شده</option>
+</select>
+</div>
+<!-- Date Range -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">بازه زمانی</label>
+<select class="w-full h-10 px-space-sm rounded-lg bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none focus:ring-2 focus:ring-primary/20">
+<option>امروز (۲۴ ساعت اخیر)</option>
+<option>۳ روز اخیر</option>
+<option>۷ روز گذشته</option>
+</select>
+</div>
+</div>
+<div class="flex items-end">
+<button class="h-10 px-space-md rounded-lg bg-surface hover:bg-surface-container-low text-text-secondary font-label-md text-label-md flex items-center gap-space-xs transition-colors" onclick="resetErrorFilters()" type="button">
+<span class="material-symbols-outlined text-[18px]">restart_alt</span>
+<span>بازنشانی فیلترها</span>
+</button>
+</div>
+</div>
+<!-- Error Data Table Container -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm" id="errors-table-container">
+<div class="overflow-x-auto">
+<table class="w-full text-right" id="errors-table">
+<thead>
+<tr class="bg-surface text-text-secondary font-label-md text-label-md">
+<th class="p-space-sm rounded-r-lg">زمان وقوع</th>
+<th class="p-space-sm">سرویس</th>
+<th class="p-space-sm">سطح خطا</th>
+<th class="p-space-sm">عنوان خطا</th>
+<th class="p-space-sm">شناسه رخداد (Event ID)</th>
+<th class="p-space-sm">وضعیت بررسی</th>
+<th class="p-space-sm rounded-l-lg text-left">اقدامات</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-border-light font-body-sm text-body-sm" id="errors-table-body">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low transition-colors error-row" data-service="Agent Service" data-severity="Critical" data-status="در انتظار بررسی">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۴۱:۳۲</td>
+<td class="p-space-sm font-semibold text-text-primary">Agent Service</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm font-semibold">Critical</span>
+</td>
+<td class="p-space-sm text-text-primary font-medium">Timeout in analysis dispatch loop</td>
+<td class="p-space-sm text-text-muted font-mono">EVT-98421</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">در انتظار بررسی</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1.5 rounded bg-primary-light hover:bg-primary hover:text-on-primary text-primary font-label-sm text-label-sm font-semibold transition-colors" onclick="openDrawer('EVT-98421')" type="button">
+                  مشاهده جزئیات خطا
+                </button>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low transition-colors error-row" data-service="Backend" data-severity="Error" data-status="در حال پیگیری">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۳۶:۱۴</td>
+<td class="p-space-sm font-semibold text-text-primary">Core Backend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm font-semibold">Error</span>
+</td>
+<td class="p-space-sm text-text-primary font-medium">WebSocket handshake failure on reconnect</td>
+<td class="p-space-sm text-text-muted font-mono">EVT-98418</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">در حال پیگیری</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1.5 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm font-semibold transition-colors" onclick="openDrawer('EVT-98418')" type="button">
+                  مشاهده جزئیات خطا
+                </button>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low transition-colors error-row" data-service="Frontend" data-severity="Warning" data-status="رفع‌شده">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۰۸:۵۰</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend Client</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm font-semibold">Warning</span>
+</td>
+<td class="p-space-sm text-text-primary font-medium">ChunkLoadError in candidate runtime worker</td>
+<td class="p-space-sm text-text-muted font-mono">EVT-98390</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">رفع‌شده</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1.5 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm font-semibold transition-colors" onclick="openDrawer('EVT-98390')" type="button">
+                  مشاهده جزئیات خطا
+                </button>
+</td>
+</tr>
+<!-- Row 4 -->
+<tr class="hover:bg-surface-container-low transition-colors error-row" data-service="Database" data-severity="Error" data-status="رفع‌شده">
+<td class="p-space-sm text-text-muted font-mono">۰۹:۵۲:۱۱</td>
+<td class="p-space-sm font-semibold text-text-primary">Database Cluster</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm font-semibold">Error</span>
+</td>
+<td class="p-space-sm text-text-primary font-medium">Connection pool exhaustion transient</td>
+<td class="p-space-sm text-text-muted font-mono">EVT-98354</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">رفع‌شده</span>
+</td>
+<td class="p-space-sm text-left">
+<button class="px-space-sm py-1.5 rounded bg-surface hover:bg-primary-light hover:text-primary text-text-secondary font-label-sm text-label-sm font-semibold transition-colors" onclick="openDrawer('EVT-98354')" type="button">
+                  مشاهده جزئیات خطا
+                </button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Empty State for Errors (Hidden by default) -->
+<div class="hidden bg-surface-card rounded-xl p-space-xl shadow-sm text-center flex-col items-center justify-center" id="errors-empty-state">
+<div class="w-16 h-16 rounded-full bg-success-bg text-success flex items-center justify-center mb-space-md">
+<span class="material-symbols-outlined text-[36px]">task_alt</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-text-primary mb-space-xs">هیچ خطای عملیاتی ثبت نشده است</h3>
+<p class="font-body-md text-body-md text-text-muted max-w-md">تمامی خطاهای پیشین با موفقیت رفع شده و وضعیت تمامی ماژول‌های زیرساختی در حالت عادی قرار دارد.</p>
+</div>
+</section>
+<!-- VIEW 3: TECHNICAL LOGS (گزارش‌های فنی) -->
+<section class="hidden flex-col gap-space-lg w-full" id="view-technical-logs">
+<!-- Search & Log Filter Bar -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm flex flex-col gap-space-md">
+<div class="relative w-full">
+<span class="material-symbols-outlined absolute right-3 top-2.5 text-text-muted text-[22px]">search</span>
+<input class="w-full h-11 pr-11 pl-space-md rounded-lg bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none focus:ring-2 focus:ring-primary/20" id="log-search-input" onkeyup="filterTechnicalLogs()" placeholder="جستجو بر اساس شناسه رخداد (Event ID) یا پیام فنی..." type="text"/>
+</div>
+<div class="grid grid-cols-2 md:grid-cols-5 gap-space-sm">
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">سرویس مبدا</label>
+<select class="w-full h-9 px-space-sm rounded bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none" id="filter-log-service" onchange="filterTechnicalLogs()">
+<option value="all">همه سرویس‌ها</option>
+<option value="Frontend">Frontend Runtime</option>
+<option value="Backend">Core Gateway</option>
+<option value="Agent Service">Agent Worker</option>
+<option value="Media Router">Media / Stream</option>
+</select>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">نوع رخداد (Event)</label>
+<select class="w-full h-9 px-space-sm rounded bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none" id="filter-log-event" onchange="filterTechnicalLogs()">
+<option value="all">همه نوع رخدادها</option>
+<option value="TabHidden">TabHidden (تغییر فوکوس تب)</option>
+<option value="CameraStopped">CameraStopped (قطع وب‌کم)</option>
+<option value="ScreenShareStopped">ScreenShareStopped (توقف اسکرین)</option>
+<option value="CopyAttempt">CopyAttempt (کپی متن)</option>
+<option value="PasteAttempt">PasteAttempt (پیست متنی)</option>
+<option value="Reentered">Reentered (ورود مجدد)</option>
+<option value="ConcurrentSessionBlocked">ConcurrentSessionBlocked (مسدودسازی همزمان)</option>
+<option value="Idle">Idle (عدم تعامل کلاینت)</option>
+<option value="NetworkDisconnected">NetworkDisconnected (قطع وب‌سوکت)</option>
+<option value="NetworkRestored">NetworkRestored (بازیابی اتصال)</option>
+<option value="RecordingGap">RecordingGap (شکاف داده‌ای مدیا)</option>
+</select>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">سطح (Severity)</label>
+<select class="w-full h-9 px-space-sm rounded bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none" id="filter-log-severity" onchange="filterTechnicalLogs()">
+<option value="all">همه سطوح</option>
+<option value="Info">Info</option>
+<option value="Warning">Warning</option>
+<option value="Error">Error</option>
+</select>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">وضعیت تحلیل</label>
+<select class="w-full h-9 px-space-sm rounded bg-surface text-text-primary font-body-sm text-body-sm focus:outline-none">
+<option>همه وضعیت‌ها</option>
+<option>ثبت موفق</option>
+<option>نیازمند تحلیل</option>
+</select>
+</div>
+<div class="flex items-end">
+<button class="w-full h-9 rounded bg-surface hover:bg-surface-container-low text-text-secondary font-label-sm text-label-sm flex items-center justify-center gap-1 transition-colors" onclick="resetLogFilters()" type="button">
+<span class="material-symbols-outlined text-[16px]">clear_all</span>
+<span>پاک کردن فیلتر</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Chronological Log Table -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm" id="logs-table-container">
+<div class="overflow-x-auto">
+<table class="w-full text-right" id="technical-logs-table">
+<thead>
+<tr class="bg-surface text-text-secondary font-label-md text-label-md">
+<th class="p-space-sm rounded-r-lg">زمان</th>
+<th class="p-space-sm">سرویس</th>
+<th class="p-space-sm">نوع رخداد (Event Type)</th>
+<th class="p-space-sm">سطح</th>
+<th class="p-space-sm">شناسه رخداد (Event ID)</th>
+<th class="p-space-sm">وضعیت رخداد</th>
+<th class="p-space-sm rounded-l-lg text-left">پی‌لود فنی</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-border-light font-body-sm text-body-sm" id="logs-tbody">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="TabHidden" data-id="LOG-77201" data-service="Frontend" data-severity="Warning" onclick="inspectPayload('LOG-77201', 'TabHidden', 'Frontend Runtime', 'visibilityState changed to hidden; blurred at document level', 'sess-8491-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۴۳:۰۱</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">TabHidden</span>
+<span class="text-text-muted text-xs mr-1">(تغییر فوکوس تب)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77201</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="CameraStopped" data-id="LOG-77198" data-service="Frontend" data-severity="Error" onclick="inspectPayload('LOG-77198', 'CameraStopped', 'Frontend Runtime', 'MediaStreamTrack ended unexpectedly; hardware stream lost', 'sess-8491-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۴۲:۴۵</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">CameraStopped</span>
+<span class="text-text-muted text-xs mr-1">(قطع وب‌کم)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm">Error</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77198</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">نیازمند تحلیل</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="ScreenShareStopped" data-id="LOG-77189" data-service="Frontend" data-severity="Warning" onclick="inspectPayload('LOG-77189', 'ScreenShareStopped', 'Frontend Runtime', 'getDisplayMedia track status inactive by user or system', 'sess-3312-***', '10.20.4.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۴۰:۱۲</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">ScreenShareStopped</span>
+<span class="text-text-muted text-xs mr-1">(توقف اسکرین)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77189</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 4 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="CopyAttempt" data-id="LOG-77164" data-service="Frontend" data-severity="Warning" onclick="inspectPayload('LOG-77164', 'CopyAttempt', 'Frontend Runtime', 'Clipboard copy event intercepted by DOM handler (payload length: 48 bytes)', 'sess-9904-***', '172.16.0.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۳۵:۵۰</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">CopyAttempt</span>
+<span class="text-text-muted text-xs mr-1">(تلاش برای کپی)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77164</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 5 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="PasteAttempt" data-id="LOG-77160" data-service="Frontend" data-severity="Warning" onclick="inspectPayload('LOG-77160', 'PasteAttempt', 'Frontend Runtime', 'Clipboard paste blocked by evaluation sandbox security rule', 'sess-9904-***', '172.16.0.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۳۵:۵۵</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">PasteAttempt</span>
+<span class="text-text-muted text-xs mr-1">(تلاش برای پیست)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77160</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 6 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="Reentered" data-id="LOG-77140" data-service="Backend" data-severity="Info" onclick="inspectPayload('LOG-77140', 'Reentered', 'Core Gateway', 'Candidate reconnect token validated; re-entered session pipeline', 'sess-1209-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۳۰:۱۰</td>
+<td class="p-space-sm font-semibold text-text-primary">Backend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">Reentered</span>
+<span class="text-text-muted text-xs mr-1">(ورود مجدد پس از قطع)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-info-bg text-info font-label-sm text-label-sm">Info</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77140</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 7 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="ConcurrentSessionBlocked" data-id="LOG-77112" data-service="Backend" data-severity="Error" onclick="inspectPayload('LOG-77112', 'ConcurrentSessionBlocked', 'Core Gateway', 'Second WebSocket connection rejected for active candidate token', 'sess-5541-***', '10.200.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۲۲:۴۰</td>
+<td class="p-space-sm font-semibold text-text-primary">Backend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">ConcurrentSessionBlocked</span>
+<span class="text-text-muted text-xs mr-1">(مسدودسازی نشست همزمان)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm">Error</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77112</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">نیازمند تحلیل</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 8 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="Idle" data-id="LOG-77095" data-service="Frontend" data-severity="Warning" onclick="inspectPayload('LOG-77095', 'Idle', 'Frontend Runtime', 'No DOM interaction / mouse movement detected for &gt; 120s', 'sess-6710-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۱۵:۰۳</td>
+<td class="p-space-sm font-semibold text-text-primary">Frontend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">Idle</span>
+<span class="text-text-muted text-xs mr-1">(عدم تعامل کلاینت)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77095</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 9 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="NetworkDisconnected" data-id="LOG-77080" data-service="Backend" data-severity="Error" onclick="inspectPayload('LOG-77080', 'NetworkDisconnected', 'Core Gateway', 'Socket ping timeout after 15000ms; transport closed abnormally', 'sess-8491-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۰۹:۱۸</td>
+<td class="p-space-sm font-semibold text-text-primary">Backend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">NetworkDisconnected</span>
+<span class="text-text-muted text-xs mr-1">(قطع سوکت کلاینت)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-primary-light text-primary font-label-sm text-label-sm">Error</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77080</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-error-container text-on-error-container font-label-sm text-label-sm">نیازمند تحلیل</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 10 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="NetworkRestored" data-id="LOG-77074" data-service="Backend" data-severity="Info" onclick="inspectPayload('LOG-77074', 'NetworkRestored', 'Core Gateway', 'Transport re-established via fast-path reconnection handshake', 'sess-8491-***', '192.168.1.***')">
+<td class="p-space-sm text-text-muted font-mono">۱۰:۱۰:۰۵</td>
+<td class="p-space-sm font-semibold text-text-primary">Backend</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">NetworkRestored</span>
+<span class="text-text-muted text-xs mr-1">(بازیابی موفق نشست)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">Info</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77074</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+<!-- Row 11 -->
+<tr class="hover:bg-surface-container-low cursor-pointer transition-colors log-row" data-event="RecordingGap" data-id="LOG-77012" data-service="Media Router" data-severity="Warning" onclick="inspectPayload('LOG-77012', 'RecordingGap', 'Media Router', 'Audio chunk gap detected (1,400ms delta between frames)', 'sess-9821-***', '10.150.3.***')">
+<td class="p-space-sm text-text-muted font-mono">۰۹:۴۵:۰۰</td>
+<td class="p-space-sm font-semibold text-text-primary">Media Router</td>
+<td class="p-space-sm">
+<span class="px-space-xs py-0.5 rounded bg-surface font-mono font-bold text-text-primary">RecordingGap</span>
+<span class="text-text-muted text-xs mr-1">(شکاف در استریم مدیا)</span>
+</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm">Warning</span></td>
+<td class="p-space-sm text-text-muted font-mono">LOG-77012</td>
+<td class="p-space-sm"><span class="px-space-xs py-0.5 rounded bg-success-bg text-success font-label-sm text-label-sm">ثبت موفق</span></td>
+<td class="p-space-sm text-left"><span class="text-primary font-label-sm text-label-sm">مشاهده JSON ←</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Empty State for Logs -->
+<div class="hidden bg-surface-card rounded-xl p-space-xl shadow-sm text-center flex-col items-center justify-center" id="logs-empty-state">
+<div class="w-16 h-16 rounded-full bg-surface text-text-muted flex items-center justify-center mb-space-md">
+<span class="material-symbols-outlined text-[36px]">filter_list_off</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-text-primary mb-space-xs">هیچ لاگی با این مشخصات یافت نشد</h3>
+<p class="font-body-md text-body-md text-text-muted max-w-md">لطفاً واژه جستجو را تغییر داده یا فیلترهای اعمال‌شده روی سرویس و سطح رخداد را بررسی نمایید.</p>
+</div>
+</section>
+<!-- DRAWER OVERLAY: Detail Drawer for Errors / Logs -->
+<div class="fixed inset-0 bg-black/40 z-50 hidden transition-opacity" id="detail-drawer-backdrop" onclick="closeDrawer()"></div>
+<div class="fixed top-0 left-0 bottom-0 w-full max-w-xl bg-surface-card z-50 shadow-2xl transform -translate-x-full transition-transform duration-300 flex flex-col justify-between overflow-hidden" id="detail-drawer">
+<!-- Drawer Header -->
+<div class="p-space-md bg-surface flex items-center justify-between">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-lg bg-primary-light text-primary flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px]">bug_report</span>
+</div>
+<div>
+<h2 class="font-title-md text-title-md text-text-primary">پنل بررسی فنی رخداد</h2>
+<span class="font-label-sm text-label-sm text-text-muted font-mono" id="drawer-event-id-badge">EVT-98421-AGNT</span>
+</div>
+</div>
+<button class="p-1 rounded-lg hover:bg-surface-container-high text-text-muted hover:text-text-primary" onclick="closeDrawer()" type="button">
+<span class="material-symbols-outlined text-[22px]">close</span>
+</button>
+</div>
+<!-- Drawer Content (Body) -->
+<div class="flex-1 p-space-lg overflow-y-auto space-y-space-md">
+<!-- Title & Service -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-1">عنوان خطا</label>
+<p class="font-title-md text-title-md text-text-primary font-bold" id="drawer-error-title">Agent Service Timeout on evaluation dispatch</p>
+</div>
+<div class="grid grid-cols-2 gap-space-sm bg-surface p-space-sm rounded-lg">
+<div>
+<span class="block font-label-sm text-label-sm text-text-muted">سرویس مبدا</span>
+<span class="font-label-md text-label-md text-text-primary font-semibold" id="drawer-service-name">Agent Service (Node.js runtime v20)</span>
+</div>
+<div>
+<span class="block font-label-sm text-label-sm text-text-muted">زمان رخداد</span>
+<span class="font-label-md text-label-md text-text-primary font-mono" id="drawer-timestamp">۱۴۰۳/۰۲/۲۸ - ۱۰:۴۱:۳۲</span>
+</div>
+</div>
+<!-- Technical Stack / Error Message in Monospace Box -->
+<div>
+<div class="flex items-center justify-between mb-1">
+<label class="font-label-sm text-label-sm text-text-muted">پیام خطای فنی و لاگ استک (Technical Message)</label>
+<span class="font-label-sm text-label-sm text-primary font-mono">Status: 504 Gateway Timeout</span>
+</div>
+<div class="bg-inverse-surface text-surface-bright font-mono text-xs p-space-sm rounded-lg overflow-x-auto leading-relaxed text-left dir-ltr" id="drawer-stacktrace">
+Error: ETIMEDOUT connect 10.0.4.15:8080
+    at Socket.&lt;anonymous&gt; (/app/dist/workers/agent-dispatch.js:142:19)
+    at Object.onceWrapper (events.js:421:28)
+    at Socket.emit (events.js:315:20)
+    at [net.js:612:12] {
+  code: 'ETIMEDOUT',
+  syscall: 'connect',
+  address: '10.0.4.15',
+  port: 8080
+}
+        </div>
+</div>
+<!-- Masked Context Details (Strict Privacy) -->
+<div>
+<label class="block font-label-sm text-label-sm text-text-muted mb-space-xs">کانتکست فنی محصور (حریم خصوصی رعایت‌شده)</label>
+<div class="bg-surface p-space-sm rounded-lg space-y-space-xs font-mono text-xs">
+<div class="flex justify-between">
+<span class="text-text-muted">شناسه کلاینت (Masked IP):</span>
+<span class="text-text-primary" id="drawer-masked-ip">۱۹۲.۱۶۸.۱.***</span>
+</div>
+<div class="flex justify-between">
+<span class="text-text-muted">شناسه نشست آزمون (Masked Session):</span>
+<span class="text-text-primary" id="drawer-masked-session">sess-8942-***</span>
+</div>
+<div class="flex justify-between">
+<span class="text-text-muted">تلاش‌های مجدد (Retry Count):</span>
+<span class="text-text-primary" id="drawer-retry-count">۳ بار (با وقفه نمایی ۵۰۰ms)</span>
+</div>
+</div>
+<div class="mt-2 p-2 rounded bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px]">privacy_tip</span>
+<span>ضمانت حریم خصوصی: هیچ‌گونه اطلاعات هویتی، متن سؤال یا ویدیوی ارزیابی در این لاگ ذخیره نشده است.</span>
+</div>
+</div>
+<!-- Current Investigation Status -->
+<div class="p-space-sm rounded-lg bg-surface flex items-center justify-between">
+<div>
+<span class="block font-label-sm text-label-sm text-text-muted">وضعیت بررسی رخداد</span>
+<span class="font-label-md text-label-md text-primary font-bold" id="drawer-status-text">در انتظار بررسی تیم پشتیبانی فنی</span>
+</div>
+<span class="w-3 h-3 rounded-full bg-primary animate-ping"></span>
+</div>
+</div>
+<!-- Drawer Footer Actions -->
+<div class="p-space-md bg-surface flex items-center justify-between gap-space-sm">
+<button class="px-space-md py-2 rounded-lg bg-surface-card hover:bg-surface text-text-secondary font-label-md text-label-md transition-colors" onclick="closeDrawer()" type="button">
+        بستن پنل
+      </button>
+<button class="px-space-md py-2 rounded-lg bg-primary hover:bg-primary-hover text-on-primary font-label-md text-label-md font-semibold flex items-center gap-space-xs transition-colors shadow-sm" id="drawer-resolve-btn" onclick="markErrorResolved()" type="button">
+<span class="material-symbols-outlined text-[18px]">done_all</span>
+<span>علامت‌گذاری به عنوان بررسی‌شده</span>
+</button>
+</div>
+</div>
+<!-- Inline Micro-Interaction Script -->
+<script>
+    // Tab switching logic
+    function switchView(viewName) {
+      const views = ['overview', 'operational-errors', 'technical-logs'];
+      views.forEach(v => {
+        const el = document.getElementById('view-' + v);
+        const btn = document.getElementById('tab-btn-' + v);
+        if (v === viewName) {
+          el.classList.remove('hidden');
+          el.classList.add('flex');
+          btn.classList.add('bg-surface-card', 'text-primary', 'shadow-sm', 'font-semibold');
+          btn.classList.remove('text-text-secondary');
+        } else {
+          el.classList.add('hidden');
+          el.classList.remove('flex');
+          btn.classList.remove('bg-surface-card', 'text-primary', 'shadow-sm', 'font-semibold');
+          btn.classList.add('text-text-secondary');
+        }
+      });
+    }
+
+    // Health simulation presets
+    function setHealthPreset(preset) {
+      const agentBadge = document.getElementById('agent-badge');
+      const agentSub = document.getElementById('agent-subtext');
+      const backendBadge = document.getElementById('backend-badge');
+      const backendSub = document.getElementById('backend-subtext');
+      const dbBadge = document.getElementById('database-badge');
+      const dbSub = document.getElementById('database-subtext');
+
+      if (preset === 'all-healthy') {
+        agentBadge.className = 'px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1';
+        agentBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-success"></span>سالم';
+        agentSub.className = 'font-body-sm text-body-sm text-text-secondary';
+        agentSub.innerText = 'زمان پردازش کدهای تحلیلی در حد مطلوب (۴۵ms)';
+
+        backendBadge.className = 'px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1';
+        backendBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-success"></span>سالم';
+        backendSub.innerText = 'سرویس‌های هسته و وب‌سوکت در دسترس';
+
+        dbBadge.className = 'px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm flex items-center gap-1';
+        dbBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-success"></span>سالم';
+        dbSub.innerText = 'اتصال فعال کلاستر Postgres و ردیس';
+      } else if (preset === 'agent-lag') {
+        agentBadge.className = 'px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm flex items-center gap-1';
+        agentBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-warning animate-pulse"></span>با مشکل';
+        agentSub.className = 'font-body-sm text-body-sm text-warning font-medium';
+        agentSub.innerText = 'تأخیر در پردازش کدهای تحلیلی (Warning: response lag)';
+      } else if (preset === 'backend-down') {
+        backendBadge.className = 'px-space-sm py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm flex items-center gap-1';
+        backendBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>قطع ارتباط';
+        backendSub.innerText = 'قطع ارتباط موقت ساشن‌های وب‌سوکت با کلاستر';
+
+        dbBadge.className = 'px-space-sm py-0.5 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm flex items-center gap-1';
+        dbBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-primary"></span>خطای اتصال';
+        dbSub.innerText = 'تعداد اتصالات همزمان بیش از ظرفیت مخزن (Pool max reached)';
+      }
+    }
+
+    // Toggle error table state (empty vs populated)
+    function toggleErrorTableState(isEmpty) {
+      const container = document.getElementById('errors-table-container');
+      const emptyState = document.getElementById('errors-empty-state');
+      const btnPopulated = document.getElementById('btn-err-populated');
+      const btnEmpty = document.getElementById('btn-err-empty');
+
+      if (isEmpty) {
+        container.classList.add('hidden');
+        emptyState.classList.remove('hidden');
+        emptyState.classList.add('flex');
+        btnEmpty.className = 'px-space-sm py-1 rounded bg-primary text-on-primary font-label-sm text-label-sm';
+        btnPopulated.className = 'px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-surface-container-low font-label-sm text-label-sm';
+      } else {
+        container.classList.remove('hidden');
+        emptyState.classList.add('hidden');
+        emptyState.classList.remove('flex');
+        btnPopulated.className = 'px-space-sm py-1 rounded bg-primary text-on-primary font-label-sm text-label-sm';
+        btnEmpty.className = 'px-space-sm py-1 rounded bg-surface text-text-secondary hover:bg-surface-container-low font-label-sm text-label-sm';
+      }
+    }
+
+    // Filter errors in Operational Errors table
+    function applyErrorFilters() {
+      const serviceVal = document.getElementById('filter-error-service').value;
+      const severityVal = document.getElementById('filter-error-severity').value;
+      const statusVal = document.getElementById('filter-error-status').value;
+      const rows = document.querySelectorAll('.error-row');
+
+      let visibleCount = 0;
+      rows.forEach(row => {
+        const rowService = row.getAttribute('data-service');
+        const rowSeverity = row.getAttribute('data-severity');
+        const rowStatus = row.getAttribute('data-status');
+
+        const serviceMatch = (serviceVal === 'all') || (rowService.includes(serviceVal));
+        const severityMatch = (severityVal === 'all') || (rowSeverity === severityVal);
+        const statusMatch = (statusVal === 'all') || (rowStatus === statusVal);
+
+        if (serviceMatch && severityMatch && statusMatch) {
+          row.style.display = '';
+          visibleCount++;
+        } else {
+          row.style.display = 'none';
+        }
+      });
+
+      const container = document.getElementById('errors-table-container');
+      const emptyState = document.getElementById('errors-empty-state');
+      if (visibleCount === 0) {
+        container.classList.add('hidden');
+        emptyState.classList.remove('hidden');
+        emptyState.classList.add('flex');
+      } else {
+        container.classList.remove('hidden');
+        emptyState.classList.add('hidden');
+        emptyState.classList.remove('flex');
+      }
+    }
+
+    function resetErrorFilters() {
+      document.getElementById('filter-error-service').value = 'all';
+      document.getElementById('filter-error-severity').value = 'all';
+      document.getElementById('filter-error-status').value = 'all';
+      applyErrorFilters();
+    }
+
+    // Filter Technical Logs
+    function filterTechnicalLogs() {
+      const search = document.getElementById('log-search-input').value.toLowerCase().trim();
+      const serviceVal = document.getElementById('filter-log-service').value;
+      const eventVal = document.getElementById('filter-log-event').value;
+      const severityVal = document.getElementById('filter-log-severity').value;
+
+      const rows = document.querySelectorAll('.log-row');
+      let visibleCount = 0;
+
+      rows.forEach(row => {
+        const text = row.innerText.toLowerCase();
+        const rowService = row.getAttribute('data-service');
+        const rowEvent = row.getAttribute('data-event');
+        const rowSeverity = row.getAttribute('data-severity');
+
+        const searchMatch = !search || text.includes(search);
+        const serviceMatch = (serviceVal === 'all') || (rowService.includes(serviceVal));
+        const eventMatch = (eventVal === 'all') || (rowEvent === eventVal);
+        const severityMatch = (severityVal === 'all') || (rowSeverity === severityVal);
+
+        if (searchMatch && serviceMatch && eventMatch && severityMatch) {
+          row.style.display = '';
+          visibleCount++;
+        } else {
+          row.style.display = 'none';
+        }
+      });
+
+      const container = document.getElementById('logs-table-container');
+      const emptyState = document.getElementById('logs-empty-state');
+      if (visibleCount === 0) {
+        container.classList.add('hidden');
+        emptyState.classList.remove('hidden');
+        emptyState.classList.add('flex');
+      } else {
+        container.classList.remove('hidden');
+        emptyState.classList.add('hidden');
+        emptyState.classList.remove('flex');
+      }
+    }
+
+    function resetLogFilters() {
+      document.getElementById('log-search-input').value = '';
+      document.getElementById('filter-log-service').value = 'all';
+      document.getElementById('filter-log-event').value = 'all';
+      document.getElementById('filter-log-severity').value = 'all';
+      filterTechnicalLogs();
+    }
+
+    // Drawer management
+    const drawerData = {
+      'EVT-98421': {
+        id: 'EVT-98421-AGNT',
+        title: 'Agent Service Timeout on evaluation dispatch',
+        service: 'Agent Service (Node.js runtime v20)',
+        time: '۱۴۰۳/۰۲/۲۸ - ۱۰:۴۱:۳۲',
+        stack: `Error: ETIMEDOUT connect 10.0.4.15:8080
+    at Socket.<anonymous> (/app/dist/workers/agent-dispatch.js:142:19)
+    at Object.onceWrapper (events.js:421:28)
+    at Socket.emit (events.js:315:20) {
+  code: 'ETIMEDOUT',
+  status: 504,
+  context: 'dispatch_evaluation_stream'
+}`,
+        ip: '۱۹۲.۱۶۸.۱.***',
+        sess: 'sess-8942-***',
+        retries: '۳ بار (با وقفه نمایی ۵۰۰ms)'
+      },
+      'EVT-98418': {
+        id: 'EVT-98418-WS',
+        title: 'WebSocket Handshake Failure on reconnect attempt',
+        service: 'Core Backend Gateway',
+        time: '۱۴۰۳/۰۲/۲۸ - ۱۰:۳۶:۱۴',
+        stack: `WebSocketHandshakeError: 400 Bad Request
+    at verifyClientHandshake (/backend/src/ws/gateway.ts:88:14)
+    at emitConnectionError (/backend/node_modules/ws/index.js:210) {
+  reason: 'Invalid re-connect session state payload'
+}`,
+        ip: '۱۹۲.۱۶۸.۱.***',
+        sess: 'sess-8491-***',
+        retries: '۲ بار'
+      },
+      'EVT-98390': {
+        id: 'EVT-98390-FE',
+        title: 'ChunkLoadError in candidate runtime worker',
+        service: 'Frontend Client Runtime',
+        time: '۱۴۰۳/۰۲/۲۸ - ۱۰:۰۸:۵۰',
+        stack: `ChunkLoadError: Loading chunk 412 failed.
+(missing: https://cdn.okala.ir/assets/runtime.412.esm.js)
+    at __webpack_require__.f.j (runtime.bundle.js:102)`,
+        ip: '۱۷۲.۱۶.۰.***',
+        sess: 'sess-3312-***',
+        retries: '۱ بار (بارگذاری موفق ثانویه)'
+      },
+      'EVT-98354': {
+        id: 'EVT-98354-DB',
+        title: 'Connection Pool Exhaustion transient burst',
+        service: 'Database Cluster (PostgreSQL)',
+        time: '۱۴۰۳/۰۲/۲۸ - ۰۹:۵۲:۱۱',
+        stack: `error: remaining connection slots are reserved for non-replication superuser connections
+    at Connection.parseE (/node_modules/pg/lib/connection.js:614:13) {
+  severity: 'FATAL',
+  code: '53300'
+}`,
+        ip: '۱۰.۰.۴.***',
+        sess: 'sess-global-***',
+        retries: 'حل‌شده به شکل خودکار توسط PgBouncer'
+      }
+    };
+
+    function openDrawer(eventId) {
+      const data = drawerData[eventId] || drawerData['EVT-98421'];
+      document.getElementById('drawer-event-id-badge').innerText = data.id;
+      document.getElementById('drawer-error-title').innerText = data.title;
+      document.getElementById('drawer-service-name').innerText = data.service;
+      document.getElementById('drawer-timestamp').innerText = data.time;
+      document.getElementById('drawer-stacktrace').innerText = data.stack;
+      document.getElementById('drawer-masked-ip').innerText = data.ip;
+      document.getElementById('drawer-masked-session').innerText = data.sess;
+      document.getElementById('drawer-retry-count').innerText = data.retries;
+
+      const drawer = document.getElementById('detail-drawer');
+      const backdrop = document.getElementById('detail-drawer-backdrop');
+      backdrop.classList.remove('hidden');
+      setTimeout(() => {
+        drawer.classList.remove('-translate-x-full');
+      }, 10);
+    }
+
+    function inspectPayload(logId, eventName, service, details, sess, ip) {
+      document.getElementById('drawer-event-id-badge').innerText = logId;
+      document.getElementById('drawer-error-title').innerText = 'رخداد فنی: ' + eventName;
+      document.getElementById('drawer-service-name').innerText = service;
+      document.getElementById('drawer-timestamp').innerText = 'لحظه‌ای (امروز)';
+      document.getElementById('drawer-stacktrace').innerText = JSON.stringify({
+        event: eventName,
+        log_id: logId,
+        service: service,
+        details: details,
+        telemetry: {
+          client_time: Date.now(),
+          transport: 'secure-websocket-v2'
+        }
+      }, null, 2);
+      document.getElementById('drawer-masked-ip').innerText = ip;
+      document.getElementById('drawer-masked-session').innerText = sess;
+      document.getElementById('drawer-retry-count').innerText = 'بدون تکرار (رخداد استاندارد)';
+
+      const drawer = document.getElementById('detail-drawer');
+      const backdrop = document.getElementById('detail-drawer-backdrop');
+      backdrop.classList.remove('hidden');
+      setTimeout(() => {
+        drawer.classList.remove('-translate-x-full');
+      }, 10);
+    }
+
+    function closeDrawer() {
+      const drawer = document.getElementById('detail-drawer');
+      const backdrop = document.getElementById('detail-drawer-backdrop');
+      drawer.classList.add('-translate-x-full');
+      setTimeout(() => {
+        backdrop.classList.add('hidden');
+      }, 300);
+    }
+
+    function markErrorResolved() {
+      const statusText = document.getElementById('drawer-status-text');
+      statusText.innerText = 'بررسی‌شده و رفع‌شده توسط تیم فنی';
+      statusText.className = 'font-label-md text-label-md text-success font-bold';
+
+      const resolveBtn = document.getElementById('drawer-resolve-btn');
+      resolveBtn.innerHTML = '<span class="material-symbols-outlined text-[18px]">verified</span><span>وضعیت: رفع‌شده</span>';
+      resolveBtn.className = 'px-space-md py-2 rounded-lg bg-success text-on-primary font-label-md text-label-md font-semibold flex items-center gap-space-xs';
+
+      const badge = document.getElementById('tab-badge-errors');
+      if (badge) {
+        badge.innerText = '۳';
+      }
+    }
+  </script>
+</div></main></div></body></html>

@@ -1,4 +1,80 @@
-:root {
-  --okala-background: #f5f7fa;
-  --okala-ink: #17202a;
+.assessment-root {
+  --color-primary: #bb0025;
+  --color-primary-hover: #d0102e;
+  --color-primary-container: #e80732;
+  --color-primary-light: #fff0f2;
+  --color-primary-fixed: #ffdad8;
+  --color-primary-fixed-dim: #ffb3b0;
+  --color-on-primary: #ffffff;
+  --color-on-primary-container: #fffbff;
+  --color-on-primary-fixed: #410006;
+  --color-on-primary-fixed-variant: #93001b;
+  --color-inverse-primary: #ffb3b0;
+
+  --color-secondary: #5f5e5e;
+  --color-secondary-container: #e2dfde;
+  --color-secondary-fixed: #e5e2e1;
+  --color-secondary-fixed-dim: #c8c6c5;
+  --color-on-secondary: #ffffff;
+  --color-on-secondary-container: #636262;
+  --color-on-secondary-fixed: #1b1b1c;
+  --color-on-secondary-fixed-variant: #474746;
+
+  --color-tertiary: #006574;
+  --color-tertiary-container: #008093;
+  --color-tertiary-fixed: #a4eeff;
+  --color-tertiary-fixed-dim: #73d4e9;
+  --color-on-tertiary: #ffffff;
+  --color-on-tertiary-container: #f8fdff;
+  --color-on-tertiary-fixed: #001f25;
+  --color-on-tertiary-fixed-variant: #004e5a;
+
+  --color-surface: #f5f5f5;
+  --color-surface-card: #ffffff;
+  --color-surface-bright: #fbf8ff;
+  --color-surface-dim: #dad9e3;
+  --color-surface-variant: #e3e1ec;
+  --color-surface-tint: #bf0026;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #f4f2fd;
+  --color-surface-container: #eeedf7;
+  --color-surface-container-high: #e8e7f1;
+  --color-surface-container-highest: #e3e1ec;
+  --color-background: #fbf8ff;
+  --color-on-surface: #1a1b22;
+  --color-on-surface-variant: #5e3f3e;
+  --color-on-background: #1a1b22;
+  --color-inverse-surface: #2f3038;
+  --color-inverse-on-surface: #f1effa;
+
+  --color-text-primary: #1e1e1e;
+  --color-text-secondary: #3d3d3d;
+  --color-text-muted: #71717a;
+
+  --color-border: #e4e4e7;
+  --color-border-light: #f1f1f4;
+  --color-outline: #936e6c;
+  --color-outline-variant: #e8bcba;
+
+  --color-success: #10b981;
+  --color-success-bg: #ecfdf5;
+  --color-warning: #f59e0b;
+  --color-warning-bg: #fffbeb;
+  --color-info: #3b82f6;
+  --color-info-bg: #eff6ff;
+  --color-error: #ba1a1a;
+  --color-error-container: #ffdad6;
+  --color-on-error: #ffffff;
+  --color-on-error-container: #93000a;
+
+  --spacing-space-xs: 0.25rem;
+  --spacing-space-sm: 0.5rem;
+  --spacing-space-md: 1rem;
+  --spacing-space-lg: 1.5rem;
+  --spacing-space-xl: 2rem;
+  --spacing-gutter: 1.25rem;
+  --spacing-margin: 1.5rem;
+
+  --font-sans: "Vazirmatn", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }

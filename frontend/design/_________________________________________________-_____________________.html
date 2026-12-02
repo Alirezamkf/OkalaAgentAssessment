@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=Vazirmatn:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;font-family:'Vazirmatn','Plus Jakarta Sans',sans-serif;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"info-bg":"#EFF6FF","surface-container-highest":"#e3e1ec","inverse-on-surface":"#f1effa","on-surface-variant":"#5e3f3e","primary-fixed-dim":"#ffb3b0","warning-bg":"#FFFBEB","secondary":"#5f5e5e","primary-light":"#FFF0F2","secondary-fixed":"#e5e2e1","success":"#10B981","secondary-container":"#e2dfde","on-tertiary-fixed":"#001f25","primary":"#F01436","tertiary-container":"#008093","outline":"#936e6c","on-tertiary":"#ffffff","error":"#ba1a1a","surface-variant":"#e3e1ec","surface-card":"#FFFFFF","on-surface":"#1a1b22","on-primary-fixed":"#410006","border":"#E4E4E7","primary-hover":"#D0102E","surface":"#F5F5F5","on-background":"#1a1b22","surface-dim":"#dad9e3","success-bg":"#ECFDF5","on-secondary-fixed":"#1b1b1c","surface-tint":"#F01436","background":"#fbf8ff","on-tertiary-fixed-variant":"#004e5a","tertiary":"#006574","on-primary":"#ffffff","on-secondary":"#ffffff","surface-container-lowest":"#ffffff","on-secondary-container":"#636262","surface-bright":"#fbf8ff","text-secondary":"#3D3D3D","inverse-primary":"#ffb3b0","on-primary-container":"#fffbff","secondary-fixed-dim":"#c8c6c5","primary-fixed":"#ffdad8","on-tertiary-container":"#f8fdff","on-primary-fixed-variant":"#93001b","text-primary":"#1E1E1E","on-error-container":"#93000a","text-muted":"#71717A","on-error":"#ffffff","surface-container":"#eeedf7","tertiary-fixed-dim":"#73d4e9","surface-container-high":"#e8e7f1","surface-container-low":"#f4f2fd","border-light":"#E5E7EB","info":"#3B82F6","on-secondary-fixed-variant":"#474746","outline-variant":"#e8bcba","inverse-surface":"#2f3038","primary-container":"#e80732","warning":"#F59E0B","tertiary-fixed":"#a4eeff","error-container":"#ffdad6"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"space-xs":"0.25rem","gutter":"1.25rem","margin":"1.5rem","space-xl":"2rem","space-md":"1rem","space-sm":"0.5rem","space-lg":"1.5rem"},"fontFamily":{"headline-md":["Vazirmatn","Plus Jakarta Sans"],"body-sm":["Vazirmatn","Plus Jakarta Sans"],"body-md":["Vazirmatn","Plus Jakarta Sans"],"label-md":["Vazirmatn","Plus Jakarta Sans"],"label-sm":["Vazirmatn","Plus Jakarta Sans"],"headline-xl":["Vazirmatn","Plus Jakarta Sans"],"body-lg":["Vazirmatn","Plus Jakarta Sans"],"title-md":["Vazirmatn","Plus Jakarta Sans"],"headline-lg":["Vazirmatn","Plus Jakarta Sans"]},"fontSize":{"headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],"body-sm":["13px",{"lineHeight":"20px","fontWeight":"400"}],"body-md":["14px",{"lineHeight":"22px","fontWeight":"400"}],"label-md":["13px",{"lineHeight":"18px","fontWeight":"600"}],"label-sm":["11px",{"lineHeight":"16px","fontWeight":"500"}],"headline-xl":["32px",{"lineHeight":"44px","fontWeight":"700"}],"body-lg":["15px",{"lineHeight":"24px","fontWeight":"400"}],"title-md":["16px",{"lineHeight":"24px","fontWeight":"600"}],"headline-lg":["24px",{"lineHeight":"34px","fontWeight":"700"}]}}}}</script></head><body class="bg-surface font-body-md text-body-md text-on-surface antialiased"><header class="fixed top-0 left-0 right-0 h-16 bg-surface-card z-30 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full px-margin flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="flex items-center justify-center w-10 h-10 rounded-xl bg-primary-light text-primary font-headline-md text-headline-md"><span class="material-symbols-outlined text-primary text-[24px]">verified</span></div><div class="flex flex-col text-right"><span class="font-title-md text-title-md text-text-primary tracking-tight">سامانه ارزیابی هوشمند اکالا</span><span class="font-label-sm text-label-sm text-text-muted">پرتال ارزیابی عملیاتی و منابع انسانی</span></div></div><div class="flex items-center gap-space-lg"><a class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface hover:bg-surface-container hover:text-on-surface text-text-secondary font-label-md text-label-md transition-colors" data-path="portal-home" href="#"><span class="material-symbols-outlined text-[18px]">home</span><span>بازگشت به خانه</span></a><div class="h-8 w-px bg-border-light"></div><div class="flex items-center gap-space-md"><div class="flex flex-col text-left"><div class="flex items-center justify-end gap-space-xs"><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-primary-light text-primary font-bold">HRManagement</span><span class="font-title-md text-title-md text-text-primary">سارا حسینی</span></div><span class="font-label-sm text-label-sm text-text-muted text-right">مدیر ارشد منابع انسانی</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shadow-sm text-on-primary"><span class="material-symbols-outlined text-[18px]">person</span></div></div></div></div></header><aside class="fixed right-0 top-16 bottom-0 w-64 bg-surface-card z-20 shadow-[0_1px_8px_rgba(0,0,0,0.04)] flex flex-col justify-between py-space-lg"><div class="px-space-md"><div class="px-space-sm mb-space-md"><span class="font-label-sm text-label-sm text-text-muted">ناوبری ارزیابی</span></div><nav class="flex flex-col gap-space-xs"><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="candidate-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">groups</span><span class="font-label-md text-label-md">مدیریت داوطلب‌ها</span></div><span class="material-symbols-outlined text-[16px] text-text-muted">chevron_left</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl bg-primary-light text-primary font-bold transition-all" data-path="exam-template-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">quiz</span><span class="font-label-md text-label-md">مدیریت قالب آزمون</span></div><span class="material-symbols-outlined text-[16px]">chevron_left</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="results" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">insights</span><span class="font-label-md text-label-md">نتایج</span></div><span class="material-symbols-outlined text-[16px] text-text-muted">chevron_left</span></a></nav></div><div class="px-space-lg"><div class="p-space-md rounded-xl bg-surface flex items-center justify-between"><div class="flex flex-col text-right"><span class="font-label-sm text-label-sm text-text-muted">وضعیت سامانه</span><span class="font-label-md text-label-md text-success font-semibold">برخط و آماده ارزیابی</span></div><span class="material-symbols-outlined text-success text-[20px]">check_circle</span></div></div></aside><div class="pr-64"><main class="relative pt-16 bg-surface min-h-screen"><div class="flex flex-col w-full p-space-lg">
+<div class="flex flex-col gap-space-lg max-w-7xl mx-auto w-full">
+<!-- Top Breadcrumb & Page Header -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md">
+<div class="flex flex-col gap-space-xs text-right">
+<!-- Breadcrumb -->
+<div class="flex items-center gap-space-xs font-label-sm text-label-sm text-text-muted">
+<a class="hover:text-primary transition-colors" href="#">پیشخوان آزمون</a>
+<span class="material-symbols-outlined text-[14px]">chevron_left</span>
+<span class="text-text-primary font-bold">مدیریت قالب آزمون</span>
+</div>
+<!-- Header Text -->
+<h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">مدیریت قالب آزمون</h1>
+<p class="font-body-sm text-body-sm text-text-secondary">مدیریت، بازبینی و ویرایش قالب‌های مرجع آزمون تخصصی جهت تخصیص به داوطلبان</p>
+</div>
+<!-- Header Action -->
+<div class="flex items-center gap-space-sm self-start md:self-auto">
+<button class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-primary hover:bg-primary-hover text-on-primary font-label-md text-label-md shadow-sm transition-all active:scale-95" id="openCreateModalBtn" onclick="switchEditorMode('create'); openTemplateEditor();">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>ایجاد قالب آزمون</span>
+</button>
+</div>
+</div>
+<!-- Technical Rule Banner -->
+<div class="relative overflow-hidden rounded-xl bg-surface-card p-space-md shadow-sm flex items-start gap-space-md">
+<div class="w-1.5 self-stretch bg-info rounded-full"></div>
+<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-info-bg text-info flex-shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]">info</span>
+</div>
+<div class="flex flex-col gap-0.5 text-right">
+<span class="font-label-md text-label-md text-text-primary">نکته فنی و پایداری آزمون‌ها</span>
+<p class="font-body-sm text-body-sm text-text-secondary leading-relaxed">
+          هر آزمون تخصیص‌یافته به داوطلب یک نسخه کپی مستقل از قالب است. ویرایش یا حذف قالب، هیچ تاثیری بر آزمون‌های ایجادشده قبلی نخواهد داشت و تخصیص‌های آینده از آخرین نگارش استفاده می‌کنند.
+        </p>
+</div>
+</div>
+<!-- Summary Stats Bar -->
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-space-md">
+<div class="rounded-xl bg-surface-card p-space-md shadow-sm flex items-center justify-between">
+<div class="flex flex-col gap-0.5 text-right">
+<span class="font-label-sm text-label-sm text-text-muted">کل قالب‌های مرجع</span>
+<span class="font-headline-md text-headline-md text-text-primary">۵ قالب</span>
+</div>
+<div class="w-10 h-10 rounded-xl bg-surface flex items-center justify-center text-text-secondary">
+<span class="material-symbols-outlined text-[22px]">format_list_bulleted</span>
+</div>
+</div>
+<div class="rounded-xl bg-surface-card p-space-md shadow-sm flex items-center justify-between">
+<div class="flex flex-col gap-0.5 text-right">
+<span class="font-label-sm text-label-sm text-text-muted">غیرقابل ویرایش (در حال اجرا)</span>
+<span class="font-headline-md text-headline-md text-warning">۲ قالب</span>
+</div>
+<div class="w-10 h-10 rounded-xl bg-warning-bg flex items-center justify-center text-warning">
+<span class="material-symbols-outlined text-[22px]">lock_clock</span>
+</div>
+</div>
+<div class="rounded-xl bg-surface-card p-space-md shadow-sm flex items-center justify-between">
+<div class="flex flex-col gap-0.5 text-right">
+<span class="font-label-sm text-label-sm text-text-muted">آماده ویرایش و پیکربندی</span>
+<span class="font-headline-md text-headline-md text-success">۳ قالب</span>
+</div>
+<div class="w-10 h-10 rounded-xl bg-success-bg flex items-center justify-center text-success">
+<span class="material-symbols-outlined text-[22px]">edit_note</span>
+</div>
+</div>
+</div>
+<!-- Data Controls & Filter Card -->
+<div class="rounded-xl bg-surface-card p-space-md shadow-sm flex flex-col sm:flex-row items-center justify-between gap-space-md">
+<div class="relative w-full sm:w-80">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">search</span>
+<input class="w-full h-10 pr-9 pl-3 rounded-lg bg-surface font-body-sm text-body-sm text-text-primary placeholder:text-text-muted outline-none focus:bg-surface-card focus:shadow-[0_0_0_2px_rgba(240,20,54,0.15)] transition-all" id="templateSearchInput" placeholder="جستجو در نام قالب‌های آزمون..." type="text"/>
+</div>
+<div class="flex items-center gap-space-sm text-text-muted font-label-sm text-label-sm self-end sm:self-auto">
+<span class="material-symbols-outlined text-[16px]">sync</span>
+<span>به‌روزرسانی خودکار بر اساس روند برگزاری آزمون‌ها</span>
+</div>
+</div>
+<!-- Data Table Container -->
+<div class="rounded-xl bg-surface-card shadow-sm overflow-hidden flex flex-col">
+<div class="overflow-x-auto w-full">
+<table class="w-full text-right border-collapse">
+<thead>
+<tr class="bg-surface font-label-md text-label-md text-text-secondary">
+<th class="py-space-md px-space-lg text-right">نام قالب آزمون</th>
+<th class="py-space-md px-space-md text-center">مدت زمان استاندارد</th>
+<th class="py-space-md px-space-md text-center">تعداد سؤالات</th>
+<th class="py-space-md px-space-md text-right">وضعیت ویرایش‌پذیری</th>
+<th class="py-space-md px-space-lg text-left">عملیات و مدیریت</th>
+</tr>
+</thead>
+<tbody class="font-body-md text-body-md divide-y divide-border-light text-text-primary" id="templateTableBody">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-bright transition-colors group">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded-lg bg-surface flex items-center justify-center text-text-secondary flex-shrink-0 group-hover:bg-primary-light group-hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-[20px]">code</span>
+</div>
+<div class="flex flex-col">
+<span class="font-title-md text-title-md text-text-primary">توسعه‌دهنده بک‌اند ارشد (Python/Django)</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه سیستم: TMP-۸۰۲۱</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-body-sm text-body-sm px-2 py-1 rounded bg-surface text-text-secondary">
+<span class="material-symbols-outlined text-[15px] text-text-muted">schedule</span>
+                  ۲۵ دقیقه
+                </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="font-body-sm text-body-sm font-semibold text-text-primary">۲ سؤال</span>
+</td>
+<td class="py-space-md px-space-md text-right">
+<span class="inline-flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px]">lock_clock</span>
+<span>غیرقابل ویرایش (آزمون فعال در جریان)</span>
+</span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="edit-active-btn flex items-center gap-1 px-space-sm py-1 rounded bg-primary-light text-primary hover:bg-primary hover:text-on-primary font-label-sm text-label-sm transition-colors" onclick="switchEditorMode('edit'); openTemplateEditor();">
+<span class="material-symbols-outlined text-[16px]">edit</span>
+<span>ویرایش قالب</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-bright transition-colors group">
+<td class="py-space-md px-space-lg">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded-lg bg-surface flex items-center justify-center text-text-secondary flex-shrink-0 group-hover:bg-primary-light group-hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-[20px]">web</span>
+</div>
+<div class="flex flex-col">
+<span class="font-title-md text-title-md text-text-primary">توسعه‌دهنده فرانت‌اند React &amp; Next.js</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه سیستم: TMP-۸۰۲۳</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-body-sm text-body-sm px-2 py-1 rounded bg-surface text-text-secondary">
+<span class="material-symbols-outlined text-[15px] text-text-muted">schedule</span>
+                  ۲۵ دقیقه
+                </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="font-body-sm text-body-sm font-semibold text-text-primary">۲ سؤال</span>
+</td>
+<td class="py-space-md px-space-md text-right">
+<span class="inline-flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-success-bg text-success font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px]">check_circle</span>
+<span>آماده ویرایش (بدون آزمون در حال انجام)</span>
+</span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<div class="flex items-center justify-end gap-space-xs">
+<button class="edit-active-btn flex items-center gap-1 px-space-sm py-1 rounded bg-primary-light text-primary hover:bg-primary hover:text-on-primary font-label-sm text-label-sm transition-colors" onclick="switchEditorMode('edit'); openTemplateEditor();">
+<span class="material-symbols-outlined text-[16px]">edit</span>
+<span>ویرایش قالب</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="bg-surface px-space-lg py-space-sm flex items-center justify-between font-label-sm text-label-sm text-text-muted">
+<span>نمایش قالب‌های آزمون مرجع اکالا</span>
+<span>سامانه ارزیابی هوشمند و آزمون تخصصی</span>
+</div>
+</div>
+</div>
+</div></main></div>
+<!-- EXAM TEMPLATE EDITOR OVERLAY MODAL -->
+<div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 transition-all duration-200" id="templateEditorOverlay">
+<!-- Modal Dialog Window -->
+<div class="bg-surface-card rounded-2xl shadow-2xl border border-border-light max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden text-right relative" id="templateEditorDialog" onclick="event.stopPropagation()">
+<!-- Fixed Header -->
+<div class="px-6 py-4 border-b border-border-light bg-surface-card flex flex-col md:flex-row md:items-center justify-between gap-4 flex-shrink-0">
+<div class="flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-primary-light text-primary flex items-center justify-center flex-shrink-0 shadow-sm" id="headerIconWrapper">
+<span class="material-symbols-outlined text-[22px]" id="headerIcon">edit_document</span>
+</div>
+<div class="flex flex-col gap-0.5">
+<div class="flex items-center gap-2.5">
+<h2 class="font-headline-md text-[18px] font-bold text-text-primary tracking-tight" id="editorModalTitle">ویرایش قالب آزمون</h2>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-semibold bg-success-bg text-success border border-success/20" id="headerStateBadge">
+<span class="material-symbols-outlined text-[13px]">check_circle</span>
+<span id="headerBadgeText">قالب معتبر و آماده آزمون</span>
+</span>
+</div>
+<p class="font-body-sm text-[12px] text-text-muted" id="editorModalSubtitle">تنظیم مشخصات پایه، بارم‌بندی، سوالات تشریحی/چهارگزینه‌ای و کلید پاسخ صحیح</p>
+</div>
+</div>
+<!-- Mode Switcher & Close Button -->
+<div class="flex items-center gap-3 self-end md:self-auto">
+<!-- High-fidelity Mode Switcher -->
+<div class="p-1 bg-surface rounded-xl flex items-center gap-1 border border-border-light shadow-inner">
+<button class="px-3 py-1.5 rounded-lg font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all flex items-center gap-1.5" id="btnModeCreate" onclick="switchEditorMode('create')" type="button">
+<span class="material-symbols-outlined text-[16px]">add_circle</span>
+<span>ایجاد قالب آزمون</span>
+</button>
+<button class="px-3 py-1.5 rounded-lg font-label-md text-label-md bg-surface-card text-primary font-bold shadow-sm transition-all flex items-center gap-1.5 border border-border-light" id="btnModeEdit" onclick="switchEditorMode('edit')" type="button">
+<span class="material-symbols-outlined text-[16px]">edit_square</span>
+<span>ویرایش قالب آزمون</span>
+</button>
+</div>
+<!-- Close (ضربدر) -->
+<button class="w-9 h-9 rounded-xl flex items-center justify-center text-text-muted hover:bg-surface hover:text-text-primary transition-colors border border-transparent hover:border-border-light" id="closeEditorModalBtn" onclick="closeTemplateEditor()" title="بستن (Esc)" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+</div>
+<!-- Internal Scrollable Container -->
+<div class="max-h-[75vh] overflow-y-auto px-6 py-4 flex flex-col gap-5 bg-surface/30 flex-1">
+<!-- Enterprise Scoring Rules Banner -->
+<div class="rounded-xl bg-info-bg/70 border border-info/25 p-3.5 flex items-start gap-3 text-right">
+<div class="w-8 h-8 rounded-lg bg-info/10 text-info flex items-center justify-center flex-shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[19px]">verified</span>
+</div>
+<div class="flex flex-col gap-0.5">
+<span class="font-label-md text-label-md text-text-primary font-bold flex items-center gap-1">
+          قواعد تصحیح خودکار و ارزیابی استاندارد اکالا
+        </span>
+<p class="font-body-sm text-[12.5px] text-text-secondary leading-relaxed">
+          پاسخ صحیح = نمره کامل سؤال | پاسخ اشتباه یا بی‌پاسخ = صفر امتیاز | بدون نمره منفی و بدون نمره تفکیکی/جزئی. کلید پاسخ و نمرات به داوطلب نمایش داده نمی‌شود.
+        </p>
+</div>
+</div>
+<!-- Section: Template Information & Core Parameters -->
+<div class="bg-surface-card rounded-xl p-4 shadow-sm border border-border-light flex flex-col gap-4">
+<div class="flex items-center justify-between border-b border-border-light pb-2.5">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-[19px]">tune</span>
+<h3 class="font-title-md text-[15px] text-text-primary font-bold">مشخصات عمومی و زمان‌بندی آزمون</h3>
+</div>
+<span class="font-label-sm text-label-sm text-text-muted" id="templateCodeDisplay">شناسه قالب: <strong>TMP-۸۰۲۳</strong></span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+<!-- Field: Exam Template Title -->
+<div class="md:col-span-2 flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="inputTemplateTitle">
+<span>نام قالب آزمون <span class="text-primary font-bold">*</span></span>
+<span class="font-label-sm text-label-sm text-text-muted font-normal">عنوان رسمی آزمون در پرتال داوطلب</span>
+</label>
+<div class="relative">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">badge</span>
+<input class="w-full h-10 pr-9 pl-3 rounded-lg bg-surface border border-border-light font-body-md text-body-md text-text-primary placeholder:text-text-muted outline-none focus:bg-surface-card focus:border-primary focus:ring-1 focus:ring-primary transition-all" id="inputTemplateTitle" placeholder="مثال: توسعه‌دهنده فرانت‌اند React &amp; Next.js" type="text" value="توسعه‌دهنده فرانت‌اند React &amp; Next.js"/>
+</div>
+</div>
+<!-- Field: Duration (Minutes) strictly 20 to 25 -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="selectTemplateDuration">
+<span>مدت زمان آزمون (دقیقه) <span class="text-primary font-bold">*</span></span>
+<span class="font-label-sm text-label-sm text-text-muted font-normal">پیش‌فرض: ۲۵ دقیقه</span>
+</label>
+<div class="relative">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">timer</span>
+<select class="w-full h-10 pr-9 pl-4 rounded-lg bg-surface border border-border-light font-body-md text-body-md text-text-primary outline-none focus:bg-surface-card focus:border-primary focus:ring-1 focus:ring-primary transition-all cursor-pointer" id="selectTemplateDuration">
+<option selected="" value="25">۲۵ دقیقه (پیش‌فرض استاندارد)</option>
+<option value="24">۲۴ دقیقه</option>
+<option value="23">۲۳ دقیقه</option>
+<option value="22">۲۲ دقیقه</option>
+<option value="21">۲۱ دقیقه</option>
+<option value="20">۲۰ دقیقه (حداقل استاندارد)</option>
+</select>
+</div>
+<span class="font-label-sm text-[11px] text-text-muted">مدت زمان استاندارد بین ۲۰ الی ۲۵ دقیقه (پیش‌فرض: ۲۵ دقیقه)</span>
+</div>
+</div>
+<!-- Summary Badges: Total Score & Question count -->
+<div class="flex flex-wrap items-center justify-between pt-2 border-t border-border-light text-body-sm gap-2">
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-surface border border-border-light">
+<span class="text-text-muted font-label-sm">تعداد سؤالات:</span>
+<strong class="font-bold text-text-primary" id="summaryQuestionCount">۲ سؤال</strong>
+</div>
+<div class="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary-light border border-primary/20 text-primary">
+<span class="font-label-sm">مجموع نمرات سؤالات:</span>
+<strong class="font-bold text-[14px]" id="summaryTotalScore">۵۰ نمره</strong>
+</div>
+</div>
+<div class="flex items-center gap-1.5 text-success font-label-sm" id="badgeValidationState">
+<span class="material-symbols-outlined text-[17px]">task_alt</span>
+<span>حداقل ۱ سؤال کامل همراه با کلید پاسخ تعریف شده است</span>
+</div>
+</div>
+</div>
+<!-- Section: Question Editor Workspace (Streamlined Cards) -->
+<div class="flex flex-col gap-3.5">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-[20px]">quiz</span>
+<h3 class="font-title-md text-[16px] text-text-primary font-bold">سؤالات و کلید آزمون</h3>
+<span class="font-label-sm text-text-muted">(نمایش خلاصه کارت‌های سؤال و کلید تصحیح)</span>
+</div>
+<button class="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-on-primary font-label-md text-label-md shadow-sm transition-all active:scale-95" onclick="openNewQuestionModal()" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>افزودن سؤال جدید</span>
+</button>
+</div>
+<!-- Sleek Question Summary Cards Container -->
+<div class="flex flex-col gap-3" id="questionsCardsList">
+<!-- QUESTION SUMMARY CARD 1 -->
+<div class="bg-surface-card rounded-xl border-2 border-primary/30 shadow-sm p-4 hover:shadow-md transition-all flex flex-col gap-3" id="summaryCard-1">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-light">
+<div class="flex flex-wrap items-center gap-2">
+<span class="w-8 h-8 rounded-lg bg-primary-light text-primary font-bold flex items-center justify-center text-[13px]">سؤال ۱</span>
+<span class="font-title-md text-[15px] font-bold text-text-primary">ارزیابی معماری و جریان داده</span>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-semibold bg-success-bg text-success border border-success/20">
+<span class="material-symbols-outlined text-[13px]">verified</span>
+<span>معتبر و دارای کلید پاسخ</span>
+</span>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-semibold bg-primary-light text-primary border border-primary/20">
+<span class="material-symbols-outlined text-[14px]">stars</span>
+<span>۲۵ نمره</span>
+</span>
+</div>
+<!-- Actions -->
+<div class="flex items-center gap-1.5 self-end sm:self-auto">
+<button class="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-hover font-label-sm text-label-sm font-semibold shadow-sm transition-all active:scale-95" onclick="openEditQuestionModal(1)" title="ویرایش سؤال ۱" type="button">
+<span class="material-symbols-outlined text-[16px]">edit</span>
+<span>ویرایش سؤال</span>
+</button>
+<button class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-text-muted hover:text-error hover:bg-error-container/30 font-label-sm text-label-sm transition-colors" onclick="deleteSummaryCard(1)" title="حذف سؤال" type="button">
+<span class="material-symbols-outlined text-[16px]">delete</span>
+<span>حذف</span>
+</button>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface transition-colors" title="انتقال به بالا" type="button">
+<span class="material-symbols-outlined text-[18px]">arrow_upward</span>
+</button>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface transition-colors" title="انتقال به پایین" type="button">
+<span class="material-symbols-outlined text-[18px]">arrow_downward</span>
+</button>
+</div>
+</div>
+<!-- Prompt Preview -->
+<div class="flex flex-col gap-2">
+<p class="font-body-md text-text-primary line-clamp-2 leading-relaxed">
+در معماری Next.js App Router مطابق نمودار زیر، کامپوننت‌های Server Components به‌طور پیش‌فرض چه تاثیری بر حجم باندل جاوااسکریپت ارسالی به مرورگر دارند؟
+</p>
+<div class="flex flex-wrap items-center gap-3 pt-1">
+<!-- Attachment badge -->
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-border-light text-text-secondary font-label-sm text-[12px]">
+<span class="material-symbols-outlined text-primary text-[16px]">image</span>
+<span class="font-medium text-text-primary">nextjs-app-router-server-client-flow.png</span>
+<span class="text-text-muted text-[11px]">(۲۴۰ کیلوبایت)</span>
+</div>
+<!-- Options summary indicator -->
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-border-light font-label-sm text-[12px] text-text-secondary">
+<span class="material-symbols-outlined text-[16px] text-text-muted">format_list_bulleted</span>
+<span>۴ گزینه تعریف شده</span>
+</div>
+<!-- Correct key preview -->
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-success-bg/70 border border-success/30 font-label-sm text-[12px] text-success">
+<span class="material-symbols-outlined text-[15px]">check_circle</span>
+<span>کلید انتخابی: گزینه ۱ «کد آن‌ها در سمت سرور اجرا شده و در کلاینت هیچ حجمی...»</span>
+</div>
+</div>
+</div>
+</div>
+<!-- QUESTION SUMMARY CARD 2 -->
+<div class="bg-surface-card rounded-xl border border-border-light shadow-sm p-4 hover:shadow-md transition-all flex flex-col gap-3" id="summaryCard-2">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-light">
+<div class="flex flex-wrap items-center gap-2">
+<span class="w-8 h-8 rounded-lg bg-surface text-text-secondary font-bold flex items-center justify-center text-[13px]">سؤال ۲</span>
+<span class="font-title-md text-[15px] font-bold text-text-primary">مدیریت وضعیت سراسری و چرخه رندر در React</span>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-semibold bg-success-bg text-success border border-success/20">
+<span class="material-symbols-outlined text-[13px]">verified</span>
+<span>معتبر و دارای کلید پاسخ</span>
+</span>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-label-sm font-semibold bg-primary-light text-primary border border-primary/20">
+<span class="material-symbols-outlined text-[14px]">stars</span>
+<span>۲۵ نمره</span>
+</span>
+</div>
+<!-- Actions -->
+<div class="flex items-center gap-1.5 self-end sm:self-auto">
+<button class="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-surface hover:bg-primary-light text-text-secondary hover:text-primary border border-border-light font-label-sm text-label-sm font-semibold shadow-sm transition-all active:scale-95" onclick="openEditQuestionModal(2)" title="ویرایش سؤال ۲" type="button">
+<span class="material-symbols-outlined text-[16px]">edit</span>
+<span>ویرایش سؤال</span>
+</button>
+<button class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-text-muted hover:text-error hover:bg-error-container/30 font-label-sm text-label-sm transition-colors" onclick="deleteSummaryCard(2)" title="حذف سؤال" type="button">
+<span class="material-symbols-outlined text-[16px]">delete</span>
+<span>حذف</span>
+</button>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface transition-colors" title="انتقال به بالا" type="button">
+<span class="material-symbols-outlined text-[18px]">arrow_upward</span>
+</button>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface transition-colors" title="انتقال به پایین" type="button">
+<span class="material-symbols-outlined text-[18px]">arrow_downward</span>
+</button>
+</div>
+</div>
+<!-- Prompt Preview -->
+<div class="flex flex-col gap-2">
+<p class="font-body-md text-text-primary line-clamp-2 leading-relaxed">
+بهترین الگو جهت جلوگیری از ایجاد Race Condition در هوک سفارشی useDebouncedSearch هنگام پاسخ‌دهی ناهمگام سرور چیست؟
+</p>
+<div class="flex flex-wrap items-center gap-3 pt-1">
+<!-- Options summary indicator -->
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-border-light font-label-sm text-[12px] text-text-secondary">
+<span class="material-symbols-outlined text-[16px] text-text-muted">format_list_bulleted</span>
+<span>۳ گزینه تعریف شده</span>
+</div>
+<!-- Correct key preview -->
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-success-bg/70 border border-success/30 font-label-sm text-[12px] text-success">
+<span class="material-symbols-outlined text-[15px]">check_circle</span>
+<span>کلید انتخابی: گزینه ۱ «به‌کارگیری AbortController در تابع پاکسازی...»</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Fixed Footer Actions -->
+<div class="px-6 py-3.5 border-t border-border-light bg-surface-card flex items-center justify-between flex-shrink-0">
+<div class="flex items-center gap-2 text-text-muted font-label-sm text-[12px]">
+<span class="material-symbols-outlined text-[16px] text-text-muted">shield</span>
+<span id="footerHelperText">ذخیره قالب کپی مستقل را برای تمام داوطلبان جدید به‌روزرسانی خواهد کرد.</span>
+</div>
+<div class="flex items-center gap-3">
+<!-- Secondary Action: Cancel -->
+<button class="px-5 py-2 rounded-lg bg-surface hover:bg-border-light border border-border-light text-text-secondary font-label-md text-label-md transition-colors" onclick="closeTemplateEditor()" type="button">
+        انصراف
+      </button>
+<!-- Primary Action button: Save / Create with #F01436 -->
+<button class="flex items-center gap-1.5 px-6 py-2 rounded-lg bg-[#F01436] hover:bg-primary-hover text-on-primary font-label-md text-label-md shadow-sm transition-all active:scale-95 font-semibold" id="btnPrimaryAction" onclick="handleSaveTemplate()" type="button">
+<span class="material-symbols-outlined text-[18px]">save</span>
+<span id="btnPrimaryActionText">ذخیره قالب</span>
+</button>
+</div>
+</div>
+<!-- ========================================================================= -->
+<!-- DEDICATED QUESTION EDIT OVERLAY MODAL (Active / Displayed prominently) -->
+<!-- ========================================================================= -->
+<div class="absolute inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 transition-all duration-200" id="questionEditModalOverlay">
+<div class="bg-surface-card rounded-2xl shadow-2xl border border-border-light w-full max-w-3xl max-h-[94vh] flex flex-col overflow-hidden text-right animate-in fade-in zoom-in-95 duration-200" onclick="event.stopPropagation()">
+<!-- Question Modal Header -->
+<div class="px-6 py-4 border-b border-border-light bg-surface-card flex items-center justify-between flex-shrink-0">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-xl bg-primary-light text-primary flex items-center justify-center flex-shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[22px]">quiz</span>
+</div>
+<div class="flex flex-col gap-0.5">
+<div class="flex items-center gap-2">
+<h3 class="font-headline-md text-[17px] font-bold text-text-primary tracking-tight" id="qModalTitle">ویرایش سؤال ۱: ارزیابی معماری و جریان داده</h3>
+<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-success-bg text-success border border-success/20">معتبر</span>
+</div>
+<p class="font-body-sm text-[12px] text-text-muted">ویرایش متن، بارم‌بندی، فایل پیوست و کلید پاسخ صحیح</p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-text-muted hover:bg-surface hover:text-text-primary transition-colors border border-transparent hover:border-border-light" onclick="closeQuestionEditModal()" title="بستن" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- Question Modal Scrollable Body -->
+<div class="max-h-[70vh] overflow-y-auto px-6 py-5 flex flex-col gap-4 bg-surface/30 flex-1">
+<!-- Row 1: Topic, Points, Question Type -->
+<div class="grid grid-cols-1 sm:grid-cols-12 gap-3.5 bg-surface-card p-3.5 rounded-xl border border-border-light shadow-sm">
+<!-- Question Topic/Title Input -->
+<div class="sm:col-span-6 flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="inputQTopic">
+<span>عنوان یا مبحث سؤال <span class="text-primary font-bold">*</span></span>
+<span class="font-label-sm text-[11px] text-text-muted">دسته‌بندی ارزیابی</span>
+</label>
+<div class="relative">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[17px]">label</span>
+<input class="w-full h-9 pr-9 pl-3 rounded-lg bg-surface border border-border-light font-body-md text-body-md text-text-primary outline-none focus:bg-surface-card focus:border-primary transition-all" id="inputQTopic" type="text" value="ارزیابی معماری و جریان داده"/>
+</div>
+</div>
+<!-- Question Points -->
+<div class="sm:col-span-3 flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="inputQPoints">
+<span>بارم نمره <span class="text-primary font-bold">*</span></span>
+<span class="font-label-sm text-[11px] text-text-muted">امتیاز کامل</span>
+</label>
+<div class="relative">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[17px]">stars</span>
+<input class="w-full h-9 pr-9 pl-3 text-center font-bold text-text-primary rounded-lg bg-surface border border-border-light font-body-md text-body-md outline-none focus:bg-surface-card focus:border-primary transition-all" id="inputQPoints" max="100" min="1" type="number" value="25"/>
+</div>
+</div>
+<!-- Question Type Selector -->
+<div class="sm:col-span-3 flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="selectQType">
+<span>نوع سؤال</span>
+<span class="font-label-sm text-[11px] text-text-muted">استاندارد</span>
+</label>
+<div class="relative">
+<select class="w-full h-9 pr-3 pl-3 rounded-lg bg-surface border border-border-light font-body-md text-body-md text-text-primary outline-none focus:bg-surface-card focus:border-primary transition-all cursor-pointer text-[12.5px]" id="selectQType">
+<option selected="" value="single">چندگزینه‌ای تک‌پاسخ</option>
+<option disabled="" value="multi">چندگزینه‌ای چندپاسخ (به‌زودی)</option>
+</select>
+</div>
+</div>
+</div>
+<!-- Question Text Prompt Area -->
+<div class="bg-surface-card p-3.5 rounded-xl border border-border-light shadow-sm flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<label class="font-label-md text-label-md text-text-secondary flex items-center gap-1.5" for="inputQPrompt">
+<span class="material-symbols-outlined text-[17px] text-primary">edit_note</span>
+<span>صورت سؤال <span class="text-primary font-bold">*</span></span>
+</label>
+<span class="font-label-sm text-text-muted text-[11px]">متن دقیق و تشریحی مسئله</span>
+</div>
+<textarea class="w-full min-h-[85px] p-3 rounded-lg bg-surface border border-border-light font-body-md text-body-md text-text-primary placeholder:text-text-muted outline-none focus:bg-surface-card focus:border-primary focus:ring-1 focus:ring-primary transition-all resize-y leading-relaxed" id="inputQPrompt" placeholder="متن کامل و شفاف سؤال آزمون را بنویسید..." rows="3">در معماری Next.js App Router مطابق نمودار زیر، کامپوننت‌های Server Components به‌طور پیش‌فرض چه تاثیری بر حجم باندل جاوااسکریپت ارسالی به مرورگر دارند؟</textarea>
+</div>
+<!-- Image Attachment Section -->
+<div class="bg-surface-card p-3.5 rounded-xl border border-border-light shadow-sm flex flex-col gap-2.5">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-text-secondary font-semibold flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[17px] text-text-secondary">attachment</span>
+<span>پیوست تصویر به سؤال (اختیاری)</span>
+</span>
+<span class="font-label-sm text-text-muted text-[11px]">فرمت‌های مجاز: PNG و JPEG (حداکثر ۲ مگابایت)</span>
+</div>
+<!-- Current Attachment Thumbnail Card -->
+<div class="flex items-center justify-between p-2.5 rounded-lg bg-surface border border-border-light" id="qAttachmentPreview">
+<div class="flex items-center gap-3">
+<div class="w-14 h-11 rounded bg-surface-card border border-border-light flex items-center justify-center overflow-hidden flex-shrink-0">
+<svg class="w-full h-full text-slate-400 p-1" fill="none" viewbox="0 0 80 50">
+<rect fill="#F5F5F5" height="42" rx="3" stroke="#CBD5E1" stroke-width="1.5" width="72" x="4" y="4"></rect>
+<rect fill="#E2E8F0" height="12" rx="2" width="28" x="8" y="10"></rect>
+<rect fill="#F01436" height="12" opacity="0.8" rx="2" width="28" x="44" y="10"></rect>
+<path d="M 36 16 L 44 16" stroke="#94A3B8" stroke-width="1.5"></path>
+<rect fill="#E2E8F0" height="12" rx="2" width="64" x="8" y="28"></rect>
+</svg>
+</div>
+<div class="flex flex-col">
+<span class="font-label-md text-text-primary text-[12.5px] font-medium">nextjs-app-router-server-client-flow.png</span>
+<span class="font-label-sm text-[11px] text-text-muted">حجم: ۲۴۰ کیلوبایت • تصویر با موفقیت بارگذاری شد</span>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<button class="px-2.5 py-1 rounded bg-surface-card border border-border-light text-text-secondary hover:text-text-primary font-label-sm text-[11.5px] transition-colors" type="button">
+تغییر فایل
+</button>
+<button class="px-2 py-1 rounded text-text-muted hover:text-error hover:bg-error-container/30 transition-colors text-[11.5px] font-label-sm flex items-center gap-1" onclick="document.getElementById('qAttachmentPreview').classList.add('hidden')" type="button">
+<span class="material-symbols-outlined text-[15px]">delete</span>
+<span>حذف</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Answer Choices & Key Selection Section -->
+<div class="bg-surface-card p-3.5 rounded-xl border border-border-light shadow-sm flex flex-col gap-3">
+<div class="flex items-center justify-between pb-2 border-b border-border-light">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[18px] text-primary">radio_button_checked</span>
+<span class="font-label-md text-label-md text-text-primary font-bold">گزینه‌های پاسخ و تعیین کلید تصحیح</span>
+<span class="font-label-sm text-text-muted text-[11px]">(انتخاب یک گزینه به عنوان پاسخ صحیح)</span>
+</div>
+<button class="flex items-center gap-1 text-primary hover:text-primary-hover font-label-sm text-label-sm font-semibold transition-colors px-2 py-1 rounded hover:bg-primary-light/40" onclick="addNewOptionRowModal()" type="button">
+<span class="material-symbols-outlined text-[16px]">add</span>
+<span>افزودن گزینه جدید</span>
+</button>
+</div>
+<div class="flex flex-col gap-2.5" id="modalOptionsList">
+<!-- Choice 1 (Selected Correct) -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-success-bg/30 border-2 border-success/40 transition-all option-modal-item">
+<label class="flex items-center gap-1.5 cursor-pointer bg-success text-on-primary px-3 h-8 rounded-lg flex-shrink-0 font-label-sm shadow-sm">
+<input checked="" class="accent-primary w-4 h-4 cursor-pointer" name="modal_correct_choice" onchange="updateModalOptionBadge(this)" type="radio"/>
+<span class="font-bold text-[11px]">کلید پاسخ صحیح</span>
+</label>
+<div class="relative flex-1">
+<input class="w-full h-8 px-3 rounded-lg bg-surface-card border border-border-light font-body-md text-[13px] text-text-primary outline-none focus:border-primary transition-all font-medium" type="text" value="کد آن‌ها در سمت سرور اجرا شده و در کلاینت هیچ حجمی به باندل جاوااسکریپت اضافه نمی‌کنند."/>
+</div>
+<button class="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-error hover:bg-surface transition-colors" onclick="removeModalOption(this)" title="حذف این گزینه" type="button">
+<span class="material-symbols-outlined text-[16px]">delete_outline</span>
+</button>
+</div>
+<!-- Choice 2 -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface/60 border border-border-light transition-all option-modal-item">
+<label class="flex items-center gap-1.5 cursor-pointer bg-surface-card border border-border-light px-3 h-8 rounded-lg flex-shrink-0 text-text-muted hover:text-text-primary font-label-sm">
+<input class="accent-primary w-4 h-4 cursor-pointer" name="modal_correct_choice" onchange="updateModalOptionBadge(this)" type="radio"/>
+<span class="text-[11px]">پاسخ صحیح</span>
+</label>
+<div class="relative flex-1">
+<input class="w-full h-8 px-3 rounded-lg bg-surface-card border border-border-light font-body-md text-[13px] text-text-primary outline-none focus:border-primary transition-all" type="text" value="تمامی کدهای کامپوننت سرور به همراه هوک‌های وضعیت به باندل کلاینت ترنسپایل می‌شوند."/>
+</div>
+<button class="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-error hover:bg-surface transition-colors" onclick="removeModalOption(this)" title="حذف این گزینه" type="button">
+<span class="material-symbols-outlined text-[16px]">delete_outline</span>
+</button>
+</div>
+<!-- Choice 3 -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface/60 border border-border-light transition-all option-modal-item">
+<label class="flex items-center gap-1.5 cursor-pointer bg-surface-card border border-border-light px-3 h-8 rounded-lg flex-shrink-0 text-text-muted hover:text-text-primary font-label-sm">
+<input class="accent-primary w-4 h-4 cursor-pointer" name="modal_correct_choice" onchange="updateModalOptionBadge(this)" type="radio"/>
+<span class="text-[11px]">پاسخ صحیح</span>
+</label>
+<div class="relative flex-1">
+<input class="w-full h-8 px-3 rounded-lg bg-surface-card border border-border-light font-body-md text-[13px] text-text-primary outline-none focus:border-primary transition-all" type="text" value="باعث افزایش حجم باندل به دلیل اضافه شدن لایبرری‌های رندر سمت سرور به مرورگر می‌شوند."/>
+</div>
+<button class="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-error hover:bg-surface transition-colors" onclick="removeModalOption(this)" title="حذف این گزینه" type="button">
+<span class="material-symbols-outlined text-[16px]">delete_outline</span>
+</button>
+</div>
+<!-- Choice 4 -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface/60 border border-border-light transition-all option-modal-item">
+<label class="flex items-center gap-1.5 cursor-pointer bg-surface-card border border-border-light px-3 h-8 rounded-lg flex-shrink-0 text-text-muted hover:text-text-primary font-label-sm">
+<input class="accent-primary w-4 h-4 cursor-pointer" name="modal_correct_choice" onchange="updateModalOptionBadge(this)" type="radio"/>
+<span class="text-[11px]">پاسخ صحیح</span>
+</label>
+<div class="relative flex-1">
+<input class="w-full h-8 px-3 rounded-lg bg-surface-card border border-border-light font-body-md text-[13px] text-text-primary outline-none focus:border-primary transition-all" type="text" value="تنها در صورتی که کامپوننت کلاینت درون آن‌ها ایمپورت نشود تاثیری ندارند."/>
+</div>
+<button class="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-error hover:bg-surface transition-colors" onclick="removeModalOption(this)" title="حذف این گزینه" type="button">
+<span class="material-symbols-outlined text-[16px]">delete_outline</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Explanation / Note field -->
+<div class="bg-surface-card p-3.5 rounded-xl border border-border-light shadow-sm flex flex-col gap-1.5">
+<label class="font-label-md text-label-md text-text-secondary flex items-center justify-between" for="inputQExplanation">
+<span class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-text-muted">help_outline</span>
+<span>توضیح کلید پاسخ (اختیاری جهت آرشیو تیم منابع انسانی و داوران)</span>
+</span>
+<span class="font-label-sm text-text-muted text-[11px]">غیرقابل مشاهده توسط داوطلب</span>
+</label>
+<textarea class="w-full min-h-[50px] p-2.5 rounded-lg bg-surface border border-border-light font-body-md text-[12.5px] text-text-primary placeholder:text-text-muted outline-none focus:bg-surface-card focus:border-primary transition-all resize-y" id="inputQExplanation" placeholder="توضیحات تکمیلی پیرامون پاسخ صحیح و مراجع ارزیابی..." rows="2">کامپوننت‌های Server Components کدهای کامپوننت و لایبرری‌های جانبی را در سرور کامپایل و رندر کرده و خروجی استریم‌شده به کلاینت بدون فایل جاوااسکریپت اضافی ارسال می‌شود.</textarea>
+</div>
+</div>
+<!-- Question Modal Footer -->
+<div class="px-6 py-3.5 border-t border-border-light bg-surface-card flex items-center justify-between flex-shrink-0">
+<span class="text-text-muted font-label-sm text-[12px] flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-success">check_circle</span>
+<span>تغییرات به صورت آنی در پیش‌نویس قالب اعمال می‌شوند.</span>
+</span>
+<div class="flex items-center gap-2.5">
+<button class="px-4 py-2 rounded-lg bg-surface hover:bg-border-light border border-border-light text-text-secondary font-label-md text-label-md transition-colors" onclick="closeQuestionEditModal()" type="button">
+انصراف
+</button>
+<button class="flex items-center gap-1.5 px-6 py-2 rounded-lg bg-[#F01436] hover:bg-primary-hover text-on-primary font-label-md text-label-md shadow-sm transition-all active:scale-95 font-semibold" onclick="saveQuestionModalChanges()" type="button">
+<span class="material-symbols-outlined text-[17px]">done</span>
+<span>ذخیره تغییرات سؤال</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- END QUESTION EDIT OVERLAY MODAL -->
+</div>
+</div>
+<!-- SCRIPT LOGIC FOR OVERLAYS INTERACTION & MODES -->
+<script>
+  function openTemplateEditor() {
+    const overlay = document.getElementById('templateEditorOverlay');
+    if (overlay) {
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+  }
+
+  function closeTemplateEditor() {
+    const overlay = document.getElementById('templateEditorOverlay');
+    if (overlay) {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+  }
+
+  function switchEditorMode(mode) {
+    const btnCreate = document.getElementById('btnModeCreate');
+    const btnEdit = document.getElementById('btnModeEdit');
+    const modalTitle = document.getElementById('editorModalTitle');
+    const primaryBtnText = document.getElementById('btnPrimaryActionText');
+    const templateTitleInput = document.getElementById('inputTemplateTitle');
+    const durationSelect = document.getElementById('selectTemplateDuration');
+    const codeDisplay = document.getElementById('templateCodeDisplay');
+    const badgeText = document.getElementById('headerBadgeText');
+    const badgeIcon = document.getElementById('headerIcon');
+
+    if (mode === 'create') {
+      btnCreate.className = 'px-3 py-1.5 rounded-lg font-label-md text-label-md bg-surface-card text-primary font-bold shadow-sm transition-all flex items-center gap-1.5 border border-border-light';
+      btnEdit.className = 'px-3 py-1.5 rounded-lg font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all flex items-center gap-1.5';
+      
+      modalTitle.textContent = 'ایجاد قالب آزمون';
+      primaryBtnText.textContent = 'ایجاد قالب';
+      badgeText.textContent = 'پیش‌نویس قالب جدید';
+      badgeIcon.textContent = 'add_circle';
+      codeDisplay.innerHTML = 'شناسه قالب: <strong>TMP-جدید</strong>';
+      
+      templateTitleInput.value = '';
+      templateTitleInput.placeholder = 'عنوان آزمون را وارد کنید (مثال: کارشناس سیستم‌های ابری)';
+      durationSelect.value = '25';
+    } else {
+      btnEdit.className = 'px-3 py-1.5 rounded-lg font-label-md text-label-md bg-surface-card text-primary font-bold shadow-sm transition-all flex items-center gap-1.5 border border-border-light';
+      btnCreate.className = 'px-3 py-1.5 rounded-lg font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all flex items-center gap-1.5';
+      
+      modalTitle.textContent = 'ویرایش قالب آزمون';
+      primaryBtnText.textContent = 'ذخیره قالب';
+      badgeText.textContent = 'قالب معتبر و آماده آزمون';
+      badgeIcon.textContent = 'edit_document';
+      codeDisplay.innerHTML = 'شناسه قالب: <strong>TMP-۸۰۲۳</strong>';
+
+      templateTitleInput.value = 'توسعه‌دهنده فرانت‌اند React & Next.js';
+      durationSelect.value = '25';
+    }
+  }
+
+  // --- QUESTION EDIT OVERLAY HANDLERS ---
+  function openEditQuestionModal(qNum) {
+    const qModal = document.getElementById('questionEditModalOverlay');
+    const qTitle = document.getElementById('qModalTitle');
+    const qTopicInput = document.getElementById('inputQTopic');
+    const qPrompt = document.getElementById('inputQPrompt');
+    const qPoints = document.getElementById('inputQPoints');
+
+    if (qNum === 1) {
+      qTitle.textContent = 'ویرایش سؤال ۱: ارزیابی معماری و جریان داده';
+      qTopicInput.value = 'ارزیابی معماری و جریان داده';
+      qPrompt.value = 'در معماری Next.js App Router مطابق نمودار زیر، کامپوننت‌های Server Components به‌طور پیش‌فرض چه تاثیری بر حجم باندل جاوااسکریپت ارسالی به مرورگر دارند؟';
+      qPoints.value = '25';
+    } else if (qNum === 2) {
+      qTitle.textContent = 'ویرایش سؤال ۲: مدیریت وضعیت سراسری و چرخه رندر در React';
+      qTopicInput.value = 'مدیریت وضعیت سراسری و چرخه رندر در React';
+      qPrompt.value = 'بهترین الگو جهت جلوگیری از ایجاد Race Condition در هوک سفارشی useDebouncedSearch هنگام پاسخ‌دهی ناهمگام سرور چیست؟';
+      qPoints.value = '25';
+    }
+
+    if (qModal) {
+      qModal.classList.remove('hidden');
+      qModal.classList.add('flex');
+    }
+  }
+
+  function openNewQuestionModal() {
+    const qModal = document.getElementById('questionEditModalOverlay');
+    const qTitle = document.getElementById('qModalTitle');
+    const qTopicInput = document.getElementById('inputQTopic');
+    const qPrompt = document.getElementById('inputQPrompt');
+    const qPoints = document.getElementById('inputQPoints');
+
+    qTitle.textContent = 'افزودن سؤال جدید به قالب آزمون';
+    qTopicInput.value = '';
+    qTopicInput.placeholder = 'عنوان یا مبحث اصلی سؤال را بنویسید...';
+    qPrompt.value = '';
+    qPrompt.placeholder = 'صورت دقیق و تشریحی سؤال را تایپ کنید...';
+    qPoints.value = '25';
+
+    if (qModal) {
+      qModal.classList.remove('hidden');
+      qModal.classList.add('flex');
+    }
+  }
+
+  function closeQuestionEditModal() {
+    const qModal = document.getElementById('questionEditModalOverlay');
+    if (qModal) {
+      qModal.classList.add('hidden');
+      qModal.classList.remove('flex');
+    }
+  }
+
+  function updateModalOptionBadge(radio) {
+    const list = document.getElementById('modalOptionsList');
+    list.querySelectorAll('.option-modal-item').forEach(item => {
+      item.className = 'flex items-center gap-2.5 p-2 rounded-xl bg-surface/60 border border-border-light transition-all option-modal-item';
+      const lbl = item.querySelector('label');
+      lbl.className = 'flex items-center gap-1.5 cursor-pointer bg-surface-card border border-border-light px-3 h-8 rounded-lg flex-shrink-0 text-text-muted hover:text-text-primary font-label-sm';
+      const sp = lbl.querySelector('span');
+      if (sp) {
+        sp.className = 'text-[11px]';
+        sp.textContent = 'پاسخ صحیح';
+      }
+    });
+
+    const activeItem = radio.closest('.option-modal-item');
+    activeItem.className = 'flex items-center gap-2.5 p-2 rounded-xl bg-success-bg/30 border-2 border-success/40 transition-all option-modal-item';
+    const activeLabel = activeItem.querySelector('label');
+    activeLabel.className = 'flex items-center gap-1.5 cursor-pointer bg-success text-on-primary px-3 h-8 rounded-lg flex-shrink-0 font-label-sm shadow-sm';
+    const activeSpan = activeLabel.querySelector('span');
+    if (activeSpan) {
+      activeSpan.className = 'font-bold text-[11px]';
+      activeSpan.textContent = 'کلید پاسخ صحیح';
+    }
+  }
+
+  function addNewOptionRowModal() {
+    const list = document.getElementById('modalOptionsList');
+    const count = list.querySelectorAll('.option-modal-item').length + 1;
+    if (count > 6) {
+      alert('حداکثر ۶ گزینه برای هر سؤال مجاز است.');
+      return;
+    }
+    const newDiv = document.createElement('div');
+    newDiv.className = 'flex items-center gap-2.5 p-2 rounded-xl bg-surface/60 border border-border-light transition-all option-modal-item animate-in fade-in duration-150';
+    newDiv.innerHTML = `
+      <label class="flex items-center gap-1.5 cursor-pointer bg-surface-card border border-border-light px-3 h-8 rounded-lg flex-shrink-0 text-text-muted hover:text-text-primary font-label-sm">
+        <input type="radio" name="modal_correct_choice" class="accent-primary w-4 h-4 cursor-pointer" onchange="updateModalOptionBadge(this)" />
+        <span class="text-[11px]">پاسخ صحیح</span>
+      </label>
+      <div class="relative flex-1">
+        <input type="text" class="w-full h-8 px-3 rounded-lg bg-surface-card border border-border-light font-body-md text-[13px] text-text-primary outline-none focus:border-primary transition-all" placeholder="متن گزینه ${count}..." />
+      </div>
+      <button type="button" class="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-error hover:bg-surface transition-colors" title="حذف این گزینه" onclick="removeModalOption(this)">
+        <span class="material-symbols-outlined text-[16px]">delete_outline</span>
+      </button>
+    `;
+    list.appendChild(newDiv);
+  }
+
+  function removeModalOption(btn) {
+    const list = document.getElementById('modalOptionsList');
+    const items = list.querySelectorAll('.option-modal-item');
+    if (items.length <= 2) {
+      alert('هر سؤال باید حداقل دارای ۲ گزینه پاسخ باشد.');
+      return;
+    }
+    const targetItem = btn.closest('.option-modal-item');
+    const wasChecked = targetItem.querySelector('input[type="radio"]').checked;
+    targetItem.remove();
+
+    if (wasChecked) {
+      const firstRadio = list.querySelector('input[type="radio"]');
+      if (firstRadio) {
+        firstRadio.checked = true;
+        updateModalOptionBadge(firstRadio);
+      }
+    }
+  }
+
+  function saveQuestionModalChanges() {
+    closeQuestionEditModal();
+  }
+
+  function deleteSummaryCard(id) {
+    if (confirm('آیا از حذف این سؤال اطمینان دارید؟')) {
+      const card = document.getElementById(`summaryCard-${id}`);
+      if (card) card.remove();
+    }
+  }
+
+  function handleSaveTemplate() {
+    const title = document.getElementById('inputTemplateTitle')?.value.trim();
+    if (!title) {
+      alert('لطفاً عنوان قالب آزمون را تکمیل نمایید.');
+      return;
+    }
+    alert('قالب آزمون با موفقیت ذخیره و آماده تخصیص گردید.');
+    closeTemplateEditor();
+  }
+
+  // Keyboard shortcut
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const qModal = document.getElementById('questionEditModalOverlay');
+      if (qModal && !qModal.classList.contains('hidden')) {
+        closeQuestionEditModal();
+      } else {
+        closeTemplateEditor();
+      }
+    }
+  });
+</script></body></html>

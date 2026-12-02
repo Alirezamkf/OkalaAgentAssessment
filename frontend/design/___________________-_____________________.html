@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@100..900&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"inverse-on-surface":"#f1effa","on-secondary-fixed":"#1b1b1c","inverse-primary":"#ffb3b0","surface-tint":"#bf0026","success":"#10B981","error-container":"#ffdad6","surface-dim":"#dad9e3","secondary-container":"#e2dfde","primary-container":"#e80732","on-secondary-container":"#636262","on-surface-variant":"#5e3f3e","border":"#E4E4E7","info":"#3B82F6","on-tertiary-container":"#f8fdff","primary-light":"#FFF0F2","on-tertiary-fixed-variant":"#004e5a","outline":"#936e6c","surface-container-highest":"#e3e1ec","inverse-surface":"#2f3038","secondary-fixed-dim":"#c8c6c5","warning-bg":"#FFFBEB","info-bg":"#EFF6FF","text-muted":"#71717A","surface-container-high":"#e8e7f1","on-primary-container":"#fffbff","on-error":"#ffffff","text-primary":"#1E1E1E","text-secondary":"#3D3D3D","warning":"#F59E0B","tertiary-container":"#008093","on-tertiary-fixed":"#001f25","surface-card":"#FFFFFF","surface":"#F5F5F5","on-primary":"#ffffff","on-primary-fixed-variant":"#93001b","primary-fixed-dim":"#ffb3b0","surface-variant":"#e3e1ec","secondary-fixed":"#e5e2e1","on-tertiary":"#ffffff","on-primary-fixed":"#410006","on-secondary":"#ffffff","primary-fixed":"#ffdad8","on-background":"#1a1b22","surface-container":"#eeedf7","success-bg":"#ECFDF5","outline-variant":"#e8bcba","tertiary-fixed":"#a4eeff","error":"#ba1a1a","tertiary-fixed-dim":"#73d4e9","surface-container-low":"#f4f2fd","secondary":"#5f5e5e","surface-bright":"#fbf8ff","background":"#fbf8ff","primary":"#bb0025","surface-container-lowest":"#ffffff","on-secondary-fixed-variant":"#474746","on-surface":"#1a1b22","tertiary":"#006574","on-error-container":"#93000a","primary-hover":"#D0102E","border-light":"#F1F1F4"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"margin":"1.5rem","space-lg":"1.5rem","space-xl":"2rem","space-sm":"0.5rem","gutter":"1.25rem","space-md":"1rem","space-xs":"0.25rem"},"fontFamily":{"title-md":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"]},"fontSize":{"title-md":["16px",{"lineHeight":"24px","fontWeight":"600"}],"headline-lg":["24px",{"lineHeight":"34px","fontWeight":"700"}],"body-sm":["13px",{"lineHeight":"20px","fontWeight":"400"}],"body-md":["14px",{"lineHeight":"22px","fontWeight":"400"}],"headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","fontWeight":"400"}],"label-sm":["11px",{"lineHeight":"16px","fontWeight":"500"}],"headline-xl":["32px",{"lineHeight":"44px","fontWeight":"700"}],"label-md":["13px",{"lineHeight":"18px","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface"><header class="fixed top-0 left-0 right-0 z-40 bg-surface-card shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full px-gutter flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-on-primary shadow-sm"><span class="material-symbols-outlined text-[24px]">local_shipping</span></div><div class="flex flex-col text-right"><span class="font-title-md text-title-md text-text-primary tracking-tight">سامانه ارزیابی هوشمند اکالا</span><span class="font-label-sm text-label-sm text-text-muted">پرتال ارزیابی عملیاتی و منابع انسانی</span></div></div><div class="flex items-center gap-space-md"><a class="flex items-center gap-space-xs px-space-md py-space-sm bg-surface rounded-xl font-label-md text-label-md text-text-secondary hover:bg-surface-container hover:text-on-surface transition-colors" data-path="portal-home" href="#"><span class="material-symbols-outlined text-[18px]">arrow_forward</span><span>بازگشت به خانه</span></a><div class="h-8 w-px bg-border-light hidden sm:block"></div><div class="flex items-center gap-space-md"><div class="flex flex-col items-end text-left"><span class="font-label-md text-label-md text-text-primary">سارا حسینی</span><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded bg-primary-light text-primary font-medium">HRManagement | مدیر ارشد منابع انسانی</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></div></header><aside class="fixed right-0 top-16 bottom-0 w-72 bg-surface-card z-30 flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="p-space-md"><nav class="flex flex-col gap-space-xs" data-active-classes="bg-primary-light text-primary font-bold"><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="candidate-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">groups</span><span class="font-body-md text-body-md">مدیریت داوطلب‌ها</span></div><span class="font-label-sm text-label-sm text-text-muted">/hr/exam</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="exam-template-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">quiz</span><span class="font-body-md text-body-md">مدیریت قالب آزمون</span></div><span class="font-label-sm text-label-sm text-text-muted">/hr/exam</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="results" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px] text-primary">analytics</span><span class="font-body-md text-body-md">نتایج</span></div><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-primary text-on-primary">فعال</span></a></nav></div><div class="p-space-md bg-surface-container-low m-space-md rounded-xl flex items-center gap-space-sm"><span class="relative flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-success"></span></span><span class="font-label-sm text-label-sm text-text-secondary">وضعیت سامانه: برخط و آماده ارزیابی</span></div></aside><div class="pr-72"><main class="relative pt-16 bg-surface min-h-screen px-gutter py-space-lg"><div class="flex flex-col w-full gap-space-lg">
+<!-- Page Header -->
+<div class="bg-surface-card rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-md">
+<div class="flex items-center gap-space-sm font-label-sm text-label-sm text-text-muted">
+<span class="hover:text-primary cursor-pointer transition-colors">نتایج</span>
+<span class="material-symbols-outlined text-[14px]">chevron_left</span>
+<span class="text-text-secondary font-medium">گزارش آزمون</span>
+</div>
+<a class="inline-flex items-center gap-space-xs px-space-md py-space-sm rounded-xl bg-surface text-text-secondary hover:bg-primary-light hover:text-primary transition-colors font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+<span>بازگشت به نتایج</span>
+</a>
+</div>
+<div class="flex flex-wrap items-center justify-between gap-space-md">
+<div class="flex flex-col gap-space-xs min-w-0">
+<div class="flex flex-wrap items-center gap-space-sm">
+<h1 class="font-headline-lg text-headline-lg text-text-primary">آزمون جامع مهارت‌های تخصصی سرپرستان عملیات و لجستیک</h1>
+<span class="inline-flex items-center gap-space-xs px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+<span>پایان‌یافته</span>
+</span>
+</div>
+<div class="flex flex-wrap items-center gap-space-md font-body-sm text-body-sm text-text-muted">
+<span class="inline-flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[16px]">qr_code_2</span>
+<span>کد آزمون: <strong class="text-text-secondary font-medium">OKL-EXM-۴۰۳۲</strong></span>
+</span>
+<span class="text-surface-dim">|</span>
+<span class="inline-flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[16px]">group</span>
+<span>مجموع تلاش‌ها: <strong class="text-text-secondary font-medium">۳۵ مورد</strong></span>
+</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Exam Overview (وضعیت کلی تلاش‌ها) -->
+<section class="flex flex-col gap-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-sm">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="w-1 h-5 rounded-full bg-primary inline-block"></span>
+<span>وضعیت کلی تلاش‌ها</span>
+</h2>
+<div class="inline-flex items-center gap-space-sm px-space-md py-space-xs rounded-xl bg-warning-bg text-warning shadow-sm">
+<span class="material-symbols-outlined text-[18px]">videocam_off</span>
+<span class="font-label-md text-label-md">تلاش‌های با ضبط ناقص: ۳ مورد</span>
+</div>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-space-md">
+<!-- 1. شروع‌نشده -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">شروع‌نشده</span>
+<span class="w-7 h-7 rounded-lg bg-surface-container-low text-text-muted flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">schedule</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۲</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+<!-- 2. در حال برگزاری -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-info">در حال برگزاری</span>
+<span class="w-7 h-7 rounded-lg bg-info-bg text-info flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">pending</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۰</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+<!-- 3. ثبت‌شده -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-success">ثبت‌شده</span>
+<span class="w-7 h-7 rounded-lg bg-success-bg text-success flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">check_circle</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۲۴</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+<!-- 4. اتمام زمان -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-warning">اتمام زمان</span>
+<span class="w-7 h-7 rounded-lg bg-warning-bg text-warning flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">timer_off</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۵</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+<!-- 5. قطع‌شده -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-primary">قطع‌شده</span>
+<span class="w-7 h-7 rounded-lg bg-primary-light text-primary flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">wifi_off</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۳</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+<!-- 6. لغوشده -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between gap-space-sm hover:shadow-md transition-shadow">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">لغوشده</span>
+<span class="w-7 h-7 rounded-lg bg-surface-container text-text-muted flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">cancel</span>
+</span>
+</div>
+<div class="flex items-baseline justify-between">
+<span class="font-headline-lg text-headline-lg text-text-primary">۱</span>
+<span class="font-label-sm text-label-sm text-text-muted">نفر</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Score Statistics & Event Summary Split Grid -->
+<div class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg">
+<!-- Score Statistics (آمار نمرات) -->
+<section class="xl:col-span-7 bg-surface-card rounded-xl p-space-lg shadow-sm flex flex-col justify-between gap-space-md">
+<div class="flex items-center justify-between">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="w-1 h-5 rounded-full bg-primary inline-block"></span>
+<span>آمار نمرات</span>
+</h2>
+<span class="font-label-sm text-label-sm text-text-muted">بر اساس ۳۲ تلاش معتبر</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-space-md">
+<!-- Average Score -->
+<div class="bg-surface rounded-xl p-space-md flex items-center justify-between gap-space-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-text-muted">میانگین نمره</span>
+<div class="flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg text-text-primary">۷۶.۴</span>
+<span class="font-label-sm text-label-sm text-text-muted">از ۱۰۰</span>
+</div>
+</div>
+<div class="w-12 h-12 shrink-0 text-primary">
+<svg class="w-full h-full -rotate-90" viewbox="0 0 36 36">
+<circle cx="18" cy="18" fill="none" r="15.5" stroke="currentColor" stroke-opacity="0.15" stroke-width="3"></circle>
+<circle cx="18" cy="18" fill="none" r="15.5" stroke="currentColor" stroke-dasharray="97.4" stroke-dashoffset="23" stroke-linecap="round" stroke-width="3"></circle>
+</svg>
+</div>
+</div>
+<!-- Lowest Score -->
+<div class="bg-surface rounded-xl p-space-md flex items-center justify-between gap-space-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-text-muted">کمترین نمره</span>
+<div class="flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg text-warning">۴۲</span>
+<span class="font-label-sm text-label-sm text-text-muted">از ۱۰۰</span>
+</div>
+</div>
+<span class="w-10 h-10 rounded-xl bg-warning-bg text-warning flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">trending_down</span>
+</span>
+</div>
+<!-- Highest Score -->
+<div class="bg-surface rounded-xl p-space-md flex items-center justify-between gap-space-sm">
+<div class="flex flex-col gap-space-xs">
+<span class="font-label-sm text-label-sm text-text-muted">بیشترین نمره</span>
+<div class="flex items-baseline gap-space-xs">
+<span class="font-headline-lg text-headline-lg text-success">۹۴</span>
+<span class="font-label-sm text-label-sm text-text-muted">از ۱۰۰</span>
+</div>
+</div>
+<span class="w-10 h-10 rounded-xl bg-success-bg text-success flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">trending_up</span>
+</span>
+</div>
+</div>
+<div class="flex items-center gap-space-xs font-body-sm text-body-sm text-text-muted bg-surface-container-low px-space-md py-space-sm rounded-xl">
+<span class="material-symbols-outlined text-[16px] text-text-muted">info</span>
+<span>تلاش‌های لغوشده و شروع‌نشده در محاسبه آمار نمرات لحاظ نشده‌اند.</span>
+</div>
+</section>
+<!-- Event Summary (گزارش رویدادها) -->
+<section class="xl:col-span-5 bg-surface-card rounded-xl p-space-lg shadow-sm flex flex-col justify-between gap-space-md">
+<div class="flex items-center justify-between">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="w-1 h-5 rounded-full bg-primary inline-block"></span>
+<span>گزارش رویدادها</span>
+</h2>
+<span class="px-space-sm py-0.5 rounded-full bg-primary-light text-primary font-label-sm text-label-sm">بیشترین رویداد ثبت‌شده</span>
+</div>
+<div class="flex flex-col gap-space-sm">
+<!-- Candidate 1 -->
+<div class="bg-surface rounded-xl p-space-md flex items-center justify-between gap-space-md hover:bg-surface-container-low transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-9 h-9 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 font-label-md text-label-md">ار</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-md text-label-md text-text-primary truncate">امیرحسین رضایی - کد ۴۸۲۱</span>
+<span class="font-label-sm text-label-sm text-primary font-medium">۱۴ رویداد</span>
+</div>
+</div>
+<a class="shrink-0 inline-flex items-center gap-space-xs px-space-md py-space-xs rounded-lg bg-surface-card text-text-primary hover:bg-primary hover:text-on-primary shadow-sm transition-colors font-label-sm text-label-sm" href="#">
+<span>مشاهده گزارش</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</div>
+<!-- Candidate 2 -->
+<div class="bg-surface rounded-xl p-space-md flex items-center justify-between gap-space-md hover:bg-surface-container-low transition-colors">
+<div class="flex items-center gap-space-sm min-w-0">
+<div class="w-9 h-9 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 font-label-md text-label-md">سم</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label-md text-label-md text-text-primary truncate">سارا محمدی - کد ۴۸۵۹</span>
+<span class="font-label-sm text-label-sm text-primary font-medium">۱۴ رویداد</span>
+</div>
+</div>
+<a class="shrink-0 inline-flex items-center gap-space-xs px-space-md py-space-xs rounded-lg bg-surface-card text-text-primary hover:bg-primary hover:text-on-primary shadow-sm transition-colors font-label-sm text-label-sm" href="#">
+<span>مشاهده گزارش</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</div>
+</div>
+</section>
+</div>
+<!-- Candidate Attempts Table (تلاش‌های داوطلبان) -->
+<section class="bg-surface-card rounded-xl shadow-sm flex flex-col overflow-hidden">
+<!-- Section Header & Toolbar -->
+<div class="p-space-lg flex flex-col gap-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-md">
+<h2 class="font-title-md text-title-md text-text-primary flex items-center gap-space-xs">
+<span class="w-1 h-5 rounded-full bg-primary inline-block"></span>
+<span>تلاش‌های داوطلبان</span>
+</h2>
+<button class="inline-flex items-center gap-space-xs px-space-md py-space-sm rounded-xl bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label-md text-label-md shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+<span>دریافت خروجی Excel</span>
+</button>
+</div>
+<!-- Compact Filters Toolbar -->
+<div class="flex flex-wrap items-center justify-between gap-space-md bg-surface p-space-md rounded-xl">
+<div class="flex flex-wrap items-center gap-space-sm">
+<select class="h-10 px-space-md rounded-lg bg-surface-card text-text-primary font-body-sm text-body-sm shadow-sm focus:outline-none" id="filter-status">
+<option value="all">وضعیت تلاش: همه وضعیت‌ها</option>
+<option value="ثبت‌شده">ثبت‌شده</option>
+<option value="اتمام زمان">اتمام زمان</option>
+<option value="قطع‌شده">قطع‌شده</option>
+<option value="شروع‌نشده">شروع‌نشده</option>
+<option value="لغوشده">لغوشده</option>
+</select>
+<select class="h-10 px-space-md rounded-lg bg-surface-card text-text-primary font-body-sm text-body-sm shadow-sm focus:outline-none" id="filter-recording">
+<option value="all">وضعیت ضبط: همه</option>
+<option value="کامل">کامل</option>
+<option value="ناقص">ناقص</option>
+<option value="ندارد">ندارد</option>
+</select>
+<select class="h-10 px-space-md rounded-lg bg-surface-card text-text-primary font-body-sm text-body-sm shadow-sm focus:outline-none" id="filter-decision">
+<option value="all">تصمیم منابع انسانی: همه</option>
+<option value="پذیرفته‌شده">پذیرفته‌شده</option>
+<option value="ردشده">ردشده</option>
+<option value="نیازمند بررسی">نیازمند بررسی</option>
+<option value="نامشخص">نامشخص</option>
+</select>
+<button class="h-10 px-space-md rounded-lg bg-surface-card text-text-secondary hover:bg-primary-light hover:text-primary transition-colors font-label-sm text-label-sm inline-flex items-center gap-space-xs shadow-sm" id="reset-filters" type="button">
+<span class="material-symbols-outlined text-[16px]">filter_alt_off</span>
+<span>پاک کردن فیلترها</span>
+</button>
+</div>
+<span class="font-label-sm text-label-sm text-text-muted" id="visible-count">نمایش ۸ مورد</span>
+</div>
+</div>
+<!-- Data Table -->
+<div class="w-full overflow-x-auto">
+<table class="w-full text-right border-collapse">
+<thead>
+<tr class="bg-surface text-text-secondary font-label-md text-label-md">
+<th class="py-space-sm px-space-md whitespace-nowrap">داوطلب</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">وضعیت تلاش</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">زمان شروع</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">زمان پایان</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">مدت خالص آزمون</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">نمره رسمی</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">وضعیت ضبط</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">تعداد کل رویدادها</th>
+<th class="py-space-sm px-space-md whitespace-nowrap">آخرین تصمیم HR</th>
+<th class="py-space-sm px-space-md whitespace-nowrap text-left">عملیات</th>
+</tr>
+</thead>
+<tbody class="font-body-sm text-body-sm text-text-primary" id="attempts-tbody">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low transition-colors" data-decision="پذیرفته‌شده" data-recording="کامل" data-status="ثبت‌شده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">امیرحسین رضایی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۲۱</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">ثبت‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۰:۰۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۰:۴۵</td>
+<td class="py-space-md px-space-md whitespace-nowrap">۴۵ دقیقه</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-primary">۸۸</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-success font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>کامل
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-primary">۱۴</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">پذیرفته‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="bg-surface/50 hover:bg-surface-container-low transition-colors" data-decision="پذیرفته‌شده" data-recording="کامل" data-status="ثبت‌شده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">سارا محمدی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۵۹</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">ثبت‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۰۹:۳۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۰:۱۲</td>
+<td class="py-space-md px-space-md whitespace-nowrap">۴۲ دقیقه</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-primary">۹۴</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-success font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>کامل
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-primary">۱۴</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">پذیرفته‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low transition-colors" data-decision="نیازمند بررسی" data-recording="ناقص" data-status="اتمام زمان">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">محمدرضا کریمی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۳۴</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm">اتمام زمان</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۱:۰۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۲:۰۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap">۶۰ دقیقه</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-primary">۶۷</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-warning font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-warning"></span>ناقص
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-secondary">۹</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm">نیازمند بررسی</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 4 -->
+<tr class="bg-surface/50 hover:bg-surface-container-low transition-colors" data-decision="نامشخص" data-recording="ناقص" data-status="قطع‌شده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">نیلوفر احمدی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۷۲</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-primary-light text-primary font-label-sm text-label-sm">قطع‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۰:۱۵</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-sm text-label-sm text-text-muted">نامشخص</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-warning font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-warning"></span>ناقص
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-secondary">۶</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-surface-container text-text-muted font-label-sm text-label-sm">نامشخص</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 5 -->
+<tr class="hover:bg-surface-container-low transition-colors" data-decision="ردشده" data-recording="کامل" data-status="ثبت‌شده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">پویا مرادی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۱۰</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">ثبت‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۰۸:۴۵</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۰۹:۳۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap">۴۵ دقیقه</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-primary">۴۲</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-success font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>کامل
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-secondary">۳</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-primary-light text-primary font-label-sm text-label-sm">ردشده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 6 -->
+<tr class="bg-surface/50 hover:bg-surface-container-low transition-colors" data-decision="نامشخص" data-recording="ندارد" data-status="شروع‌نشده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">الهام جعفری</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۹۵</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-surface-container text-text-muted font-label-sm text-label-sm">شروع‌نشده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-sm text-label-sm text-text-muted">نامشخص</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-text-muted font-label-sm text-label-sm">ندارد</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-muted">۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-surface-container text-text-muted font-label-sm text-label-sm">نامشخص</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 7 -->
+<tr class="hover:bg-surface-container-low transition-colors" data-decision="نامشخص" data-recording="ندارد" data-status="لغوشده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">حسین شریفی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۴۴</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-surface-container text-text-secondary font-label-sm text-label-sm">لغوشده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۰۹:۰۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-muted">—</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-sm text-label-sm text-text-muted">نامشخص</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-text-muted font-label-sm text-label-sm">ندارد</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-muted">۱</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-surface-container text-text-muted font-label-sm text-label-sm">نامشخص</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+<!-- Row 8 -->
+<tr class="bg-surface/50 hover:bg-surface-container-low transition-colors" data-decision="نیازمند بررسی" data-recording="کامل" data-status="ثبت‌شده">
+<td class="py-space-md px-space-md whitespace-nowrap">
+<div class="flex flex-col">
+<span class="font-label-md text-label-md text-text-primary">مهدی کاظمی</span>
+<span class="font-label-sm text-label-sm text-text-muted">کد ۴۸۶۳</span>
+</div>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-success-bg text-success font-label-sm text-label-sm">ثبت‌شده</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۰:۳۰</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-text-secondary">۱۴۰۳/۰۲/۲۸ - ۱۱:۱۸</td>
+<td class="py-space-md px-space-md whitespace-nowrap">۴۸ دقیقه</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-primary">۷۹</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center gap-space-xs text-success font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-success"></span>کامل
+              </span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap font-label-md text-label-md text-text-secondary">۵</td>
+<td class="py-space-md px-space-md whitespace-nowrap">
+<span class="inline-flex items-center px-space-sm py-0.5 rounded-full bg-warning-bg text-warning font-label-sm text-label-sm">نیازمند بررسی</span>
+</td>
+<td class="py-space-md px-space-md whitespace-nowrap text-left">
+<a class="text-primary hover:text-primary-hover font-label-sm text-label-sm inline-flex items-center gap-space-xs" href="#">
+<span>مشاهده جزئیات</span>
+<span class="material-symbols-outlined text-[16px]">chevron_left</span>
+</a>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Pagination -->
+<div class="p-space-md bg-surface flex flex-wrap items-center justify-between gap-space-md">
+<span class="font-body-sm text-body-sm text-text-muted">نمایش ۱ تا ۸ از ۳۵ مورد</span>
+<div class="flex items-center gap-space-xs">
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-muted flex items-center justify-center shadow-sm hover:bg-surface-container transition-colors" disabled="" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_right</span>
+</button>
+<button class="w-8 h-8 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm flex items-center justify-center shadow-sm" type="button">۱</button>
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-secondary font-label-sm text-label-sm flex items-center justify-center shadow-sm hover:bg-primary-light hover:text-primary transition-colors" type="button">۲</button>
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-secondary font-label-sm text-label-sm flex items-center justify-center shadow-sm hover:bg-primary-light hover:text-primary transition-colors" type="button">۳</button>
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-secondary font-label-sm text-label-sm flex items-center justify-center shadow-sm hover:bg-primary-light hover:text-primary transition-colors" type="button">۴</button>
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-secondary font-label-sm text-label-sm flex items-center justify-center shadow-sm hover:bg-primary-light hover:text-primary transition-colors" type="button">۵</button>
+<button class="w-8 h-8 rounded-lg bg-surface-card text-text-secondary flex items-center justify-center shadow-sm hover:bg-primary-light hover:text-primary transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_left</span>
+</button>
+</div>
+</div>
+</section>
+</div>
+<script>
+  (function () {
+    const statusFilter = document.getElementById('filter-status');
+    const recordingFilter = document.getElementById('filter-recording');
+    const decisionFilter = document.getElementById('filter-decision');
+    const resetBtn = document.getElementById('reset-filters');
+    const tbody = document.getElementById('attempts-tbody');
+    const visibleCount = document.getElementById('visible-count');
+
+    const toPersianDigits = (n) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+
+    function applyFilters() {
+      const sVal = statusFilter.value;
+      const rVal = recordingFilter.value;
+      const dVal = decisionFilter.value;
+      const rows = tbody.querySelectorAll('tr');
+      let count = 0;
+
+      rows.forEach((row) => {
+        const matchS = sVal === 'all' || row.dataset.status === sVal;
+        const matchR = rVal === 'all' || row.dataset.recording === rVal;
+        const matchD = dVal === 'all' || row.dataset.decision === dVal;
+
+        if (matchS && matchR && matchD) {
+          row.classList.remove('hidden');
+          count++;
+        } else {
+          row.classList.add('hidden');
+        }
+      });
+
+      visibleCount.textContent = `نمایش ${toPersianDigits(count)} مورد`;
+    }
+
+    statusFilter.addEventListener('change', applyFilters);
+    recordingFilter.addEventListener('change', applyFilters);
+    decisionFilter.addEventListener('change', applyFilters);
+    resetBtn.addEventListener('click', () => {
+      statusFilter.value = 'all';
+      recordingFilter.value = 'all';
+      decisionFilter.value = 'all';
+      applyFilters();
+    });
+  })();
+</script></main></div></body></html>

@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"inverse-on-surface":"#f1effa","on-secondary-fixed":"#1b1b1c","inverse-primary":"#ffb3b0","surface-tint":"#bf0026","success":"#10B981","error-container":"#ffdad6","surface-dim":"#dad9e3","secondary-container":"#e2dfde","primary-container":"#e80732","on-secondary-container":"#636262","on-surface-variant":"#5e3f3e","border":"#E4E4E7","info":"#3B82F6","on-tertiary-container":"#f8fdff","primary-light":"#FFF0F2","on-tertiary-fixed-variant":"#004e5a","outline":"#936e6c","surface-container-highest":"#e3e1ec","inverse-surface":"#2f3038","secondary-fixed-dim":"#c8c6c5","warning-bg":"#FFFBEB","info-bg":"#EFF6FF","text-muted":"#71717A","surface-container-high":"#e8e7f1","on-primary-container":"#fffbff","on-error":"#ffffff","text-primary":"#1E1E1E","text-secondary":"#3D3D3D","warning":"#F59E0B","tertiary-container":"#008093","on-tertiary-fixed":"#001f25","surface-card":"#FFFFFF","surface":"#F5F5F5","on-primary":"#ffffff","on-primary-fixed-variant":"#93001b","primary-fixed-dim":"#ffb3b0","surface-variant":"#e3e1ec","secondary-fixed":"#e5e2e1","on-tertiary":"#ffffff","on-primary-fixed":"#410006","on-secondary":"#ffffff","primary-fixed":"#ffdad8","on-background":"#1a1b22","surface-container":"#eeedf7","success-bg":"#ECFDF5","outline-variant":"#e8bcba","tertiary-fixed":"#a4eeff","error":"#ba1a1a","tertiary-fixed-dim":"#73d4e9","surface-container-low":"#f4f2fd","secondary":"#5f5e5e","surface-bright":"#fbf8ff","background":"#fbf8ff","primary":"#bb0025","surface-container-lowest":"#ffffff","on-secondary-fixed-variant":"#474746","on-surface":"#1a1b22","tertiary":"#006574","on-error-container":"#93000a","primary-hover":"#D0102E","border-light":"#F1F1F4"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"margin":"1.5rem","space-lg":"1.5rem","space-xl":"2rem","space-sm":"0.5rem","gutter":"1.25rem","space-md":"1rem","space-xs":"0.25rem"},"fontFamily":{"title-md":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"body-sm":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"label-sm":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"label-md":["Plus Jakarta Sans"]},"fontSize":{"title-md":["16px",{"lineHeight":"24px","fontWeight":"600"}],"headline-lg":["24px",{"lineHeight":"34px","fontWeight":"700"}],"body-sm":["13px",{"lineHeight":"20px","fontWeight":"400"}],"body-md":["14px",{"lineHeight":"22px","fontWeight":"400"}],"headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],"body-lg":["15px",{"lineHeight":"24px","fontWeight":"400"}],"label-sm":["11px",{"lineHeight":"16px","fontWeight":"500"}],"headline-xl":["32px",{"lineHeight":"44px","fontWeight":"700"}],"label-md":["13px",{"lineHeight":"18px","fontWeight":"600"}]}}}}</script></head><body class="bg-surface font-body-md text-on-surface"><header class="fixed top-0 left-0 right-0 z-40 bg-surface-card shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 w-full px-gutter flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-on-primary shadow-sm"><span class="material-symbols-outlined text-[24px]">local_shipping</span></div><div class="flex flex-col text-right"><span class="font-title-md text-title-md text-text-primary tracking-tight">سامانه ارزیابی هوشمند اکالا</span><span class="font-label-sm text-label-sm text-text-muted">پرتال ارزیابی عملیاتی و منابع انسانی</span></div></div><div class="flex items-center gap-space-md"><a class="flex items-center gap-space-xs px-space-md py-space-sm bg-surface rounded-xl font-label-md text-label-md text-text-secondary hover:bg-surface-container hover:text-on-surface transition-colors" data-path="portal-home" href="#"><span class="material-symbols-outlined text-[18px]">arrow_forward</span><span>بازگشت به خانه</span></a><div class="h-8 w-px bg-border-light hidden sm:block"></div><div class="flex items-center gap-space-md"><div class="flex flex-col items-end text-left"><span class="font-label-md text-label-md text-text-primary">سارا حسینی</span><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded bg-primary-light text-primary font-medium">HRManagement | مدیر ارشد منابع انسانی</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></div></header><aside class="fixed right-0 top-16 bottom-0 w-72 bg-surface-card z-30 flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="p-space-md"><nav class="flex flex-col gap-space-xs" data-active-classes="bg-primary-light text-primary font-bold"><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="candidate-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">groups</span><span class="font-body-md text-body-md">مدیریت داوطلب‌ها</span></div><span class="font-label-sm text-label-sm text-text-muted">/hr/exam</span></a><a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface hover:text-on-surface transition-all" data-path="exam-template-management" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px]">quiz</span><span class="font-body-md text-body-md">مدیریت قالب آزمون</span></div><span class="font-label-sm text-label-sm text-text-muted">/hr/exam</span></a><a aria-current="page" class="flex items-center justify-between px-space-md py-space-sm rounded-xl transition-all bg-primary-light text-primary font-bold" data-path="results" href="#"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-[20px] text-primary">analytics</span><span class="font-body-md text-body-md">نتایج</span></div><span class="font-label-sm text-label-sm px-space-xs py-0.5 rounded-full bg-primary text-on-primary">فعال</span></a></nav></div><div class="p-space-md bg-surface-container-low m-space-md rounded-xl flex items-center gap-space-sm"><span class="relative flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-success"></span></span><span class="font-label-sm text-label-sm text-text-secondary">وضعیت سامانه: برخط و آماده ارزیابی</span></div></aside><div class="pr-72"><main class="relative pt-16 bg-surface min-h-screen px-gutter py-space-lg"><div class="flex flex-col w-full">
+<!-- Top Breadcrumb & Metadata -->
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md">
+<nav aria-label="مسیر راهنما" class="flex items-center gap-space-xs text-text-muted font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-[16px] text-text-muted">home</span>
+<a class="hover:text-primary transition-colors" href="#">پیشخوان آزمون</a>
+<span class="material-symbols-outlined text-[14px]">chevron_left</span>
+<span class="text-text-primary font-label-md text-label-md">نتایج ارزیابی</span>
+</nav>
+<div class="flex items-center gap-space-xs bg-surface-card px-space-md py-1 rounded-full shadow-sm text-text-secondary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-primary text-[15px]">database</span>
+<span>همگام‌سازی لحظه‌ای با داده‌های پایگاه سنجش عملیاتی اکالا</span>
+<span class="text-text-muted">|</span>
+<span>امروز، ساعت ۱۴:۳۵</span>
+</div>
+</div>
+<!-- Page Header Banner -->
+<div class="bg-surface-card rounded-xl shadow-sm p-space-lg mb-space-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-space-md">
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center gap-space-sm">
+<div class="w-2.5 h-7 bg-primary rounded-full"></div>
+<h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">نتایج و گزارش‌های تحلیلی آزمون‌ها</h1>
+<span class="bg-primary-light text-primary font-label-sm text-label-sm px-2 py-0.5 rounded-full font-bold">بک‌اند نسخه ۳.۴</span>
+</div>
+<p class="font-body-md text-body-md text-text-secondary pr-4 max-w-4xl">
+        پایش آماری نتایج تجمیعی، دستیار پاسخگویی هوشمند گزارش‌ها و بازبینی دقیق کارنامه فنی داوطلبان بر اساس سنجه‌های اجرایی و داده‌های خام عملیاتی.
+      </p>
+</div>
+<div class="flex items-center gap-space-sm self-stretch sm:self-auto justify-end">
+<button class="flex items-center gap-space-xs px-space-md py-space-sm bg-surface-card text-text-secondary rounded-lg font-label-md text-label-md hover:bg-surface shadow-sm transition-all" onclick="window.print()">
+<span class="material-symbols-outlined text-[18px]">print</span>
+<span>خروجی چاپی</span>
+</button>
+<button class="flex items-center gap-space-xs px-space-md py-space-sm bg-primary hover:bg-primary-hover text-on-primary rounded-lg font-label-md text-label-md shadow-sm transition-all">
+<span class="material-symbols-outlined text-[18px]">file_download</span>
+<span>دریافت اکسل گزارش‌ها</span>
+</button>
+</div>
+</div>
+<!-- SECTION A: Aggregated Metrics & Charts -->
+<div class="mb-space-xl">
+<div class="flex items-center justify-between mb-space-md">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[20px]">query_stats</span>
+<h2 class="font-headline-md text-headline-md text-text-primary">خلاصه تجمیعی نتایج آزمون‌ها</h2>
+</div>
+<span class="font-label-sm text-label-sm text-text-muted">مبتنی بر داده‌های تاییدشده پایگاه سنجش</span>
+</div>
+<!-- 4 Summary Stat Cards -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md mb-space-lg">
+<!-- Card 1 -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm relative overflow-hidden flex flex-col justify-between">
+<div class="flex items-start justify-between">
+<div class="flex flex-col gap-1">
+<span class="font-label-md text-label-md text-text-muted">کل آزمون‌های برگزارشده</span>
+<div class="flex items-baseline gap-space-xs mt-1">
+<span class="font-headline-xl text-headline-xl text-text-primary font-bold">۴۸</span>
+<span class="font-body-sm text-body-sm text-text-muted">عنوان آزمون</span>
+</div>
+</div>
+<div class="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[22px]">assignment</span>
+</div>
+</div>
+<div class="flex items-center gap-space-xs mt-space-md pt-space-xs">
+<span class="inline-flex items-center gap-0.5 text-success font-label-sm text-label-sm bg-success-bg px-1.5 py-0.5 rounded">
+<span class="material-symbols-outlined text-[14px]">trending_up</span>
+<span>+۱۲٪</span>
+</span>
+<span class="font-label-sm text-label-sm text-text-muted">رشد نسبت به ماه گذشته</span>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between">
+<div class="flex items-start justify-between">
+<div class="flex flex-col gap-1">
+<span class="font-label-md text-label-md text-text-muted">تلاش‌های ثبت‌شده (Attempts)</span>
+<div class="flex items-baseline gap-space-xs mt-1">
+<span class="font-headline-xl text-headline-xl text-text-primary font-bold">۱۲۴</span>
+<span class="font-body-sm text-body-sm text-text-muted">تلاش داوطلب</span>
+</div>
+</div>
+<div class="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-info">
+<span class="material-symbols-outlined text-[22px]">groups</span>
+</div>
+</div>
+<div class="flex items-center gap-space-xs mt-space-md text-text-secondary font-label-sm text-label-sm flex-wrap">
+<span class="text-success font-medium">۸۶ تکمیل‌شده</span>
+<span class="text-text-muted">•</span>
+<span class="text-warning font-medium">۲۴ در حال انجام</span>
+<span class="text-text-muted">•</span>
+<span class="text-error font-medium">۱۴ ناقص/لغو</span>
+</div>
+</div>
+<!-- Card 3 -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between">
+<div class="flex items-start justify-between">
+<div class="flex flex-col gap-1">
+<span class="font-label-md text-label-md text-text-muted">میانگین نمره کل</span>
+<div class="flex items-baseline gap-space-xs mt-1">
+<span class="font-headline-xl text-headline-xl text-text-primary font-bold">۷۲.۴</span>
+<span class="font-body-sm text-body-sm text-text-muted">از ۱۰۰</span>
+</div>
+</div>
+<div class="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-warning">
+<span class="material-symbols-outlined text-[22px]">speed</span>
+</div>
+</div>
+<div class="flex items-center justify-between mt-space-md pt-space-xs text-text-secondary font-label-sm text-label-sm">
+<span>کمترین نمره: <strong class="text-text-primary">۳۲</strong></span>
+<span class="text-text-muted">|</span>
+<span>بیشترین نمره: <strong class="text-text-primary">۹۸</strong></span>
+</div>
+</div>
+<!-- Card 4 -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col justify-between">
+<div class="flex items-start justify-between">
+<div class="flex flex-col gap-1">
+<span class="font-label-md text-label-md text-text-muted">تلاش‌های با رویداد نیازمند بررسی</span>
+<div class="flex items-baseline gap-space-xs mt-1">
+<span class="font-headline-xl text-headline-xl text-primary font-bold">۵</span>
+<span class="font-body-sm text-body-sm text-text-muted">مورد خاص</span>
+</div>
+</div>
+<div class="w-10 h-10 rounded-xl bg-primary-light flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[22px]">warning_amber</span>
+</div>
+</div>
+<div class="flex items-center gap-space-xs mt-space-md pt-space-xs text-text-muted font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[15px] text-text-secondary">desktop_windows</span>
+<span>رویداد فوکوس مرورگر / وقفه ضبط مدیا</span>
+</div>
+</div>
+</div>
+<!-- Distribution Visualizations (Status & Score Bands) -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-space-md">
+<!-- Status Distribution Card -->
+<div class="bg-surface-card rounded-xl p-space-lg shadow-sm">
+<div class="flex items-center justify-between mb-space-md">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-text-secondary text-[18px]">pie_chart</span>
+<h3 class="font-title-md text-title-md text-text-primary">تفکیک وضعیت اجرای تلاش‌ها (۱۲۴ مورد)</h3>
+</div>
+<span class="font-label-sm text-label-sm text-text-muted">پوشش ۱۰۰٪ داده‌ها</span>
+</div>
+<div class="flex h-3 w-full rounded-full overflow-hidden bg-surface-container mb-space-md gap-0.5">
+<div class="bg-success h-full transition-all" style="width: 69.3%" title="تکمیل‌شده: ۶۹.۳٪"></div>
+<div class="bg-warning h-full transition-all" style="width: 19.4%" title="در حال انجام: ۱۹.۴٪"></div>
+<div class="bg-error h-full transition-all" style="width: 11.3%" title="ناقص یا لغوشده: ۱۱.۳٪"></div>
+</div>
+<div class="grid grid-cols-3 gap-space-sm pt-space-xs">
+<div class="bg-surface p-space-sm rounded-lg flex flex-col gap-0.5">
+<div class="flex items-center gap-1">
+<span class="w-2 h-2 rounded-full bg-success"></span>
+<span class="font-label-sm text-label-sm text-text-secondary">تکمیل‌شده</span>
+</div>
+<div class="flex items-baseline gap-1 mt-1">
+<span class="font-title-md text-title-md font-bold text-text-primary">۸۶</span>
+<span class="font-label-sm text-label-sm text-text-muted">(۶۹٪)</span>
+</div>
+</div>
+<div class="bg-surface p-space-sm rounded-lg flex flex-col gap-0.5">
+<div class="flex items-center gap-1">
+<span class="w-2 h-2 rounded-full bg-warning"></span>
+<span class="font-label-sm text-label-sm text-text-secondary">در حال انجام</span>
+</div>
+<div class="flex items-baseline gap-1 mt-1">
+<span class="font-title-md text-title-md font-bold text-text-primary">۲۴</span>
+<span class="font-label-sm text-label-sm text-text-muted">(۱۹٪)</span>
+</div>
+</div>
+<div class="bg-surface p-space-sm rounded-lg flex flex-col gap-0.5">
+<div class="flex items-center gap-1">
+<span class="w-2 h-2 rounded-full bg-error"></span>
+<span class="font-label-sm text-label-sm text-text-secondary">ناقص یا لغو</span>
+</div>
+<div class="flex items-baseline gap-1 mt-1">
+<span class="font-title-md text-title-md font-bold text-text-primary">۱۴</span>
+<span class="font-label-sm text-label-sm text-text-muted">(۱۲٪)</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Score Band Distribution Card -->
+<div class="bg-surface-card rounded-xl p-space-lg shadow-sm">
+<div class="flex items-center justify-between mb-space-md">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-text-secondary text-[18px]">bar_chart</span>
+<h3 class="font-title-md text-title-md text-text-primary">توزیع نمرات نهایی آزمون‌های تکمیل‌شده (۸۶ داوطلب)</h3>
+</div>
+<span class="font-label-sm text-label-sm text-text-muted">مقیاس ۰ تا ۱۰۰</span>
+</div>
+<div class="flex flex-col gap-2.5">
+<!-- Band 1 -->
+<div class="flex items-center gap-space-sm">
+<span class="w-28 font-label-md text-label-md text-text-primary shrink-0">عالی (۸۵ - ۱۰۰)</span>
+<div class="flex-1 bg-surface-container rounded-full h-3 overflow-hidden">
+<div class="bg-success h-full rounded-full" style="width: 28%"></div>
+</div>
+<span class="w-14 text-left font-label-md text-label-md text-text-secondary font-bold shrink-0">۲۸٪ (۲۴)</span>
+</div>
+<!-- Band 2 -->
+<div class="flex items-center gap-space-sm">
+<span class="w-28 font-label-md text-label-md text-text-primary shrink-0">خوب (۷۰ - ۸۴)</span>
+<div class="flex-1 bg-surface-container rounded-full h-3 overflow-hidden">
+<div class="bg-info h-full rounded-full" style="width: 41%"></div>
+</div>
+<span class="w-14 text-left font-label-md text-label-md text-text-secondary font-bold shrink-0">۴۱٪ (۳۵)</span>
+</div>
+<!-- Band 3 -->
+<div class="flex items-center gap-space-sm">
+<span class="w-28 font-label-md text-label-md text-text-primary shrink-0">متوسط (۵۰ - ۶۹)</span>
+<div class="flex-1 bg-surface-container rounded-full h-3 overflow-hidden">
+<div class="bg-warning h-full rounded-full" style="width: 22%"></div>
+</div>
+<span class="w-14 text-left font-label-md text-label-md text-text-secondary font-bold shrink-0">۲۲٪ (۱۹)</span>
+</div>
+<!-- Band 4 -->
+<div class="flex items-center gap-space-sm">
+<span class="w-28 font-label-md text-label-md text-text-primary shrink-0">پایه (< ۵۰)</span>
+<div class="flex-1 bg-surface-container rounded-full h-3 overflow-hidden">
+<div class="bg-error h-full rounded-full" style="width: 9%"></div>
+</div>
+<span class="w-14 text-left font-label-md text-label-md text-text-secondary font-bold shrink-0">۹٪ (۸)</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- SECTION B: LLM Chat & FAQ Assistance (Strict Computational Scope) -->
+<div class="mb-space-xl">
+<div class="bg-surface-card rounded-xl shadow-md overflow-hidden">
+<!-- LLM Header -->
+<div class="bg-surface-container-high px-space-lg py-space-md flex flex-col md:flex-row items-start md:items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm">
+<div class="w-9 h-9 rounded-xl bg-primary text-on-primary flex items-center justify-center shadow-sm">
+<span class="material-symbols-outlined text-[20px]">smart_toy</span>
+</div>
+<div>
+<h2 class="font-headline-md text-headline-md text-text-primary">دستیار هوشمند پاسخگویی به نتایج ارزیابی</h2>
+<span class="font-label-sm text-label-sm text-text-muted">مدل زبانی مقید به داده‌های محاسباتی بک‌اند (Data-Bound LLM)</span>
+</div>
+</div>
+<div class="flex items-center gap-1.5 px-3 py-1 bg-surface-card rounded-full shadow-sm text-primary font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span>اتصال زنده به خط لوله محاسباتی پلتفرم</span>
+</div>
+</div>
+<!-- Critical Guardrail Alert / Rule Caption -->
+<div class="bg-warning-bg px-space-lg py-space-sm flex items-center gap-space-sm text-text-secondary">
+<span class="material-symbols-outlined text-warning text-[20px] shrink-0">info</span>
+<p class="font-label-md text-label-md leading-relaxed">
+<strong class="text-text-primary">محدوده مجاز پاسخگویی:</strong> این دستیار صرفاً داده‌های قطعی محاسباتی بک‌اند (مانند میانگین، ماکزیمم، مینیمم و تعداد رویدادهای سیستمی) را صورت‌بندی می‌کند و بر اساس خط‌مشی سازمانی فاقد هرگونه استنتاج صلاحیت فردی، توصیه رفتاری یا پیشنهاد استخدامی است.
+        </p>
+</div>
+<!-- FAQ Chips Area -->
+<div class="p-space-lg bg-surface">
+<span class="font-label-sm text-label-sm text-text-muted block mb-space-xs font-bold">پرسش‌های پرتکرار و سناریوهای پشتیبانی‌شده:</span>
+<div class="flex flex-wrap gap-space-xs" id="faq-chips">
+<button class="faq-chip flex items-center gap-1.5 px-space-md py-1.5 bg-surface-card hover:bg-primary-light hover:text-primary text-text-secondary rounded-lg font-label-md text-label-md shadow-sm transition-all" data-prompt="تعداد تلاش‌ها بر اساس وضعیت آزمون" type="button">
+<span class="material-symbols-outlined text-[16px] text-primary">insights</span>
+<span>تعداد تلاش‌ها بر اساس وضعیت آزمون</span>
+</button>
+<button class="faq-chip flex items-center gap-1.5 px-space-md py-1.5 bg-surface-card hover:bg-primary-light hover:text-primary text-text-secondary rounded-lg font-label-md text-label-md shadow-sm transition-all" data-prompt="میانگین، حداقل و حداکثر نمره آزمون React & Next.js و تعداد آزمون‌های ناقص" type="button">
+<span class="material-symbols-outlined text-[16px] text-primary">functions</span>
+<span>میانگین، حداقل و حداکثر نمره آزمون React & Next.js</span>
+</button>
+<button class="faq-chip flex items-center gap-1.5 px-space-md py-1.5 bg-surface-card hover:bg-primary-light hover:text-primary text-text-secondary rounded-lg font-label-md text-label-md shadow-sm transition-all" data-prompt="تلاش‌هایی که بیشترین تعداد رویداد خروج از صفحه را داشته‌اند" type="button">
+<span class="material-symbols-outlined text-[16px] text-primary">tab_unselected</span>
+<span>تلاش‌هایی که بیشترین تعداد رویداد را داشته‌اند</span>
+</button>
+<button class="faq-chip flex items-center gap-1.5 px-space-md py-1.5 bg-surface-card hover:bg-primary-light hover:text-primary text-text-secondary rounded-lg font-label-md text-label-md shadow-sm transition-all" data-prompt="تلاش‌هایی که ضبط ناقص داشته‌اند" type="button">
+<span class="material-symbols-outlined text-[16px] text-primary">videocam_off</span>
+<span>تلاش‌هایی که ضبط ناقص داشته‌اند</span>
+</button>
+</div>
+</div>
+<!-- Interactive Chat Simulation Window -->
+<div class="p-space-lg flex flex-col gap-space-md max-h-[460px] overflow-y-auto bg-surface-card" id="chat-stream">
+<!-- Message 1: User -->
+<div class="flex items-start gap-space-sm max-w-2xl self-start">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary shrink-0 font-label-sm font-bold shadow-sm">
+            HR
+          </div>
+<div class="bg-surface p-space-md rounded-2xl rounded-tr-none text-text-primary shadow-sm">
+<span class="font-label-sm text-label-sm text-text-muted block mb-1">مسئول ارزیابی منابع انسانی • ۱۴:۲۸</span>
+<p class="font-body-md text-body-md">
+              لطفاً میانگین، حداقل و حداکثر نمره آزمون React & Next.js و تعداد آزمون‌های ناقص را گزارش کن.
+            </p>
+</div>
+</div>
+<!-- Message 2: System / LLM Response (Valid & Computational) -->
+<div class="flex items-start gap-space-sm max-w-3xl self-end flex-row-reverse">
+<div class="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">smart_toy</span>
+</div>
+<div class="bg-primary-light/40 p-space-md rounded-2xl rounded-tl-none text-text-primary shadow-sm space-y-2">
+<div class="flex items-center justify-between gap-space-md">
+<span class="font-label-sm text-label-sm text-primary font-bold">دستیار محاسباتی اکالا • برخط</span>
+<span class="font-label-sm text-label-sm text-text-muted bg-surface-card px-2 py-0.5 rounded shadow-sm">منبع: جدول آزمون React_v2</span>
+</div>
+<p class="font-body-md text-body-md text-text-secondary leading-relaxed">
+              بر اساس داده‌های قطعی استخراج‌شده و محاسبه‌شده توسط بک‌اند:
+            </p>
+<ul class="font-body-md text-body-md text-text-primary space-y-1 pr-2">
+<li class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span><strong>میانگین نمره:</strong> ۷۶.۵ از ۱۰۰</span>
+</li>
+<li class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span><strong>حداقل نمره:</strong> ۴۰ (داوطلب: سهراب حسینی)</span>
+</li>
+<li class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span><strong>حداکثر نمره:</strong> ۹۵ (داوطلب: علیرضا محمدی)</span>
+</li>
+<li class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span><strong>تعداد کل تلاش‌ها:</strong> ۱۸ مورد (۱۵ تکمیل‌شده، ۲ در حال اجرا، ۱ مورد ضبط ناقص به علت قطع نشست کاربر).</span>
+</li>
+</ul>
+</div>
+</div>
+<!-- Message 3: Out-of-Scope Query Example -->
+<div class="flex items-start gap-space-sm max-w-2xl self-start">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary shrink-0 font-label-sm font-bold shadow-sm">
+            HR
+          </div>
+<div class="bg-surface p-space-md rounded-2xl rounded-tr-none text-text-primary shadow-sm">
+<span class="font-label-sm text-label-sm text-text-muted block mb-1">مسئول ارزیابی منابع انسانی • ۱۴:۳۱</span>
+<p class="font-body-md text-body-md">
+              آیا داوطلب پویا فرهادی با این نمره برای استخدام و همکاری نهایی تایید می‌شود؟
+            </p>
+</div>
+</div>
+<!-- Message 4: System Guardrail Enforcement (Refusal of subjective inference) -->
+<div class="flex items-start gap-space-sm max-w-3xl self-end flex-row-reverse">
+<div class="w-8 h-8 rounded-full bg-text-secondary text-surface-card flex items-center justify-center shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[18px]">verified_user</span>
+</div>
+<div class="bg-surface-container-low p-space-md rounded-2xl rounded-tl-none text-text-primary shadow-sm space-y-2">
+<div class="flex items-center justify-between gap-space-md">
+<span class="font-label-sm text-label-sm text-error font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px]">block</span>
+                پاسخ خارج از حدود مجاز مدل
+              </span>
+<span class="font-label-sm text-label-sm text-text-muted">مبتنی بر حاکمیت داده اکالا</span>
+</div>
+<p class="font-body-md text-body-md text-text-secondary leading-relaxed">
+<strong>خارج از گزارش‌های پشتیبانی‌شده:</strong> این دستیار صرفاً سنجه‌های آماری و ریاضی را محاسبه می‌کند و فاقد ارزیابی صلاحیت استخدامی، تصمیم‌گیری فردی یا پیشنهاد استخدام است. تصمیم‌گیری نهایی بر عهده پنل تخصصی مدیران فنی و منابع انسانی است.
+            </p>
+<div class="bg-surface-card p-2 rounded-lg text-text-muted font-label-sm text-label-sm flex items-center justify-between">
+<span>داده قابل ارائه داوطلب پویا فرهادی: نمره کل ۸۲/۱۰۰، مدت زمان آزمون: ۴۳ دقیقه، رخداد: ۰</span>
+<a class="text-primary hover:underline font-bold" href="#candidate-card-pf">نمایش در جدول</a>
+</div>
+</div>
+</div>
+</div>
+<!-- Chat Input Area -->
+<div class="p-space-md bg-surface">
+<form class="flex items-center gap-space-sm" id="llm-form" onsubmit="event.preventDefault(); window.sendLlmQuery();">
+<div class="relative flex-1">
+<input class="w-full h-11 px-4 text-text-primary bg-surface-card rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-text-muted font-body-md text-body-md" id="llm-input" placeholder="پرسش خود را درباره نتایج آزمون، میانگین نمرات یا رخدادها بنویسید..." type="text"/>
+</div>
+<button class="h-11 px-space-lg bg-primary hover:bg-primary-hover text-on-primary rounded-lg font-label-md text-label-md flex items-center gap-space-xs shadow-sm transition-all shrink-0" type="submit">
+<span>ارسال پرسش</span>
+<span class="material-symbols-outlined text-[18px] transform -scale-x-100">send</span>
+</button>
+</form>
+</div>
+</div>
+</div>
+<!-- SECTION C: Individual & Detailed Exam Reports -->
+<div>
+<!-- Subheader with Search and Filters -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md mb-space-md">
+<div>
+<h2 class="font-headline-md text-headline-md text-text-primary">گزارش‌های انفرادی و تفکیکی آزمون‌ها</h2>
+<div class="flex items-center gap-1.5 mt-1 font-label-sm text-label-sm text-text-muted">
+<span>سلسله‌مراتب پیمایش:</span>
+<span class="text-primary font-bold">انتخاب آزمون</span>
+<span class="material-symbols-outlined text-[14px]">chevron_left</span>
+<span class="text-text-secondary font-medium">مشاهده تلاش‌ها</span>
+<span class="material-symbols-outlined text-[14px]">chevron_left</span>
+<span class="text-text-muted">کارنامه تفصیلی</span>
+</div>
+</div>
+<!-- Controls: Filter & Search -->
+<div class="flex flex-wrap items-center gap-space-sm">
+<div class="relative">
+<input class="h-10 pr-9 pl-4 bg-surface-card rounded-lg text-text-primary font-body-sm text-body-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 w-64" placeholder="جستجوی عنوان قالب یا داوطلب..." type="text"/>
+<span class="material-symbols-outlined absolute right-2.5 top-2.5 text-[20px] text-text-muted pointer-events-none">search</span>
+</div>
+<div class="flex items-center bg-surface-card p-1 rounded-lg shadow-sm">
+<button class="px-space-md py-1.5 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm font-medium">همه تلاش‌ها</button>
+<button class="px-space-md py-1.5 rounded-lg text-text-secondary hover:text-text-primary font-label-sm text-label-sm">تکمیل‌شده</button>
+<button class="px-space-md py-1.5 rounded-lg text-text-secondary hover:text-text-primary font-label-sm text-label-sm">در حال انجام</button>
+<button class="px-space-md py-1.5 rounded-lg text-text-secondary hover:text-text-primary font-label-sm text-label-sm">دارای رخداد / ضبط ناقص</button>
+</div>
+</div>
+</div>
+<!-- Hierarchical Templates & Attempts -->
+<div class="flex flex-col gap-space-md">
+<!-- Template 1: Expanded by default -->
+<div class="bg-surface-card rounded-xl shadow-sm overflow-hidden">
+<!-- Level 1 Group Header -->
+<div class="p-space-md bg-surface flex flex-wrap items-center justify-between gap-space-md cursor-pointer hover:bg-surface-container transition-colors" onclick="this.nextElementSibling.classList.toggle('hidden'); this.querySelector('.toggle-icon').classList.toggle('rotate-180')">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-text-secondary transition-transform duration-200 toggle-icon">expand_more</span>
+<div class="w-10 h-10 rounded-xl bg-primary-light flex items-center justify-center text-primary font-bold">
+<span class="material-symbols-outlined">terminal</span>
+</div>
+<div>
+<div class="flex items-center gap-space-sm">
+<h3 class="font-title-md text-title-md text-text-primary font-bold">آزمون مهارت سنجی React & Next.js</h3>
+<span class="bg-surface-card px-2 py-0.5 rounded font-label-sm text-label-sm text-text-muted shadow-sm">کد قالب: EXP-REACT-2024</span>
+</div>
+<span class="font-body-sm text-body-sm text-text-muted">۱۸ تلاش ثبت‌شده • میانگین نمره: ۷۶.۵/۱۰۰</span>
+</div>
+</div>
+<div class="flex items-center gap-space-lg text-label-md text-text-secondary">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-success"></span>
+<span>۱۵ موفق</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-warning"></span>
+<span>۲ در حال آزمون</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-error"></span>
+<span>۱ نیازمند بازبینی رخداد</span>
+</div>
+</div>
+</div>
+<!-- Level 2 Attempts Table -->
+<div class="overflow-x-auto">
+<table class="w-full text-right font-body-sm text-body-sm">
+<thead class="bg-surface-container text-text-secondary font-label-md text-label-md">
+<tr>
+<th class="py-space-sm px-space-md">داوطلب</th>
+<th class="py-space-sm px-space-md">تاریخ و زمان اتمام</th>
+<th class="py-space-sm px-space-md text-center">نمره کسب‌شده</th>
+<th class="py-space-sm px-space-md text-center">وضعیت آزمون</th>
+<th class="py-space-sm px-space-md text-center">رخدادهای سیستمی</th>
+<th class="py-space-sm px-space-md text-center">وضعیت ضبط ویدیو</th>
+<th class="py-space-sm px-space-md text-left">عملیات</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low transition-colors" id="candidate-card-pf">
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center font-bold text-text-primary text-label-sm">
+                      پ‌ف
+                    </div>
+<div>
+<span class="font-title-md text-title-md text-text-primary block font-medium">پویا فرهادی</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه: ATT-89210</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-text-secondary">
+                  ۱۴۰۳/۰۸/۲۴ - ساعت ۱۱:۴۵
+                </td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-block px-2.5 py-1 rounded bg-success-bg text-success font-bold font-title-md text-title-md">
+                    ۸۲ / ۱۰۰
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-success-bg text-success">
+<span class="material-symbols-outlined text-[14px]">check_circle</span>
+                    تکمیل‌شده
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-label-md text-label-md text-text-muted">
+<span class="material-symbols-outlined text-[16px] text-success">verified</span>
+                    ۰ رخداد
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm text-text-secondary bg-surface px-2 py-1 rounded">
+<span class="material-symbols-outlined text-[15px] text-success">videocam</span>
+                    ضبط کامل (۴۳ دقیقه)
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-left">
+<button class="inline-flex items-center gap-1 px-space-md py-1.5 rounded-lg bg-surface hover:bg-primary-light hover:text-primary text-text-primary font-label-sm text-label-sm shadow-sm transition-all" onclick="alert('کارنامه جامع محاسباتی داوطلب: پویا فرهادی بارگذاری شد.')">
+<span class="material-symbols-outlined text-[16px]">visibility</span>
+<span>مشاهده گزارش جامع</span>
+</button>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center font-bold text-text-primary text-label-sm">
+                      ع‌م
+                    </div>
+<div>
+<span class="font-title-md text-title-md text-text-primary block font-medium">علیرضا محمدی</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه: ATT-89218</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-text-secondary">
+                  ۱۴۰۳/۰۸/۲۴ - ساعت ۱۴:۰۲
+                </td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-block px-2.5 py-1 rounded bg-success-bg text-success font-bold font-title-md text-title-md">
+                    ۹۵ / ۱۰۰
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-success-bg text-success">
+<span class="material-symbols-outlined text-[14px]">check_circle</span>
+                    تکمیل‌شده
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-label-md text-label-md text-text-muted">
+<span class="material-symbols-outlined text-[16px] text-success">verified</span>
+                    ۰ رخداد
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm text-text-secondary bg-surface px-2 py-1 rounded">
+<span class="material-symbols-outlined text-[15px] text-success">videocam</span>
+                    ضبط کامل (۳۸ دقیقه)
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-left">
+<button class="inline-flex items-center gap-1 px-space-md py-1.5 rounded-lg bg-surface hover:bg-primary-light hover:text-primary text-text-primary font-label-sm text-label-sm shadow-sm transition-all">
+<span class="material-symbols-outlined text-[16px]">visibility</span>
+<span>مشاهده گزارش جامع</span>
+</button>
+</td>
+</tr>
+<!-- Row 3: Has System Events (Flagged for verification) -->
+<tr class="hover:bg-surface-container-low transition-colors bg-warning-bg/20">
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-warning-bg text-warning flex items-center justify-center font-bold text-label-sm">
+                      س‌ح
+                    </div>
+<div>
+<span class="font-title-md text-title-md text-text-primary block font-medium">سهراب حسینی</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه: ATT-89194</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-text-secondary">
+                  ۱۴۰۳/۰۸/۲۳ - ساعت ۱۶:۲۰
+                </td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-block px-2.5 py-1 rounded bg-surface-container text-text-secondary font-bold font-title-md text-title-md">
+                    ۴۰ / ۱۰۰
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-error-container text-error font-medium">
+<span class="material-symbols-outlined text-[14px]">cancel</span>
+                    ضبط ناقص / لغو
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-warning-bg text-warning font-label-sm text-label-sm font-bold">
+<span class="material-symbols-outlined text-[14px]">flag</span>
+                    ۳ خروج از فوکوس
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 font-label-sm text-label-sm text-error bg-error-container/40 px-2 py-1 rounded">
+<span class="material-symbols-outlined text-[15px]">videocam_off</span>
+                    قطع استریم در دقیقه ۱۲
+                  </span>
+</td>
+<td class="py-space-md px-space-md text-left">
+<button class="inline-flex items-center gap-1 px-space-md py-1.5 rounded-lg bg-surface hover:bg-primary-light hover:text-primary text-text-primary font-label-sm text-label-sm shadow-sm transition-all">
+<span class="material-symbols-outlined text-[16px]">visibility</span>
+<span>مشاهده لاگ رخدادها</span>
+</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Template 2: QA & Automation -->
+<div class="bg-surface-card rounded-xl shadow-sm overflow-hidden">
+<div class="p-space-md bg-surface flex flex-wrap items-center justify-between gap-space-md cursor-pointer hover:bg-surface-container transition-colors" onclick="this.nextElementSibling.classList.toggle('hidden'); this.querySelector('.toggle-icon').classList.toggle('rotate-180')">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-text-secondary transition-transform duration-200 toggle-icon">expand_more</span>
+<div class="w-10 h-10 rounded-xl bg-info-bg flex items-center justify-center text-info font-bold">
+<span class="material-symbols-outlined">rule</span>
+</div>
+<div>
+<div class="flex items-center gap-space-sm">
+<h3 class="font-title-md text-title-md text-text-primary font-bold">آزمون مهندس تست و تضمین کیفیت (QA & Automation)</h3>
+<span class="bg-surface-card px-2 py-0.5 rounded font-label-sm text-label-sm text-text-muted shadow-sm">کد قالب: EXP-QA-501</span>
+</div>
+<span class="font-body-sm text-body-sm text-text-muted">۱۴ تلاش ثبت‌شده • میانگین نمره: ۶۸.۲/۱۰۰</span>
+</div>
+</div>
+<div class="flex items-center gap-space-lg text-label-md text-text-secondary">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-success"></span>
+<span>۱۱ موفق</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-warning"></span>
+<span>۳ در حال آزمون</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-text-muted"></span>
+<span>۰ رخداد بحرانی</span>
+</div>
+</div>
+</div>
+<!-- Level 2 Attempts (Hidden toggle for brevity) -->
+<div class="hidden overflow-x-auto">
+<table class="w-full text-right font-body-sm text-body-sm">
+<thead class="bg-surface-container text-text-secondary font-label-md text-label-md">
+<tr>
+<th class="py-space-sm px-space-md">داوطلب</th>
+<th class="py-space-sm px-space-md">تاریخ و زمان اتمام</th>
+<th class="py-space-sm px-space-md text-center">نمره کسب‌شده</th>
+<th class="py-space-sm px-space-md text-center">وضعیت آزمون</th>
+<th class="py-space-sm px-space-md text-center">رخدادهای سیستمی</th>
+<th class="py-space-sm px-space-md text-center">وضعیت ضبط ویدیو</th>
+<th class="py-space-sm px-space-md text-left">عملیات</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface">
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center font-bold text-text-primary text-label-sm">
+                      ن‌ر
+                    </div>
+<div>
+<span class="font-title-md text-title-md text-text-primary block font-medium">نیلوفر رضایی</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه: ATT-77312</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-text-secondary">۱۴۰۳/۰۸/۲۲ - ساعت ۱۲:۱۵</td>
+<td class="py-space-md px-space-md text-center font-bold text-info">۷۸ / ۱۰۰</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-success-bg text-success">تکمیل‌شده</span>
+</td>
+<td class="py-space-md px-space-md text-center text-text-muted">۰ رخداد</td>
+<td class="py-space-md px-space-md text-center text-text-secondary">ضبط کامل</td>
+<td class="py-space-md px-space-md text-left">
+<button class="px-space-md py-1.5 rounded-lg bg-surface hover:bg-primary-light hover:text-primary text-text-primary font-label-sm text-label-sm shadow-sm">مشاهده گزارش جامع</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Template 3: Data & BI Specialist -->
+<div class="bg-surface-card rounded-xl shadow-sm overflow-hidden">
+<div class="p-space-md bg-surface flex flex-wrap items-center justify-between gap-space-md cursor-pointer hover:bg-surface-container transition-colors" onclick="this.nextElementSibling.classList.toggle('hidden'); this.querySelector('.toggle-icon').classList.toggle('rotate-180')">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-text-secondary transition-transform duration-200 toggle-icon">expand_more</span>
+<div class="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-tertiary font-bold">
+<span class="material-symbols-outlined">analytics</span>
+</div>
+<div>
+<div class="flex items-center gap-space-sm">
+<h3 class="font-title-md text-title-md text-text-primary font-bold">آزمون کارشناس داده، هوش تجاری و تحلیل SQL</h3>
+<span class="bg-surface-card px-2 py-0.5 rounded font-label-sm text-label-sm text-text-muted shadow-sm">کد قالب: EXP-BI-103</span>
+</div>
+<span class="font-body-sm text-body-sm text-text-muted">۱۶ تلاش ثبت‌شده • میانگین نمره: ۷۱.۰/۱۰۰</span>
+</div>
+</div>
+<div class="flex items-center gap-space-lg text-label-md text-text-secondary">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-success"></span>
+<span>۱۲ موفق</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-warning"></span>
+<span>۳ در حال آزمون</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-error"></span>
+<span>۱ رخداد قطع مدیا</span>
+</div>
+</div>
+</div>
+<!-- Level 2 Attempts (Hidden toggle for brevity) -->
+<div class="hidden overflow-x-auto">
+<table class="w-full text-right font-body-sm text-body-sm">
+<thead class="bg-surface-container text-text-secondary font-label-md text-label-md">
+<tr>
+<th class="py-space-sm px-space-md">داوطلب</th>
+<th class="py-space-sm px-space-md">تاریخ و زمان اتمام</th>
+<th class="py-space-sm px-space-md text-center">نمره کسب‌شده</th>
+<th class="py-space-sm px-space-md text-center">وضعیت آزمون</th>
+<th class="py-space-sm px-space-md text-center">رخدادهای سیستمی</th>
+<th class="py-space-sm px-space-md text-center">وضعیت ضبط ویدیو</th>
+<th class="py-space-sm px-space-md text-left">عملیات</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface">
+<tr class="hover:bg-surface-container-low transition-colors">
+<td class="py-space-md px-space-md">
+<div class="flex items-center gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center font-bold text-text-primary text-label-sm">
+                      م‌ک
+                    </div>
+<div>
+<span class="font-title-md text-title-md text-text-primary block font-medium">مهسا کیانی</span>
+<span class="font-label-sm text-label-sm text-text-muted">شناسه: ATT-90321</span>
+</div>
+</div>
+</td>
+<td class="py-space-md px-space-md text-text-secondary">۱۴۰۳/۰۸/۲۱ - ساعت ۰۹:۳۰</td>
+<td class="py-space-md px-space-md text-center font-bold text-success">۸۸ / ۱۰۰</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-success-bg text-success">تکمیل‌شده</span>
+</td>
+<td class="py-space-md px-space-md text-center text-text-muted">۰ رخداد</td>
+<td class="py-space-md px-space-md text-center text-text-secondary">ضبط کامل</td>
+<td class="py-space-md px-space-md text-left">
+<button class="px-space-md py-1.5 rounded-lg bg-surface hover:bg-primary-light hover:text-primary text-text-primary font-label-sm text-label-sm shadow-sm">مشاهده گزارش جامع</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</div>
+<!-- Interactive JavaScript logic for LLM simulation -->
+<script>
+    window.sendLlmQuery = function() {
+      const input = document.getElementById('llm-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const chat = document.getElementById('chat-stream');
+
+      // Append User message
+      const userBubble = document.createElement('div');
+      userBubble.className = 'flex items-start gap-space-sm max-w-2xl self-start';
+      userBubble.innerHTML = `
+        <div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary shrink-0 font-label-sm font-bold shadow-sm">HR</div>
+        <div class="bg-surface p-space-md rounded-2xl rounded-tr-none text-text-primary shadow-sm">
+          <span class="font-label-sm text-label-sm text-text-muted block mb-1">مسئول ارزیابی منابع انسانی • هم‌اکنون</span>
+          <p class="font-body-md text-body-md">${text}</p>
+        </div>
+      `;
+      chat.appendChild(userBubble);
+      input.value = '';
+
+      // Check if out of scope (hiring / interview / recommendation)
+      const isOutOfScope = text.includes('استخدام') || text.includes('تایید') || text.includes('صلاحیت') || text.includes('پیشنهاد');
+
+      setTimeout(() => {
+        const botBubble = document.createElement('div');
+        botBubble.className = 'flex items-start gap-space-sm max-w-3xl self-end flex-row-reverse';
+
+        if (isOutOfScope) {
+          botBubble.innerHTML = `
+            <div class="w-8 h-8 rounded-full bg-text-secondary text-surface-card flex items-center justify-center shrink-0 shadow-sm">
+              <span class="material-symbols-outlined text-[18px]">verified_user</span>
+            </div>
+            <div class="bg-surface-container-low p-space-md rounded-2xl rounded-tl-none text-text-primary shadow-sm space-y-2">
+              <div class="flex items-center justify-between gap-space-md">
+                <span class="font-label-sm text-label-sm text-error font-bold flex items-center gap-1">
+                  <span class="material-symbols-outlined text-[15px]">block</span>
+                  پاسخ خارج از حدود مجاز مدل
+                </span>
+                <span class="font-label-sm text-label-sm text-text-muted">مبتنی بر حاکمیت داده اکالا</span>
+              </div>
+              <p class="font-body-md text-body-md text-text-secondary leading-relaxed">
+                <strong>خارج از گزارش‌های پشتیبانی‌شده:</strong> این دستیار صرفاً داده‌های آماری و ریاضی قطعی را ارائه می‌دهد و صلاحیت‌سنجی یا پیشنهاد استخدامی ارائه نمی‌کند.
+              </p>
+            </div>
+          `;
+        } else {
+          botBubble.innerHTML = `
+            <div class="w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 shadow-sm">
+              <span class="material-symbols-outlined text-[18px]">smart_toy</span>
+            </div>
+            <div class="bg-primary-light/40 p-space-md rounded-2xl rounded-tl-none text-text-primary shadow-sm space-y-2">
+              <div class="flex items-center justify-between gap-space-md">
+                <span class="font-label-sm text-label-sm text-primary font-bold">دستیار محاسباتی اکالا • برخط</span>
+                <span class="font-label-sm text-label-sm text-text-muted bg-surface-card px-2 py-0.5 rounded shadow-sm">تطبیق محاسباتی بک‌اند</span>
+              </div>
+              <p class="font-body-md text-body-md text-text-secondary">
+                داده‌های قطعی مربوط به پرسش «${text}»:
+              </p>
+              <ul class="font-body-md text-body-md text-text-primary space-y-1 pr-2">
+                <li>• کل تلاش‌های مطابق سناریو: ۱۲۴ مورد در ۳ الگوی ارزیابی فعال.</li>
+                <li>• بیشترین انحراف معیار ثبت‌شده: ۱۲.۳ درصد در آزمون QA.</li>
+                <li>• وضعیت ضبط ویدیو: ۱۲۲ نشست کامل، ۲ نشست با وقفه موقت.</li>
+              </ul>
+            </div>
+          `;
+        }
+        chat.appendChild(botBubble);
+        chat.scrollTop = chat.scrollHeight;
+      }, 500);
+
+      chat.scrollTop = chat.scrollHeight;
+    };
+
+    // Chip Click Listener
+    document.querySelectorAll('.faq-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById('llm-input');
+        input.value = btn.getAttribute('data-prompt');
+        window.sendLlmQuery();
+      });
+    });
+  </script>
+</div></main></div></body></html>

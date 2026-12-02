@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="fa"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_standard" name="shell-type"/><title>پنل مدیریت ارزیابی افق کوروش (اکالا)</title><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "inverse-primary": "#ffb3b0", "secondary-fixed-dim": "#c8c6c5", "warning": "#F59E0B", "primary": "#bb0025", "surface-container-high": "#e8e7f1", "on-tertiary-fixed-variant": "#004e5a", "on-primary-container": "#fffbff", "inverse-surface": "#2f3038", "on-tertiary": "#ffffff", "border-light": "#F1F1F4", "warning-bg": "#FFFBEB", "on-primary-fixed-variant": "#93001b", "info-bg": "#EFF6FF", "secondary-fixed": "#e5e2e1", "primary-fixed": "#ffdad8", "on-error": "#ffffff", "text-secondary": "#3D3D3D", "surface-variant": "#e3e1ec", "surface": "#F5F5F5", "success": "#10B981", "tertiary": "#006574", "inverse-on-surface": "#f1effa", "surface-container-highest": "#e3e1ec", "surface-container-lowest": "#ffffff", "surface-tint": "#bf0026", "on-primary": "#ffffff", "on-background": "#1a1b22", "primary-container": "#e80732", "background": "#fbf8ff", "border": "#E4E4E7", "error-container": "#ffdad6", "surface-dim": "dad9e3", "tertiary-fixed-dim": "#73d4e9", "primary-hover": "#D0102E", "outline-variant": "#e8bcba", "primary-fixed-dim": "#ffb3b0", "success-bg": "#ECFDF5", "surface-container": "#eeedf7", "on-secondary": "#ffffff", "on-secondary-container": "#636262", "info": "#3B82F6", "outline": "#936e6c", "text-primary": "#1E1E1E", "on-tertiary-container": "#f8fdff", "on-secondary-fixed-variant": "#474746", "on-surface-variant": "#5e3f3e", "surface-bright": "#fbf8ff", "text-muted": "#71717A", "on-secondary-fixed": "#1b1b1c", "tertiary-fixed": "#a4eeff", "error": "#ba1a1a", "on-tertiary-fixed": "#001f25", "on-error-container": "#93000a", "secondary-container": "#e2dfde", "surface-card": "#FFFFFF", "tertiary-container": "#008093", "on-primary-fixed": "#410006", "surface-container-low": "#f4f2fd", "on-surface": "#1a1b22", "primary-light": "#FFF0F2", "secondary": "#5f5e5e" }, "borderRadius": { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" }, "spacing": { "space-xs": "0.25rem", "space-md": "1rem", "space-xl": "2rem", "space-sm": "0.5rem", "space-lg": "1.5rem", "gutter": "1.25rem", "margin": "1.5rem" }, "fontFamily": { "headline-xl": [ "Plus Jakarta Sans" ], "headline-lg": [ "Plus Jakarta Sans" ], "body-md": [ "Plus Jakarta Sans" ], "body-lg": [ "Plus Jakarta Sans" ], "label-md": [ "Plus Jakarta Sans" ], "title-md": [ "Plus Jakarta Sans" ], "label-sm": [ "Plus Jakarta Sans" ], "headline-md": [ "Plus Jakarta Sans" ], "body-sm": [ "Plus Jakarta Sans" ] }, "fontSize": { "headline-xl": [ "32px", { "lineHeight": "44px", "fontWeight": "700" } ], "headline-lg": [ "24px", { "lineHeight": "34px", "fontWeight": "700" } ], "body-md": [ "14px", { "lineHeight": "22px", "fontWeight": "400" } ], "body-lg": [ "15px", { "lineHeight": "24px", "fontWeight": "400" } ], "label-md": [ "13px", { "lineHeight": "18px", "fontWeight": "600" } ], "title-md": [ "16px", { "lineHeight": "24px", "fontWeight": "600" } ], "label-sm": [ "11px", { "lineHeight": "16px", "fontWeight": "500" } ], "headline-md": [ "20px", { "lineHeight": "28px", "fontWeight": "600" } ], "body-sm": [ "13px", { "lineHeight": "20px", "fontWeight": "400" } ] } } } };</script></head><body class="bg-surface text-on-surface font-body-md text-body-md antialiased min-h-screen"><header class="fixed top-0 left-0 right-0 z-50 bg-surface-card border-b border-border shadow-[0_1px_3px_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.02)]"><div class="h-16 w-full px-margin flex items-center justify-between"><div class="flex items-center gap-space-lg"><div class="flex items-center gap-space-sm"><div class="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shadow-sm"><span class="material-symbols-outlined text-on-primary text-[22px]">local_shipping</span></div><div class="flex flex-col"><div class="flex items-center gap-space-xs"><span class="font-headline-md text-headline-md font-bold text-primary tracking-tight">اکالا</span><span class="font-title-md text-title-md font-semibold text-text-primary">| مدیریت ارزیابی</span></div><span class="font-label-sm text-label-sm text-text-muted">سامانه سنجش و عملکرد منابع انسانی</span></div></div><nav class="hidden lg:flex items-center gap-space-sm pr-space-md border-r border-border" data-active-classes="text-primary bg-primary-light font-bold rounded-lg"><a aria-current="page" class="px-space-md py-space-xs transition-colors text-primary bg-primary-light font-bold rounded-lg" data-path="assessment-management" href="#">داشبورد ارزیابی</a><a class="px-space-md py-space-xs font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-colors rounded-lg" data-path="assessors-list" href="#">ارزیابان</a><a class="px-space-md py-space-xs font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-colors rounded-lg" data-path="criteria-settings" href="#">شاخص‌ها و فرم‌ها</a><a class="px-space-md py-space-xs font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-colors rounded-lg" data-path="performance-reports" href="#">گزارش‌های عملکرد</a></nav></div><div class="flex items-center gap-space-md"><div class="hidden sm:flex items-center gap-space-sm pl-space-md border-l border-border"><div class="flex flex-col text-left"><span class="font-label-md text-label-md font-semibold text-text-primary text-right">سارا حسینی</span><span class="font-label-sm text-label-sm text-text-muted text-right">مدیر ارشد منابع انسانی</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div><a class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg border border-border bg-surface-card hover:bg-surface text-text-primary transition-all shadow-[0_1px_2px_rgba(0,0,0,0.02)] font-label-md text-label-md" data-path="landing-home" href="#"><span class="material-symbols-outlined text-[18px] text-text-secondary">arrow_forward</span><span>بازگشت به صفحه اصلی</span></a></div></div></header><main class="w-full pt-16 bg-surface min-h-[calc(100vh-4rem)]"><div class="flex flex-col w-full">
+<!-- Top Command & Hero Banner Section -->
+<div class="w-full bg-surface-card shadow-sm px-margin py-space-lg mb-space-lg">
+<div class="max-w-[1400px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-space-md">
+<!-- Title & Subtitle with Brand Indicator -->
+<div class="flex items-center gap-space-md">
+<div class="w-1.5 h-12 bg-primary rounded-full hidden sm:block"></div>
+<div>
+<div class="flex items-center gap-space-xs">
+<h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">بخش راهبری و مدیریت سیستم</h1>
+<span class="bg-primary-light text-primary font-label-sm text-label-sm px-space-xs py-0.5 rounded-full font-bold">سطح HRManagement</span>
+</div>
+<p class="font-body-md text-body-md text-text-muted mt-0.5">پایش و کنترل دسترسی‌های ادمین و ایجاد کارشناسان منابع انسانی در پایگاه داده اکالا</p>
+</div>
+</div>
+<!-- Quick Context Bar -->
+<div class="flex items-center gap-space-md bg-surface px-space-md py-space-xs rounded-xl shadow-inner">
+<div class="flex items-center gap-space-xs text-text-secondary">
+<span class="material-symbols-outlined text-[18px] text-tertiary">security</span>
+<span class="font-label-sm text-label-sm">دسترسی ریشه و امن</span>
+</div>
+<div class="w-px h-4 bg-border"></div>
+<div class="flex items-center gap-space-xs text-text-secondary">
+<span class="material-symbols-outlined text-[18px] text-success">verified_user</span>
+<span class="font-label-sm text-label-sm">تأییدیه دو مرحله‌ای فعال</span>
+</div>
+</div>
+</div>
+<!-- Interactive Navigation Tabs -->
+<div class="max-w-[1400px] mx-auto mt-space-lg flex items-center gap-space-md">
+<button class="flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all shadow-sm bg-primary text-on-primary" id="tab-btn-admins" onclick="switchTab('admins')">
+<span class="material-symbols-outlined text-[20px]">admin_panel_settings</span>
+<span>مدیریت ادمین</span>
+<span class="bg-surface-card/20 text-on-primary font-label-sm text-label-sm px-space-xs py-0.5 rounded-full" id="badge-admins">۲۴ حساب فعال</span>
+</button>
+<button class="flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all bg-surface-card text-text-secondary hover:text-text-primary hover:bg-surface" id="tab-btn-create" onclick="switchTab('create')">
+<span class="material-symbols-outlined text-[20px]">person_add</span>
+<span>تعریف HR</span>
+<span class="bg-warning-bg text-warning font-label-sm text-label-sm px-space-xs py-0.5 rounded-full">عضو جدید</span>
+</button>
+</div>
+</div>
+<!-- Main Viewport Workspace -->
+<div class="max-w-[1400px] w-full mx-auto px-margin pb-space-xl">
+<!-- TAB 1: Admin Management -->
+<div class="flex flex-col gap-space-lg" id="view-admins">
+<!-- Filter, Search & Sorting Controls Bar -->
+<div class="bg-surface-card rounded-xl p-space-md shadow-sm flex flex-col md:flex-row items-center justify-between gap-space-md">
+<!-- Live Search Field -->
+<div class="relative w-full md:w-96">
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[20px]">search</span>
+<input class="w-full h-10 pr-10 pl-space-md rounded-lg bg-surface text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-text-muted" id="searchInput" oninput="handleSearch(this.value)" placeholder="جستجو بر اساس نام یا نام خانوادگی..." type="text"/>
+</div>
+<!-- Sort Select & Total Metric -->
+<div class="flex items-center justify-between md:justify-end w-full md:w-auto gap-space-lg">
+<div class="flex items-center gap-space-sm">
+<span class="font-label-sm text-label-sm text-text-muted">مرتب‌سازی:</span>
+<div class="relative">
+<select class="h-10 pr-space-md pl-8 rounded-lg bg-surface font-label-md text-label-md text-text-primary appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20" id="sortSelect" onchange="handleSort(this.value)">
+<option value="newest">جدیدترین حساب‌ها (پیش‌فرض)</option>
+<option value="name-asc">نام (الف - ی)</option>
+<option value="name-desc">نام (ی - الف)</option>
+</select>
+<span class="material-symbols-outlined absolute left-2 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[18px]">expand_more</span>
+</div>
+</div>
+<div class="h-6 w-px bg-border-light hidden sm:block"></div>
+<div class="flex items-center gap-space-xs font-label-md text-label-md text-text-secondary bg-surface px-space-md py-space-xs rounded-lg">
+<span class="material-symbols-outlined text-[18px] text-primary">groups</span>
+<span>مجموع:</span>
+<span class="font-bold text-text-primary">۲۴ حساب HR</span>
+</div>
+</div>
+</div>
+<!-- Data Table Card -->
+<div class="bg-surface-card rounded-xl shadow-sm overflow-hidden">
+<div class="overflow-x-auto">
+<table class="w-full text-right border-collapse">
+<thead>
+<tr class="bg-surface text-text-secondary font-label-md text-label-md">
+<th class="py-space-md px-space-lg w-20 text-center">تصویر</th>
+<th class="py-space-md px-space-md">نام</th>
+<th class="py-space-md px-space-md">نام خانوادگی</th>
+<th class="py-space-md px-space-md">سمت شغلی</th>
+<th class="py-space-md px-space-md text-center">وضعیت دسترسی ادمین (HRAdmin)</th>
+<th class="py-space-md px-space-lg text-left">عملیات تخصیص یا سلب دسترسی</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-border-light font-body-md text-body-md text-text-primary" id="adminTableBody">
+<!-- Row 1: Sara Hosseini (Immutable Root Admin) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="سارا" data-lastname="حسینی">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-primary-light flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Professional corporate headshot of Sara Hosseini, a high-level Iranian woman HR executive with modern hijab, confident expression, studio soft lighting with subtle neutral corporate background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAAed1RaorEKWlxavvKPPfNUuZ6NaZfFabirlI7tGFc485VT5PaoAfRPfzhezl4wN8uGwxyQFP7ip89-u2ciWr3pHDF9FOPCVUPdpR7hbX9DVm4pGfk_6pYcyM_3NEa04yrS2t2WCFqKSAK4G5ZfeY5VioKgUI3UiF8JaR_D2AIZ-lWNkuq6ZIMtN1Wc9HJGz7DaZzyJzpno6RnwCG70illc3ISfmOskkEp3uavG-M"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">سارا</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">حسینی</td>
+<td class="py-space-md px-space-md text-text-secondary">مدیر ارشد منابع انسانی</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-tertiary-container/10 text-tertiary px-space-md py-1 rounded-full font-label-sm text-label-sm font-semibold">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+                    مدیر ارشد سامانه (پیش‌فرض)
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<div class="inline-flex items-center gap-space-xs text-text-muted bg-surface px-space-md py-1.5 rounded-lg cursor-not-allowed select-none" title="بر اساس قانون، دسترسی مدیر ارشد غیرقابل تغییر است">
+<span class="material-symbols-outlined text-[16px]">lock</span>
+<span class="font-label-sm text-label-sm">دسترسی سیستم غیرقابل تغییر است</span>
+</div>
+</td>
+</tr>
+<!-- Row 2: Alireza Sharifi (Active Admin) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="علیرضا" data-lastname="شریفی">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-surface-container flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Corporate headshot of Alireza Sharifi, a professional Iranian HR specialist in formal navy suit, neat grooming, warm friendly smile, neutral corporate office background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBPzlMAUO_8dGvLOZ9BOfFcQVFrY4O_8Jjn06tn0FR7r_aE0u6PANvw4cjt_zgev1Hh4a-Av3f69eEoW7DdEwtWv0TbN7iS4cUmLVUMv966bIOhFejj6r7wLXmbcXXamOrSQIem5bOSHt2Z5ARrdG6riGchxVvLqP7RVO-vR2rRkvhqSNmi92FtlgflWnkyDfikG1VkgO26s0bvXq0PMBNQ_pgjLR50SiM98SYIt4g"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">علیرضا</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">شریفی</td>
+<td class="py-space-md px-space-md text-text-secondary">کارشناس ارشد جذب و ارزیابی</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-success-bg text-success px-space-md py-1 rounded-full font-label-sm text-label-sm font-semibold">
+<span class="w-2 h-2 rounded-full bg-success"></span>
+                    ادمین فعال (HRAdmin)
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<button class="px-space-md py-1.5 rounded-lg font-label-md text-label-md text-text-secondary hover:text-error hover:bg-error-container/20 transition-all inline-flex items-center gap-space-xs shadow-xs" onclick="openConfirmModal('revoke', 'علیرضا شریفی', 'کارشناس ارشد جذب و ارزیابی')">
+<span class="material-symbols-outlined text-[18px]">person_remove</span>
+<span>سلب دسترسی ادمین</span>
+</button>
+</td>
+</tr>
+<!-- Row 3: Maryam Sadeghi (Standard HR) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="مریم" data-lastname="صادقی">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-surface-container flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Portrait photo of Maryam Sadeghi, an Iranian female talent assessor with professional modest attire, intelligent focused look, modern tech office ambient lighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuANNhbMs22vjuEnkvsdjC0-29rJDYrBDTiQm0pz10H0ieYvpA41pmRDDomS1lfBxqtfFHE8INvpVJpqXAybsxlsAdgL44Ohc7zIYLHPsdW3PrxIcMGFmZ407T_350x7ZMmhO4W-Y8-wt8Xni4lHigQC3PNj659U4avPSJ19de1v1Tzeqcm7wewKkxU1y1OKL79sEqDHrbcqyyXAoxfnsi1M-y1XJPNk5ts9MlOV6PY"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">مریم</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">صادقی</td>
+<td class="py-space-md px-space-md text-text-secondary">کارشناس سنجش شایستگی</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-surface text-text-muted px-space-md py-1 rounded-full font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+                    کاربر عادی HR
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<button class="px-space-md py-1.5 rounded-lg font-label-md text-label-md bg-primary hover:bg-primary-hover text-on-primary transition-all inline-flex items-center gap-space-xs shadow-xs" onclick="openConfirmModal('grant', 'مریم صادقی', 'کارشناس سنجش شایستگی')">
+<span class="material-symbols-outlined text-[18px]">security</span>
+<span>اعطای دسترسی ادمین</span>
+</button>
+</td>
+</tr>
+<!-- Row 4: Kamran Parsa (Active Admin) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="کامران" data-lastname="پارسا">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-surface-container flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Professional profile image of Kamran Parsa, Iranian male HR coordinator with glasses and professional collar shirt, bright contemporary business setting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCJyXPW2Ie2_xRKi5_GvJxMgVT1EpltUxAIpOUylMSIrll-3q4V-New79Gegk8UaAfv8_sumCZVSX_eU8Ejpdmm7tTRXfA0CMw7t6Uj-c0w7uhaUZrz5k2uMG7uYnSMr6veD515OZkfQ5M_K45J8Yy_iPesTL2VUDfYHqM2ST1nWKZfOJSZwEJN5o3aqGwaLYy7nDGXqTOc78Ii0KYBsC6mYa-tAWKQTw2FwA3s6-U"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">کامران</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">پارسا</td>
+<td class="py-space-md px-space-md text-text-secondary">مسئول هماهنگی آزمون‌ها</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-success-bg text-success px-space-md py-1 rounded-full font-label-sm text-label-sm font-semibold">
+<span class="w-2 h-2 rounded-full bg-success"></span>
+                    ادمین فعال (HRAdmin)
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<button class="px-space-md py-1.5 rounded-lg font-label-md text-label-md text-text-secondary hover:text-error hover:bg-error-container/20 transition-all inline-flex items-center gap-space-xs shadow-xs" onclick="openConfirmModal('revoke', 'کامران پارسا', 'مسئول هماهنگی آزمون‌ها')">
+<span class="material-symbols-outlined text-[18px]">person_remove</span>
+<span>سلب دسترسی ادمین</span>
+</button>
+</td>
+</tr>
+<!-- Row 5: Niloofar Afshar (Standard HR) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="نیلوفر" data-lastname="افشار">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-surface-container flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Corporate headshot portrait of Niloofar Afshar, young Iranian female technical interviewer, professional modern headscarf, bright friendly expression" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBsv1rsPaMZrCym0LHIpKBLCD8JnJ_hM6r5hNsg7DGQsPRmjF0gV2m5fGRre134-JGA0MuKjMBH13HNW3bOYVq4ZxgIqOYcjCA84ZlNhqdYEwOZ2cwqYqXIbMm4Q15wauqmgAvZr3LbwLFI-XRvDE_Xyjs23wVFvaHhMFjnxuCuauP3FuPahjvPqeE2tOinC6y5h_I0mUKjqclSbBdZvsZSWeIopZbvilV8sFicUmY"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">نیلوفر</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">افشار</td>
+<td class="py-space-md px-space-md text-text-secondary">کارشناس مصاحبه‌های فنی</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-surface text-text-muted px-space-md py-1 rounded-full font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+                    کاربر عادی HR
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<button class="px-space-md py-1.5 rounded-lg font-label-md text-label-md bg-primary hover:bg-primary-hover text-on-primary transition-all inline-flex items-center gap-space-xs shadow-xs" onclick="openConfirmModal('grant', 'نیلوفر افشار', 'کارشناس مصاحبه‌های فنی')">
+<span class="material-symbols-outlined text-[18px]">security</span>
+<span>اعطای دسترسی ادمین</span>
+</button>
+</td>
+</tr>
+<!-- Row 6: Behrooz Yousefi (Standard HR) -->
+<tr class="hover:bg-surface/50 transition-colors" data-firstname="بهروز" data-lastname="یوسفی">
+<td class="py-space-md px-space-lg text-center">
+<div class="w-10 h-10 rounded-full mx-auto overflow-hidden bg-surface-container flex items-center justify-center shadow-xs">
+<img class="w-full h-full object-cover" data-alt="Executive portrait photo of Behrooz Yousefi, Iranian HR evaluation officer, mature professional appearance, clean corporate look in gray jacket" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCu9c9W61zGHVPlfpFr09yrMZzlAzC9qnFElPvh42aCudz_ghGKdaitqZcVHqwjwFfsCnz0Bg3abjTj1GZaywVLPb67APSfAVAT2hvZ3oYacE8-Be274S46PZavVfsDYabL6tx21EI37e65khiZT3UwdcCwfXTXow509El_3JfbagoUf6pipVgeQ8uKyp8YZ52uPM8Y9XgQoAAQ4Mo0xpJ_zMjQf_GIOxxh92TaW9Q"/>
+</div>
+</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">بهروز</td>
+<td class="py-space-md px-space-md font-semibold text-text-primary">یوسفی</td>
+<td class="py-space-md px-space-md text-text-secondary">کارشناس ارزیابی سازمانی</td>
+<td class="py-space-md px-space-md text-center">
+<span class="inline-flex items-center gap-space-xs bg-surface text-text-muted px-space-md py-1 rounded-full font-label-sm text-label-sm">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+                    کاربر عادی HR
+                  </span>
+</td>
+<td class="py-space-md px-space-lg text-left">
+<button class="px-space-md py-1.5 rounded-lg font-label-md text-label-md bg-primary hover:bg-primary-hover text-on-primary transition-all inline-flex items-center gap-space-xs shadow-xs" onclick="openConfirmModal('grant', 'بهروز یوسفی', 'کارشناس ارزیابی سازمانی')">
+<span class="material-symbols-outlined text-[18px]">security</span>
+<span>اعطای دسترسی ادمین</span>
+</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Pagination Section (Standard Persian 20 records/page) -->
+<div class="px-space-lg py-space-md bg-surface flex flex-col sm:flex-row items-center justify-between gap-space-md">
+<div class="flex items-center gap-space-sm font-label-sm text-label-sm text-text-muted">
+<span>نمایش ۱ تا ۶ از مجموع ۲۴ رکورد</span>
+<span class="text-text-secondary font-semibold">(۲۰ رکورد در هر صفحه)</span>
+</div>
+<div class="flex items-center gap-space-sm">
+<button class="w-9 h-9 flex items-center justify-center rounded-lg bg-surface-card text-text-muted hover:text-text-primary shadow-xs transition-colors cursor-pointer" title="صفحه قبلی">
+<span class="material-symbols-outlined text-[18px]">chevron_right</span>
+</button>
+<div class="px-space-md py-1 bg-surface-card rounded-lg font-label-md text-label-md font-semibold text-text-primary shadow-xs">
+              صفحه ۱ از ۲
+            </div>
+<button class="w-9 h-9 flex items-center justify-center rounded-lg bg-surface-card text-text-muted hover:text-text-primary shadow-xs transition-colors cursor-pointer" title="صفحه بعدی">
+<span class="material-symbols-outlined text-[18px]">chevron_left</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- TAB 2: Define HR (Form Panel) -->
+<div class="hidden flex-col items-center" id="view-create">
+<div class="w-full max-w-2xl bg-surface-card rounded-2xl p-space-xl shadow-md">
+<!-- Form Header -->
+<div class="flex items-start justify-between pb-space-lg mb-space-lg bg-surface/50 p-space-md rounded-xl">
+<div class="flex items-center gap-space-md">
+<div class="w-12 h-12 rounded-xl bg-primary-light text-primary flex items-center justify-center shadow-xs">
+<span class="material-symbols-outlined text-[28px]">badge</span>
+</div>
+<div>
+<h2 class="font-headline-md text-headline-md text-text-primary font-bold">ثبت و ایجاد حساب کاربری HR جدید</h2>
+<p class="font-body-sm text-body-sm text-text-muted mt-0.5">اطلاعات هویتی و اعتبار ورود کارشناس منابع انسانی را با دقت تکمیل فرمایید</p>
+</div>
+</div>
+<span class="bg-surface text-text-secondary font-label-sm text-label-sm px-space-sm py-1 rounded-lg">فرم رسمی اکالا</span>
+</div>
+<!-- Success Toast Notification (Hidden by default) -->
+<div class="hidden mb-space-lg p-space-md bg-success-bg text-success rounded-xl flex items-center justify-between" id="createSuccessBanner">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[22px]">check_circle</span>
+<span class="font-label-md text-label-md font-semibold">حساب کاربری جدید با موفقیت ایجاد و فعال شد.</span>
+</div>
+<button class="text-success hover:opacity-75" onclick="dismissSuccessBanner()">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Authorized Form Fields Only -->
+<form class="space-y-space-md" id="newHrForm" onsubmit="handleCreateHR(event)">
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<!-- 1. First Name -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label-md text-label-md text-text-primary font-semibold" for="hr_first_name">نام <span class="text-primary">*</span></label>
+<input class="w-full h-11 px-space-md rounded-lg bg-surface text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-text-muted" id="hr_first_name" placeholder="مثال: احسان" required="" type="text"/>
+</div>
+<!-- 2. Last Name -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label-md text-label-md text-text-primary font-semibold" for="hr_last_name">نام خانوادگی <span class="text-primary">*</span></label>
+<input class="w-full h-11 px-space-md rounded-lg bg-surface text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-text-muted" id="hr_last_name" placeholder="مثال: مهرابی" required="" type="text"/>
+</div>
+</div>
+<!-- 3. Unique Username -->
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center justify-between">
+<label class="font-label-md text-label-md text-text-primary font-semibold" for="hr_username">نام کاربری منحصربه‌فرد <span class="text-primary">*</span></label>
+<span class="font-label-sm text-label-sm text-text-muted">حروف و اعداد انگلیسی</span>
+</div>
+<div class="relative">
+<input class="w-full h-11 pl-space-md pr-10 rounded-lg bg-surface text-text-primary font-body-md text-body-md text-left focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-text-muted" dir="ltr" id="hr_username" placeholder="e.mehrabi" required="" type="text"/>
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">alternate_email</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[14px] text-tertiary">info</span>
+<span>نام کاربری باید در کل سیستم یکتا باشد و برای ورود به پرتال ارزیابی استفاده می‌شود.</span>
+</p>
+</div>
+<!-- 4. Initial Password -->
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center justify-between">
+<label class="font-label-md text-label-md text-text-primary font-semibold" for="hr_password">تعیین رمز عبور اولیه <span class="text-primary">*</span></label>
+<button class="text-primary font-label-sm text-label-sm hover:underline" onclick="generateRandomPass()" type="button">پیشنهاد رمز امن</button>
+</div>
+<div class="relative">
+<input class="w-full h-11 pl-space-md pr-10 rounded-lg bg-surface text-text-primary font-body-md text-body-md text-left focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-text-muted" dir="ltr" id="hr_password" placeholder="حداقل ۸ کاراکتر ترکیبی" required="" type="text"/>
+<span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">key</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">رمز عبور پس از نخستین ورود توسط کاربر اجباراً تغییر خواهد کرد.</p>
+</div>
+<!-- Submit Buttons -->
+<div class="pt-space-lg flex items-center justify-end gap-space-md">
+<button class="px-space-lg py-space-sm rounded-lg font-label-md text-label-md text-text-secondary hover:bg-surface transition-all" type="reset">
+              پاک‌سازی فرم
+            </button>
+<button class="px-space-xl py-space-sm bg-primary hover:bg-primary-hover text-on-primary rounded-lg font-title-md text-title-md font-semibold shadow-md transition-all flex items-center gap-space-sm" type="submit">
+<span class="material-symbols-outlined text-[20px]">person_add</span>
+<span>ایجاد حساب HR</span>
+</button>
+</div>
+</form>
+</div>
+</div>
+</div>
+<!-- Smart Confirmation Modal (Grant / Revoke Admin Privileges) -->
+<div class="fixed inset-0 z-50 hidden items-center justify-center p-space-md bg-inverse-surface/40 backdrop-blur-xs" id="confirmModal">
+<div class="w-full max-w-md bg-surface-card rounded-2xl shadow-xl overflow-hidden p-space-xl animate-in fade-in zoom-in duration-150">
+<!-- Modal Dynamic Icon -->
+<div class="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-space-md" id="modalIconContainer">
+<span class="material-symbols-outlined text-[32px]" id="modalIcon"></span>
+</div>
+<!-- Modal Texts -->
+<h3 class="font-headline-md text-headline-md font-bold text-text-primary text-center" id="modalTitle"></h3>
+<p class="font-body-md text-body-md text-text-secondary text-center mt-space-xs leading-relaxed" id="modalDesc"></p>
+<div class="mt-space-md p-space-sm bg-surface rounded-xl text-center">
+<span class="font-label-sm text-label-sm text-text-muted block">نام پرسنل:</span>
+<span class="font-title-md text-title-md text-text-primary font-bold" id="modalTargetName"></span>
+<span class="font-label-sm text-label-sm text-text-muted block mt-0.5" id="modalTargetRole"></span>
+</div>
+<div class="mt-space-lg flex items-center justify-center gap-space-md">
+<button class="flex-1 py-space-sm px-space-md rounded-lg bg-surface hover:bg-surface-variant font-label-md text-label-md text-text-secondary transition-colors" onclick="closeConfirmModal()">
+          انصراف
+        </button>
+<button class="flex-1 py-space-sm px-space-md rounded-lg font-label-md text-label-md text-on-primary transition-all shadow-md font-semibold" id="modalConfirmBtn" onclick="executeAction()">
+          تأیید و اعمال
+        </button>
+</div>
+</div>
+</div>
+</div>
+<script>
+  let currentAction = null;
+  let targetUser = null;
+
+  function switchTab(tab) {
+    const viewAdmins = document.getElementById('view-admins');
+    const viewCreate = document.getElementById('view-create');
+    const btnAdmins = document.getElementById('tab-btn-admins');
+    const btnCreate = document.getElementById('tab-btn-create');
+
+    if (tab === 'admins') {
+      viewAdmins.classList.remove('hidden');
+      viewCreate.classList.add('hidden');
+      
+      btnAdmins.className = 'flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all shadow-sm bg-primary text-on-primary';
+      btnCreate.className = 'flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all bg-surface-card text-text-secondary hover:text-text-primary hover:bg-surface';
+    } else {
+      viewAdmins.classList.add('hidden');
+      viewCreate.classList.remove('hidden');
+
+      btnCreate.className = 'flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all shadow-sm bg-primary text-on-primary';
+      btnAdmins.className = 'flex items-center gap-space-sm px-space-lg py-space-sm rounded-xl font-title-md text-title-md transition-all bg-surface-card text-text-secondary hover:text-text-primary hover:bg-surface';
+    }
+  }
+
+  function handleSearch(query) {
+    const q = query.trim().toLowerCase();
+    const rows = document.querySelectorAll('#adminTableBody tr');
+    rows.forEach(row => {
+      const first = (row.getAttribute('data-firstname') || '').toLowerCase();
+      const last = (row.getAttribute('data-lastname') || '').toLowerCase();
+      const fullName = first + ' ' + last;
+      if (fullName.includes(q) || first.includes(q) || last.includes(q)) {
+        row.style.display = '';
+      } else {
+        row.style.display = 'none';
+      }
+    });
+  }
+
+  function handleSort(criteria) {
+    const tbody = document.getElementById('adminTableBody');
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    
+    if (criteria === 'name-asc') {
+      rows.sort((a, b) => {
+        const nameA = a.getAttribute('data-firstname') || '';
+        const nameB = b.getAttribute('data-firstname') || '';
+        return nameA.localeCompare(nameB, 'fa');
+      });
+    } else if (criteria === 'name-desc') {
+      rows.sort((a, b) => {
+        const nameA = a.getAttribute('data-firstname') || '';
+        const nameB = b.getAttribute('data-firstname') || '';
+        return b.localeCompare(nameA, 'fa');
+      });
+    }
+    
+    rows.forEach(r => tbody.appendChild(r));
+  }
+
+  function openConfirmModal(action, name, role) {
+    currentAction = action;
+    targetUser = name;
+
+    const modal = document.getElementById('confirmModal');
+    const iconContainer = document.getElementById('modalIconContainer');
+    const icon = document.getElementById('modalIcon');
+    const title = document.getElementById('modalTitle');
+    const desc = document.getElementById('modalDesc');
+    const btn = document.getElementById('modalConfirmBtn');
+
+    document.getElementById('modalTargetName').innerText = name;
+    document.getElementById('modalTargetRole').innerText = role;
+
+    if (action === 'grant') {
+      iconContainer.className = 'w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-space-md bg-primary-light text-primary';
+      icon.innerText = 'security';
+      title.innerText = 'اعطای دسترسی ادمین سامانه (HRAdmin)';
+      desc.innerText = 'آیا از ارتقای سطح دسترسی این کارشناس به مدیریت ارزیابی‌ها و گزارش‌های سیستمی اطمینان دارید؟';
+      btn.className = 'flex-1 py-space-sm px-space-md rounded-lg font-label-md text-label-md bg-primary hover:bg-primary-hover text-on-primary transition-all shadow-md font-semibold';
+      btn.innerText = 'تأیید و اعطای دسترسی';
+    } else {
+      iconContainer.className = 'w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-space-md bg-error-container text-error';
+      icon.innerText = 'gpp_bad';
+      title.innerText = 'سلب دسترسی ادمین سامانه';
+      desc.innerText = 'این کارشناس به حالت «کاربر عادی HR» بازگشته و دسترسی‌های وی به تنظیمات کلان ارزیابی مسدود خواهد شد.';
+      btn.className = 'flex-1 py-space-sm px-space-md rounded-lg font-label-md text-label-md bg-error hover:bg-error/90 text-on-error transition-all shadow-md font-semibold';
+      btn.innerText = 'تأیید و سلب دسترسی';
+    }
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+
+  function closeConfirmModal() {
+    const modal = document.getElementById('confirmModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+
+  function executeAction() {
+    closeConfirmModal();
+    // Simulate instantaneous live feedback
+    const toast = document.createElement('div');
+    toast.className = 'fixed bottom-6 left-6 z-50 bg-inverse-surface text-inverse-on-surface px-space-lg py-space-md rounded-xl shadow-xl flex items-center gap-space-sm transition-all animate-bounce';
+    toast.innerHTML = `<span class="material-symbols-outlined text-success text-[20px]">check_circle</span><span class="font-label-md text-label-md">دسترسی ${targetUser} با موفقیت به‌روزرسانی شد.</span>`;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3500);
+  }
+
+  function generateRandomPass() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
+    let res = '';
+    for (let i = 0; i < 10; i++) {
+      res += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    document.getElementById('hr_password').value = res;
+  }
+
+  function handleCreateHR(e) {
+    e.preventDefault();
+    const banner = document.getElementById('createSuccessBanner');
+    banner.classList.remove('hidden');
+    document.getElementById('newHrForm').reset();
+    setTimeout(() => {
+      banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+  }
+
+  function dismissSuccessBanner() {
+    document.getElementById('createSuccessBanner').classList.add('hidden');
+  }
+</script></main></body></html>

@@ -1,0 +1,239 @@
+@import "./variables.css";
+
+.assessment-root {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  overscroll-behavior: none;
+}
+
+.assessment-root button,
+.assessment-root a,
+.assessment-root select {
+  cursor: pointer;
+}
+
+.assessment-root button:disabled {
+  cursor: not-allowed;
+}
+
+.assessment-root .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stitch Typography Scale Helpers */
+.assessment-root .text-headline-xl,
+.assessment-root .font-headline-xl {
+  font-size: 32px;
+  line-height: 44px;
+  font-weight: 700;
+}
+
+.assessment-root .text-headline-lg,
+.assessment-root .font-headline-lg {
+  font-size: 24px;
+  line-height: 34px;
+  font-weight: 700;
+}
+
+.assessment-root .text-headline-md,
+.assessment-root .font-headline-md {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.assessment-root .text-title-md,
+.assessment-root .font-title-md {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.assessment-root .text-body-lg,
+.assessment-root .font-body-lg {
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.assessment-root .text-body-md,
+.assessment-root .font-body-md {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.assessment-root .text-body-sm,
+.assessment-root .font-body-sm {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.assessment-root .text-label-md,
+.assessment-root .font-label-md {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.assessment-root .text-label-sm,
+.assessment-root .font-label-sm {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.assessment-root .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.assessment-root .material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings:
+    "FILL" 0,
+    "wght" 400,
+    "GRAD" 0,
+    "opsz" 24;
+}
+
+.assessment-root .material-filled {
+  font-variation-settings:
+    "FILL" 1,
+    "wght" 500,
+    "GRAD" 0,
+    "opsz" 24;
+}
+
+.assessment-root .scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.assessment-root .scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom Animations from Portal Home */
+@keyframes float-cube {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(1deg);
+  }
+}
+
+@keyframes pulse-ring {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.08) rotate(180deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes float-tablet {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(-1.5deg);
+  }
+}
+
+@keyframes pulse-wave {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scaleY(0.9);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scaleY(1.15);
+  }
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.assessment-root .animate-fade-in {
+  animation: fadeInScale 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media print {
+  .assessment-root header,
+  .assessment-root footer,
+  .assessment-root .no-print {
+    display: none !important;
+  }
+  .assessment-root {
+    background: #ffffff !important;
+  }
+}
+
+.assessment-root .floating-cube {
+  animation: float-cube 5.5s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.assessment-root .orbit-ring {
+  animation: pulse-ring 14s linear infinite;
+  transform-origin: 100px 100px;
+}
+
+.assessment-root .floating-tablet {
+  animation: float-tablet 6s ease-in-out infinite 0.75s;
+  transform-origin: center;
+}
+
+.assessment-root .telemetry-bars {
+  animation: pulse-wave 3s ease-in-out infinite;
+  transform-origin: bottom;
+}
+
+/* Subtle clean scrollbars */
+.assessment-root::-webkit-scrollbar,
+.assessment-root *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.assessment-root::-webkit-scrollbar-track,
+.assessment-root *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.assessment-root::-webkit-scrollbar-thumb,
+.assessment-root *::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.25);
+  border-radius: 9999px;
+}
+
+.assessment-root::-webkit-scrollbar-thumb:hover,
+.assessment-root *::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.45);
+}

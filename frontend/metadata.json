@@ -1,0 +1,6 @@
+{
+  "name": "سامانه ارزیابی هوشمند اکالا | Okala Assessment",
+  "description": "پلتفرم جامع ارزیابی هوشمند، مدیریت آزمون‌های تخصصی و پایش زیرساخت شرکت توسعه تجارت الکترونیک کوروش (اکالا)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
