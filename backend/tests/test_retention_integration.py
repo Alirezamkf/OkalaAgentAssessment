@@ -349,6 +349,7 @@ def seed_exam(
             id=question_id,
             exam_invitation_id=invitation_id,
             accepted_at=available_until - DAY,
+            consent_text_version=1,
         )
     )
     db.flush()

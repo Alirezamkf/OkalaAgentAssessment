@@ -218,7 +218,8 @@ def make_purgeable_exam(db, *, exam_id=1, storage_ref="clip"):
                              status=RecordingStatus.COMPLETED,
                              storage_reference=storage_ref))
     db.add(CandidateConsent(id=1, exam_invitation_id=1,
-                            accepted_at=NOW - 190 * DAY))
+                            accepted_at=NOW - 190 * DAY,
+                            consent_text_version=1))
     db.flush()
     rp.ensure_processing_record(db, exam_id)
     db.commit()
