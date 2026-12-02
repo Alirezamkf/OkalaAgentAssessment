@@ -166,7 +166,10 @@ export const PortalHomeView: React.FC = () => {
             </header>
 
             <div className="portal-management__visual" role="img" aria-label="انیمیشن مداری مدیریت منابع انسانی">
-              <SvgOrbitalAnimation palette="management" />
+              <SvgOrbitalAnimation
+                palette="management"
+                words={["تخصیص ادمین HR", "تعریف HR"]}
+              />
               <div className="portal-management__core">
                 <strong>مدیریت</strong>
                 <span>منابع انسانی</span>
@@ -198,7 +201,9 @@ export const PortalHomeView: React.FC = () => {
             </header>
 
             <div className="portal-exam__visual" role="img" aria-label="انیمیشن شبکهٔ ذرات برای آزمون">
-              <CanvasParticleAnimation />
+              <CanvasParticleAnimation
+                words={["مدیریت داوطلب", "قالب‌های آزمون", "نتایج"]}
+              />
               <div className="portal-exam__core">
                 <strong>آزمون</strong>
                 <span>ارزیابی هوشمند</span>

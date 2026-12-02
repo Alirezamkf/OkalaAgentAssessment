@@ -1,7 +1,13 @@
 import { comparisonWords } from "./comparison-content";
 import "@/styles/animation-lab/svg-orbital.css";
 
-export default function SvgOrbitalAnimation({ palette = "okala" }: { palette?: "okala" | "management" }) {
+export default function SvgOrbitalAnimation({
+  palette = "okala",
+  words = comparisonWords,
+}: {
+  palette?: "okala" | "management";
+  words?: readonly string[];
+}) {
   return (
     <div className={`svg-orbital${palette === "management" ? " svg-orbital--management" : ""}`} aria-hidden="true">
       <svg className="svg-orbital__rings" viewBox="0 0 800 440" preserveAspectRatio="none">
@@ -13,7 +19,7 @@ export default function SvgOrbitalAnimation({ palette = "okala" }: { palette?: "
         <circle className="svg-orbital__star" cx="160" cy="328" r="5" /><circle className="svg-orbital__star" cx="640" cy="328" r="5" />
       </svg>
       <div className="svg-orbital__labels">
-        {comparisonWords.map((word, index) => <span className={`svg-orbital__word svg-orbital__word--${index + 1}`} key={word}>{word}</span>)}
+        {words.map((word, index) => <span className={`svg-orbital__word svg-orbital__word--${index + 1}`} key={word}>{word}</span>)}
       </div>
     </div>
   );

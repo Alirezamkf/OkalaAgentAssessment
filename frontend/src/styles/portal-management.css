@@ -137,17 +137,27 @@
 .portal-management .svg-orbital--management .svg-orbital__star{fill:#006574;filter:drop-shadow(0 0 5px rgba(0,101,116,.55))}
 .portal-management .svg-orbital--management .svg-orbital__word{
   border-color:rgba(0,101,116,.16);
+  border-radius:.85rem;
+  padding:.55rem .85rem;
   background:rgba(255,255,255,.96);
   color:#3D3D3D;
   box-shadow:0 4px 12px rgba(0,65,75,.075),inset 0 1px 0 #fff;
+  white-space:nowrap;
+  offset-path:ellipse(43% 43% at 50% 50%);
+  animation-duration:32s;
 }
+.portal-management .svg-orbital--management .svg-orbital__word--2{animation-delay:-16s;offset-path:ellipse(43% 43% at 50% 50%)}
 @media(max-width:600px){
   .portal-management{gap:.9rem;padding:1rem}
   .portal-management__visual{height:15.5rem}
   .portal-management__actions{grid-template-columns:1fr}
   .portal-management__action{min-height:5.7rem}
+  .portal-management .svg-orbital--management .svg-orbital__word{font-size:.62rem;padding:.4rem .55rem;offset-path:ellipse(40% 40% at 50% 50%)}
 }
 @media(prefers-reduced-motion:reduce){
   .portal-management__action,.portal-management__arrow{transition:none}
   .portal-management__action:hover{transform:none}
+  .portal-management .svg-orbital--management .svg-orbital__word{animation:none}
+  .portal-management .svg-orbital--management .svg-orbital__word--1{offset-distance:8%}
+  .portal-management .svg-orbital--management .svg-orbital__word--2{offset-distance:58%}
 }

@@ -6,7 +6,7 @@ import "@/styles/animation-lab/canvas-particles.css";
 
 type Particle = { x: number; y: number; vx: number; vy: number; radius: number };
 
-export default function CanvasParticleAnimation() {
+export default function CanvasParticleAnimation({ words = comparisonWords }: { words?: readonly string[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -120,7 +120,7 @@ export default function CanvasParticleAnimation() {
   return (
     <div className="canvas-particles" aria-hidden="true">
       <canvas className="canvas-particles__canvas" ref={canvasRef} />
-      <div className="canvas-particles__labels">{comparisonWords.map((word, index) => <span className={`canvas-particles__word canvas-particles__word--${index + 1}`} key={word}>{word}</span>)}</div>
+      <div className="canvas-particles__labels">{words.map((word, index) => <span className={`canvas-particles__word canvas-particles__word--${index + 1}`} key={word}>{word}</span>)}</div>
     </div>
   );
 }
