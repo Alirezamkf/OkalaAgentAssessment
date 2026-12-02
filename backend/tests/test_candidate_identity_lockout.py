@@ -418,6 +418,75 @@ def test_request_is_rejected_throughout_the_lock_and_eligible_after_expiry(db):
     assert after.is_locked is False
 
 
+def test_failure_immediately_after_expiry_starts_a_new_lock(db):
+    """A failure at the instant the lock expires re-locks the invitation.
+
+    The counter is deliberately not reset when the lock expires, so the first
+    attempt after expiry is already the sixth consecutive failure and must lock
+    again straight away. Expiry buys the candidate one attempt, not a fresh
+    budget of five.
+
+    This is the edge the PRD leaves open: FR-11 fixes the threshold and the
+    duration but says nothing about the state after the fifteen minutes elapse.
+    The chosen reading is that the lock lapses and the run of failures continues.
+    """
+
+    hr, exam, candidate, invitation, raw = seed(db)
+    lock_invitation(db, raw)
+
+    locked = reload_invitation(db, invitation.id)
+    assert locked.failed_identity_attempts == IDENTITY_LOCKOUT_THRESHOLD
+    assert locked.identity_locked_until is not None
+    original_expiry = locked.identity_locked_until.replace(tzinfo=timezone.utc)
+    assert original_expiry == NOW + timedelta(seconds=900)
+
+    # Exactly at expiry: the lock has lapsed, so the attempt is evaluated.
+    relock_at = NOW + timedelta(seconds=900)
+    result = verify(db, wrong(raw), at=relock_at)
+    db.commit()
+
+    # The response is still the single generic outcome.
+    assert result.response.outcome is Outcome.MISMATCH
+    assert result.response.model_dump_json() == '{"outcome":"Mismatch"}'
+    assert result.is_locked is True
+
+    persisted = reload_invitation(db, invitation.id)
+    assert persisted.failed_identity_attempts == IDENTITY_LOCKOUT_THRESHOLD + 1
+    assert persisted.identity_locked_until is not None
+
+    # The new lock runs from the new server time, not from the original start.
+    new_expiry = persisted.identity_locked_until.replace(tzinfo=timezone.utc)
+    assert new_expiry == relock_at + timedelta(seconds=900)
+    assert new_expiry == NOW + timedelta(seconds=1800)
+    assert new_expiry > original_expiry
+
+
+def test_new_lock_after_expiry_rejects_attempts_again(db):
+    """The re-applied lock behaves like the first one, not like a lapsed lock."""
+
+    hr, exam, candidate, invitation, raw = seed(db)
+    lock_invitation(db, raw)
+    relock_at = NOW + timedelta(seconds=900)
+
+    verify(db, wrong(raw), at=relock_at)
+    db.commit()
+
+    # Correct credentials are still refused inside the new window.
+    blocked = verify(db, right(raw), at=relock_at + timedelta(minutes=1))
+    assert blocked.response.outcome is Outcome.MISMATCH
+    assert blocked.is_locked is True
+
+    # And the counter does not move while the new lock is active.
+    persisted = reload_invitation(db, invitation.id)
+    assert persisted.failed_identity_attempts == IDENTITY_LOCKOUT_THRESHOLD + 1
+
+    # The new window also lasts the full 900 seconds.
+    still_locked = verify(db, right(raw), at=relock_at + timedelta(seconds=899))
+    assert still_locked.is_locked is True
+    eligible = verify(db, right(raw), at=relock_at + timedelta(seconds=900))
+    assert eligible.is_locked is False
+
+
 # ---------------------------------------------------------------------------
 # Successful verification resets the counter
 # ---------------------------------------------------------------------------
