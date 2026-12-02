@@ -824,6 +824,14 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     paths = {route.path for route in app.routes}
     assert paths == {
         ENDPOINT,
+        # Issue #91: candidate identity verification. It accepts an invitation
+        # token and the candidate's own contact identifiers and returns one
+        # generic outcome. It resolves the Candidate only through the validated
+        # invitation, exposes no candidate id, stored contact details, question,
+        # option, answer key, or score, creates no attempt, and starts nothing.
+        # Identity matching and the FR-11 lockout are decided by the Issue #88
+        # and Issue #90 services; the route only maps outcomes to HTTP.
+        "/api/v1/candidates/identity-verification",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
