@@ -1,0 +1,153 @@
+.portal-management{--management-teal:#006574;position:relative;z-index:1;min-width:0;min-height:100%;display:flex;flex-direction:column;gap:1rem;padding:1.5rem;border:1px solid #006574;border-radius:1.5rem;background:#fff;color:#006574;box-shadow:0 12px 32px #00657412}.portal-management__heading{display:flex;align-items:center;gap:.8rem;color:#006574}.portal-management__heading>.material-symbols-outlined{display:grid;place-items:center;width:2.8rem;height:2.8rem;border:1px solid #006574;border-radius:.9rem;font-size:1.5rem}.portal-management__heading h2{margin:0;color:#006574;font-size:1.5rem;font-weight:800}.portal-management__heading p{margin:.15rem 0 0;color:#006574;font-size:.82rem}.portal-management__visual{position:relative;isolation:isolate;width:100%;min-height:13rem;flex:1;overflow:hidden;border:1px solid #006574;border-radius:1.1rem;background:#fff}.portal-management__core{position:absolute;z-index:2;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;color:#006574;pointer-events:none}.portal-management__core strong{font-size:1.45rem;font-weight:800}.portal-management__core span{font-size:.72rem}.portal-management__actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.portal-management__action{position:relative;min-width:0;min-height:7rem;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:.35rem;padding:1rem 2.5rem 1rem 1rem;border:1px solid #006574;border-radius:1rem;background:#fff;color:#006574;text-align:right;cursor:pointer;transition:background-color .2s ease,color .2s ease,transform .2s ease,box-shadow .2s ease}.portal-management__action>.material-symbols-outlined:first-child{font-size:1.35rem}.portal-management__action strong{font-size:.92rem;font-weight:800}.portal-management__action small{color:inherit;font-size:.7rem;line-height:1.5}.portal-management__arrow{position:absolute;left:.85rem;top:50%;transform:translateY(-50%);font-size:1.1rem}.portal-management__action:hover,.portal-management__action:focus-visible{background:#006574;color:#fff;transform:translateY(-2px);box-shadow:0 8px 20px #00657424;outline:none}.portal-management__action:focus-visible{outline:2px solid #006574;outline-offset:3px}.portal-management .svg-orbital--management .svg-orbital__ring--one{stroke:#006574;opacity:.24}.portal-management .svg-orbital--management .svg-orbital__ring--two{stroke:#006574;opacity:.16}.portal-management .svg-orbital--management .svg-orbital__ring--three{stroke:#006574;opacity:.2}.portal-management .svg-orbital--management .svg-orbital__connector{stroke:#006574;opacity:.28}.portal-management .svg-orbital--management .svg-orbital__star{fill:#006574;filter:drop-shadow(0 0 5px #006574)}.portal-management .svg-orbital--management .svg-orbital__word{border-color:#00657455;background:#fff;color:#006574;box-shadow:0 5px 18px #00657416}@media(max-width:600px){.portal-management{padding:1rem;gap:.8rem}.portal-management__visual{min-height:12rem}.portal-management__actions{grid-template-columns:1fr}.portal-management__action{min-height:5.5rem}}@media(prefers-reduced-motion:reduce){.portal-management__action{transition:none}.portal-management__action:hover,.portal-management__action:focus-visible{transform:none}}
+
+/* Visual refinement: airy surfaces, restrained teal accents, and a clear focal point. */
+.portal-management{
+  isolation:isolate;
+  overflow:hidden;
+  gap:1.1rem;
+  padding:clamp(1.1rem,2vw,1.55rem);
+  border:1px solid rgba(0,101,116,.15);
+  background:linear-gradient(145deg,#fff 0%,#fff 48%,#f8fcfc 100%);
+  color:#3D3D3D;
+  box-shadow:0 2px 6px rgba(0,65,75,.035),0 16px 36px rgba(0,65,75,.075),inset 0 1px 0 rgba(255,255,255,.95);
+}
+.portal-management::before{
+  content:"";
+  position:absolute;
+  z-index:0;
+  width:18rem;
+  height:18rem;
+  top:-9rem;
+  right:50%;
+  transform:translateX(50%);
+  border-radius:50%;
+  background:radial-gradient(circle,rgba(0,101,116,.12) 0%,rgba(0,101,116,.045) 42%,transparent 72%);
+  filter:blur(12px);
+  pointer-events:none;
+}
+.portal-management__heading{position:relative;z-index:1;gap:.9rem}
+.portal-management__heading>.material-symbols-outlined{
+  width:3rem;height:3rem;
+  border:1px solid rgba(0,101,116,.12);
+  border-radius:1rem;
+  background:linear-gradient(145deg,#f4fbfb,#eaf5f6);
+  box-shadow:0 5px 14px rgba(0,101,116,.08),inset 0 1px 0 #fff;
+  color:#006574;
+}
+.portal-management__heading h2{font-size:1.55rem;letter-spacing:-.025em}
+.portal-management__heading p{margin-top:.25rem;color:#59676a;font-size:.84rem}
+.portal-management__visual{
+  flex:0 0 auto;
+  min-height:0;
+  height:clamp(15.5rem,27vw,18rem);
+  overflow:hidden;
+  border:1px solid rgba(0,101,116,.09);
+  border-radius:1.25rem;
+  background:
+    radial-gradient(ellipse at 50% 50%,rgba(0,101,116,.065) 0%,rgba(0,101,116,.025) 33%,transparent 68%),
+    linear-gradient(150deg,#fff 0%,#fbfefe 58%,#f5fafa 100%);
+  box-shadow:inset 0 1px 0 #fff,0 8px 22px rgba(0,65,75,.045);
+}
+.portal-management__visual::before{
+  content:"";
+  position:absolute;
+  z-index:0;
+  width:14rem;
+  height:14rem;
+  left:50%;
+  top:50%;
+  transform:translate(-50%,-50%);
+  border-radius:50%;
+  background:rgba(0,101,116,.075);
+  filter:blur(42px);
+  pointer-events:none;
+}
+.portal-management__core{
+  z-index:2;
+  width:8.7rem;
+  height:8.7rem;
+  inset:50% auto auto 50%;
+  transform:translate(-50%,-50%);
+  border:1px solid rgba(0,101,116,.14);
+  border-radius:50%;
+  background:radial-gradient(circle at 34% 26%,#fff 0%,#fff 48%,#f0f8f8 100%);
+  box-shadow:0 8px 24px rgba(0,65,75,.09),0 0 0 9px rgba(255,255,255,.58),0 0 0 10px rgba(0,101,116,.06),inset 0 1px 0 #fff;
+}
+.portal-management__core strong{color:#006574;font-size:1.5rem;letter-spacing:-.02em}
+.portal-management__core span{color:#59676a;font-size:.72rem}
+.portal-management__actions{position:relative;z-index:2;gap:.8rem}
+.portal-management__action{
+  min-height:6.7rem;
+  display:grid;
+  grid-template-columns:2.8rem minmax(0,1fr) 1.2rem;
+  grid-template-rows:auto auto;
+  align-content:center;
+  column-gap:.75rem;
+  row-gap:.22rem;
+  padding:.9rem .85rem;
+  border:1px solid rgba(0,101,116,.13);
+  border-radius:1.05rem;
+  background:linear-gradient(145deg,#fff 0%,#fcfefe 70%,#f7fbfb 100%);
+  color:#3D3D3D;
+  text-align:right;
+  box-shadow:0 3px 8px rgba(0,65,75,.035),0 8px 18px rgba(0,65,75,.045),inset 0 1px 0 #fff;
+  transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease,background-color .22s ease;
+}
+.portal-management__action>.material-symbols-outlined:first-child{
+  grid-column:1;grid-row:1 / span 2;
+  display:grid;place-items:center;
+  width:2.7rem;height:2.7rem;
+  border:1px solid rgba(0,101,116,.08);
+  border-radius:.85rem;
+  background:linear-gradient(145deg,#f3fafa,#e8f4f4);
+  color:#006574;
+  font-size:1.35rem;
+}
+.portal-management__action strong{grid-column:2;grid-row:1;color:#3D3D3D;font-size:.9rem;line-height:1.4}
+.portal-management__action small{grid-column:2;grid-row:2;color:#647174;font-size:.69rem;line-height:1.5}
+.portal-management__arrow{
+  grid-column:3;grid-row:1 / span 2;
+  position:static;
+  transform:none;
+  color:#006574;
+  font-size:1.1rem;
+  transition:transform .22s ease;
+}
+.portal-management__action:hover{
+  transform:translateY(-2px);
+  border-color:rgba(0,101,116,.32);
+  background:linear-gradient(145deg,#fff 0%,#f7fbfb 100%);
+  color:#3D3D3D;
+  box-shadow:0 5px 12px rgba(0,65,75,.045),0 14px 26px rgba(0,65,75,.095),inset 0 1px 0 #fff;
+}
+.portal-management__action:hover>.material-symbols-outlined:first-child{
+  border-color:rgba(0,101,116,.14);
+  background:linear-gradient(145deg,#eaf6f6,#dff0f1);
+}
+.portal-management__action:hover .portal-management__arrow{transform:translateX(-3px)}
+.portal-management__action:focus-visible{
+  outline:2px solid #006574;
+  outline-offset:3px;
+  border-color:#006574;
+}
+.portal-management .svg-orbital--management .svg-orbital__ring--one{stroke:#006574;opacity:.24}
+.portal-management .svg-orbital--management .svg-orbital__ring--two{stroke:#006574;opacity:.16}
+.portal-management .svg-orbital--management .svg-orbital__ring--three{stroke:#006574;opacity:.2}
+.portal-management .svg-orbital--management .svg-orbital__connector{stroke:#006574;opacity:.28}
+.portal-management .svg-orbital--management .svg-orbital__star{fill:#006574;filter:drop-shadow(0 0 5px rgba(0,101,116,.55))}
+.portal-management .svg-orbital--management .svg-orbital__word{
+  border-color:rgba(0,101,116,.16);
+  background:rgba(255,255,255,.96);
+  color:#3D3D3D;
+  box-shadow:0 4px 12px rgba(0,65,75,.075),inset 0 1px 0 #fff;
+}
+@media(max-width:600px){
+  .portal-management{gap:.9rem;padding:1rem}
+  .portal-management__visual{height:15.5rem}
+  .portal-management__actions{grid-template-columns:1fr}
+  .portal-management__action{min-height:5.7rem}
+}
+@media(prefers-reduced-motion:reduce){
+  .portal-management__action,.portal-management__arrow{transition:none}
+  .portal-management__action:hover{transform:none}
+}

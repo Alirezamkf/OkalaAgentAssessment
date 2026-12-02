@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { toFa } from '../../utils/persian';
+import SvgOrbitalAnimation from '../animation-lab/SvgOrbitalAnimation';
+import CanvasParticleAnimation from '../animation-lab/CanvasParticleAnimation';
+import '@/styles/portal-management.css';
+import '@/styles/portal-exam.css';
 
 export const PortalHomeView: React.FC = () => {
   const { currentUser, navigate, logoutStaff, assignments, templates, attempts } = useApp();
@@ -152,200 +156,73 @@ export const PortalHomeView: React.FC = () => {
 
         {/* Two Large 3D Isometric Portal Cards */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-7 mb-10">
-          {/* Card 1: مدیریت (HR Management) */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => navigate('hr-management')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') navigate('hr-management');
-            }}
-            onMouseMove={(e) => handleCardMouseMove('manage', e)}
-            onMouseLeave={resetTilt}
-            style={{
-              transform:
-                tiltCard === 'manage'
-                  ? `perspective(1200px) rotateX(${mouseTilt.rx}deg) rotateY(${mouseTilt.ry}deg) translateY(-6px)`
-                  : 'perspective(1200px) rotateX(0deg) rotateY(0deg) translateY(0px)',
-              transition:
-                tiltCard === 'manage'
-                  ? 'transform 0.08s ease-out, border-color 0.25s ease, box-shadow 0.25s ease'
-                  : 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease',
-            }}
-            className="group cursor-pointer bg-surface-card rounded-[24px] border border-border-hairline hover:border-primary/40 hover:shadow-[0_24px_48px_-12px_rgba(40,37,46,0.12)] p-7 sm:p-8 flex flex-col justify-between relative overflow-hidden"
-          >
-            <div className="flex flex-col sm:flex-row items-center gap-6">
-              {/* Animated Isometric SVG Illustration */}
-              <div className="w-40 h-40 shrink-0 rounded-2xl bg-gradient-to-br from-[#FFF5F5] to-[#FFE8E9] border border-primary/10 flex items-center justify-center relative">
-                <svg className="w-32 h-32" viewBox="0 0 140 140" fill="none">
-                  <g className="animate-pulse-ring" style={{ transformOrigin: '70px 70px' }}>
-                    <circle
-                      cx="70"
-                      cy="70"
-                      r="52"
-                      stroke="#EC1220"
-                      strokeOpacity="0.18"
-                      strokeWidth="1.5"
-                      strokeDasharray="6 4"
-                    />
-                  </g>
-                  {/* Base Platform */}
-                  <path
-                    d="M70 105L26 82L70 59L114 82L70 105Z"
-                    fill="#FFFFFF"
-                    stroke="#E1DFE7"
-                    strokeWidth="2"
-                  />
-                  <path d="M26 82L70 105V113L26 90V82Z" fill="#ECEAEF" />
-                  <path d="M114 82L70 105V113L114 90V82Z" fill="#DFDCE5" />
-                  {/* Floating Red Cube */}
-                  <g className="animate-float-cube">
-                    <path d="M70 30L94 42.5L70 55L46 42.5L70 30Z" fill="#FF5A65" />
-                    <path d="M46 42.5L70 55V81L46 68.5V42.5Z" fill="#EC1220" />
-                    <path d="M94 42.5L70 55V81L94 68.5V42.5Z" fill="#C40D19" />
-                    <path
-                      d="M62 42L68 47L79 37"
-                      stroke="white"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                  {/* Secondary Cubes */}
-                  <g className="animate-float-cube-delayed">
-                    <rect x="26" y="42" width="16" height="16" rx="4" fill="#383541" />
-                    <circle cx="34" cy="50" r="3" fill="#FFF" />
-                    <rect x="98" y="46" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#E1DFE7" strokeWidth="1.5" />
-                    <path d="M103 54H109" stroke="#EC1220" strokeWidth="2" strokeLinecap="round" />
-                  </g>
-                </svg>
+          <section className="portal-management" aria-labelledby="portal-management-title">
+            <header className="portal-management__heading">
+              <span className="material-symbols-outlined" aria-hidden="true">admin_panel_settings</span>
+              <div>
+                <h2 id="portal-management-title">مدیریت</h2>
+                <p>مدیریت دسترسی و حساب‌های منابع انسانی</p>
               </div>
+            </header>
 
-              <div className="flex-1 text-center sm:text-right">
-                <div className="inline-flex items-center gap-1.5 bg-primary-light text-primary px-2.5 py-1 rounded-md text-[11px] font-bold mb-2.5">
-                  <span className="material-symbols-outlined text-[14px]">admin_panel_settings</span>
-                  <span>مدیریت دسترسی‌ها</span>
-                </div>
-                <h2 className="text-[24px] font-extrabold text-text-main mb-2 group-hover:text-primary transition-colors">
-                  مدیریت
-                </h2>
-                <p className="text-[13.5px] text-text-secondary leading-relaxed mb-4">
-                  تعریف حساب‌های کاربری همکاران منابع انسانی، تنظیم سطوح دسترسی ادمین (HRAdmin) و مدیریت ساختار ارزیابی سازمان.
-                </p>
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[11.5px] font-medium text-text-muted">
-                  <span className="bg-surface px-2.5 py-1 rounded-md border border-border-hairline">
-                    تخصیص نقش ادمین
-                  </span>
-                  <span className="bg-surface px-2.5 py-1 rounded-md border border-border-hairline">
-                    تعریف کاربر HR
-                  </span>
-                </div>
+            <div className="portal-management__visual" role="img" aria-label="انیمیشن مداری مدیریت منابع انسانی">
+              <SvgOrbitalAnimation palette="management" />
+              <div className="portal-management__core">
+                <strong>مدیریت</strong>
+                <span>منابع انسانی</span>
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-border-hairline flex items-center justify-between">
-              <span className="text-[12.5px] font-semibold text-text-muted">
-                مخصوص سطح HRManagement
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-primary group-hover:-translate-x-1 transition-transform">
-                <span>ورود به بخش مدیریت</span>
-                <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-              </span>
+            <div className="portal-management__actions">
+              <button type="button" className="portal-management__action" onClick={() => navigate('hr-management')}>
+                <span className="material-symbols-outlined" aria-hidden="true">admin_panel_settings</span>
+                <strong>تخصیص ادمین HR</strong>
+                <small>مدیریت سطح دسترسی HRAdmin</small>
+                <span className="material-symbols-outlined portal-management__arrow" aria-hidden="true">arrow_back</span>
+              </button>
+              <button type="button" className="portal-management__action" onClick={() => navigate('hr-management')}>
+                <span className="material-symbols-outlined" aria-hidden="true">person_add</span>
+                <strong>تعریف HR</strong>
+                <small>ایجاد حساب کاربری منابع انسانی</small>
+                <span className="material-symbols-outlined portal-management__arrow" aria-hidden="true">arrow_back</span>
+              </button>
             </div>
-          </div>
-
-          {/* Card 2: آزمون (HR Exam Workspace) */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => navigate('hr-exam', { hrExamSection: 'candidates' })}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ')
-                navigate('hr-exam', { hrExamSection: 'candidates' });
-            }}
-            onMouseMove={(e) => handleCardMouseMove('exam', e)}
-            onMouseLeave={resetTilt}
-            style={{
-              transform:
-                tiltCard === 'exam'
-                  ? `perspective(1200px) rotateX(${mouseTilt.rx}deg) rotateY(${mouseTilt.ry}deg) translateY(-6px)`
-                  : 'perspective(1200px) rotateX(0deg) rotateY(0deg) translateY(0px)',
-              transition:
-                tiltCard === 'exam'
-                  ? 'transform 0.08s ease-out, border-color 0.25s ease, box-shadow 0.25s ease'
-                  : 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease',
-            }}
-            className="group cursor-pointer bg-surface-card rounded-[24px] border border-border-hairline hover:border-text-main/40 hover:shadow-[0_24px_48px_-12px_rgba(40,37,46,0.12)] p-7 sm:p-8 flex flex-col justify-between relative overflow-hidden"
-          >
-            <div className="flex flex-col sm:flex-row items-center gap-6">
-              {/* Animated Isometric SVG Illustration */}
-              <div className="w-40 h-40 shrink-0 rounded-2xl bg-gradient-to-br from-[#F4F3F6] to-[#E8E6EE] border border-border-hairline flex items-center justify-center relative">
-                <svg className="w-32 h-32" viewBox="0 0 140 140" fill="none">
-                  {/* Base Isometric Shadow */}
-                  <ellipse cx="70" cy="108" rx="44" ry="12" fill="#D5D2DD" fillOpacity="0.45" />
-                  {/* Floating Isometric Tablet */}
-                  <g className="animate-float-tablet">
-                    <rect
-                      x="32"
-                      y="24"
-                      width="76"
-                      height="82"
-                      rx="10"
-                      fill="#FFFFFF"
-                      stroke="#383541"
-                      strokeWidth="2.5"
-                    />
-                    <rect x="42" y="34" width="38" height="6" rx="3" fill="#EC1220" />
-                    <rect x="42" y="47" width="56" height="5" rx="2.5" fill="#E1DFE7" />
-                    <rect x="42" y="57" width="44" height="5" rx="2.5" fill="#E1DFE7" />
-                    {/* Progress Bars */}
-                    <rect x="42" y="70" width="16" height="22" rx="3" fill="#F2F1F5" />
-                    <rect x="42" y="79" width="16" height="13" rx="3" fill="#EC1220" />
-                    <rect x="64" y="70" width="16" height="22" rx="3" fill="#F2F1F5" />
-                    <rect x="64" y="74" width="16" height="18" rx="3" fill="#383541" />
-                    <rect x="86" y="70" width="12" height="22" rx="3" fill="#F2F1F5" />
-                    <rect x="86" y="83" width="12" height="9" rx="3" fill="#18A566" />
-                  </g>
-                  {/* Proctoring Sensor Dot */}
-                  <g className="animate-pulse-wave" style={{ transformOrigin: '104px 30px' }}>
-                    <circle cx="104" cy="30" r="8" fill="#18A566" fillOpacity="0.2" />
-                    <circle cx="104" cy="30" r="4" fill="#18A566" />
-                  </g>
-                </svg>
+          </section>
+          <section className="portal-exam" aria-labelledby="portal-exam-title">
+            <header className="portal-exam__heading">
+              <span className="material-symbols-outlined" aria-hidden="true">fact_check</span>
+              <div>
+                <h2 id="portal-exam-title">آزمون</h2>
+                <p>مدیریت چرخهٔ ارزیابی و نتایج</p>
               </div>
+            </header>
 
-              <div className="flex-1 text-center sm:text-right">
-                <div className="inline-flex items-center gap-1.5 bg-[#F0EFF4] text-text-main px-2.5 py-1 rounded-md text-[11px] font-bold mb-2.5">
-                  <span className="material-symbols-outlined text-[14px]">fact_check</span>
-                  <span>میز کار ارزیابی آنلاین</span>
-                </div>
-                <h2 className="text-[24px] font-extrabold text-text-main mb-2 group-hover:text-primary transition-colors">
-                  آزمون
-                </h2>
-                <p className="text-[13.5px] text-text-secondary leading-relaxed mb-4">
-                  ارسال لینک اختصاصی به داوطلبان، طراحی و ویرایش قالب‌های آزمون تخصصی، و تحلیل گزارش‌های نظارتی با کمک دستیار هوشمند.
-                </p>
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[11.5px] font-medium text-text-muted">
-                  <span className="bg-surface px-2.5 py-1 rounded-md border border-border-hairline">
-                    مدیریت داوطلب‌ها
-                  </span>
-                  <span className="bg-surface px-2.5 py-1 rounded-md border border-border-hairline">
-                    قالب‌ها و نتایج
-                  </span>
-                </div>
+            <div className="portal-exam__visual" role="img" aria-label="انیمیشن شبکهٔ ذرات برای آزمون">
+              <CanvasParticleAnimation />
+              <div className="portal-exam__core">
+                <strong>آزمون</strong>
+                <span>ارزیابی هوشمند</span>
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-border-hairline flex items-center justify-between">
-              <span className="text-[12.5px] font-semibold text-text-muted">
-                مدیریت چرخه کامل آزمون
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-text-main group-hover:text-primary group-hover:-translate-x-1 transition-all">
-                <span>ورود به میز کار آزمون</span>
-                <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-              </span>
-            </div>
-          </div>
+            <nav className="portal-exam__actions" aria-label="دسترسی‌های بخش آزمون">
+              <button type="button" className="portal-exam__action" onClick={() => navigate('hr-exam', { hrExamSection: 'candidates' })}>
+                <span className="material-symbols-outlined" aria-hidden="true">groups</span>
+                <strong>مدیریت داوطلب</strong>
+                <small>فهرست و وضعیت داوطلبان</small>
+              </button>
+              <button type="button" className="portal-exam__action" onClick={() => navigate('hr-exam', { hrExamSection: 'templates' })}>
+                <span className="material-symbols-outlined" aria-hidden="true">article</span>
+                <strong>قالب‌های آزمون</strong>
+                <small>طراحی و ویرایش آزمون‌ها</small>
+              </button>
+              <button type="button" className="portal-exam__action" onClick={() => navigate('hr-exam', { hrExamSection: 'results' })}>
+                <span className="material-symbols-outlined" aria-hidden="true">analytics</span>
+                <strong>نتایج</strong>
+                <small>گزارش عملکرد و ارزیابی</small>
+              </button>
+            </nav>
+          </section>
         </section>
 
         <nav className="portal-animation-lab" aria-label="نمونه‌های انیمیشن داشبورد">

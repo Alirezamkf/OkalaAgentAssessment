@@ -1,9 +1,9 @@
 import { comparisonWords } from "./comparison-content";
 import "@/styles/animation-lab/svg-orbital.css";
 
-export default function SvgOrbitalAnimation() {
+export default function SvgOrbitalAnimation({ palette = "okala" }: { palette?: "okala" | "management" }) {
   return (
-    <div className="svg-orbital" aria-hidden="true">
+    <div className={`svg-orbital${palette === "management" ? " svg-orbital--management" : ""}`} aria-hidden="true">
       <svg className="svg-orbital__rings" viewBox="0 0 800 440" preserveAspectRatio="none">
         <ellipse className="svg-orbital__ring svg-orbital__ring--one" cx="400" cy="220" rx="265" ry="125" />
         <ellipse className="svg-orbital__ring svg-orbital__ring--two" cx="400" cy="220" rx="210" ry="170" />
