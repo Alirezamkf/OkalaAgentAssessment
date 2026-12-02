@@ -30,6 +30,14 @@ from app.schemas.candidate import (
     CandidateRegistrationInput,
     CandidateRegistrationRequest,
 )
+from app.schemas.candidate_identity_verification import (
+    CandidateIdentityInputError,
+    CandidateIdentityVerificationOutcome,
+    CandidateIdentityVerificationRequest,
+    CandidateIdentityVerificationResponse,
+    NormalizedIdentityContact,
+    normalize_identity_contact,
+)
 from app.schemas.staff_auth import (
     HRRole,
     HRStaffIdentity,
@@ -71,6 +79,12 @@ __all__ = [
     "CandidateRegistrationRequest",
     "CandidateInvitationRequest",
     "CandidateInvitationResponse",
+    "CandidateIdentityInputError",
+    "CandidateIdentityVerificationOutcome",
+    "CandidateIdentityVerificationRequest",
+    "CandidateIdentityVerificationResponse",
+    "NormalizedIdentityContact",
+    "normalize_identity_contact",
     "InvitationValidationOutcome",
     "InvitationValidationRequest",
     "InvitationValidationResponse",
