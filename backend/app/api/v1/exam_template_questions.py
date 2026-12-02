@@ -1,21 +1,22 @@
-"""ExamTemplate question creation and update endpoints (Issues #71 and #72).
+"""ExamTemplate question creation, update, and deletion endpoints.
 
-This module exposes creation and partial update of a question inside one
-reusable ``ExamTemplate`` to authenticated HR. Both handlers are deliberately
-thin: they authenticate, pass the path ids and the authenticated actor to the
-Issue #68/#70 services, and translate domain failures into fixed responses. They
-re-validate nothing.
+This module exposes creation (Issue #71), partial update (Issue #72), and
+deletion (Issue #74) of a question inside one reusable ``ExamTemplate`` to
+authenticated HR. Every handler is deliberately thin: it authenticates, passes
+the path ids and the authenticated actor to the corresponding service, and
+translates domain failures into fixed responses. They re-validate nothing.
 
 Why the routes own no rule
 --------------------------
 The FR-02 content rules, the template lookup, the scoped question lookup, the
 duplicate-position checks, the option replacement, the authorization check, and
 the persistence itself all live in
-``app.services.exam_template_question_creation.create_template_question`` and
-``app.services.exam_template_question_update.update_template_question``.
+``app.services.exam_template_question_creation.create_template_question``,
+``app.services.exam_template_question_update.update_template_question``, and
+``app.services.exam_template_question_deletion.delete_template_question``.
 Duplicating any of them here would create a second definition that could drift
 from the service, so the handlers never count options, never compare positions,
-and never write an ORM field.
+never resolve the question's template, and never write an ORM field.
 
 PRD position
 ------------
@@ -87,7 +88,7 @@ internal path, or stack trace reaches the client, and a database constraint
 failure is reported as a server error rather than being disguised as a 422.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -105,6 +106,7 @@ from app.services.exam_template_question_creation import (
     ExamTemplateQuestionValidationError,
     create_template_question,
 )
+from app.services.exam_template_question_deletion import delete_template_question
 from app.services.exam_template_question_update import (
     ExamTemplateQuestionNotFoundError,
     ExamTemplateQuestionOptionPositionConflictError,
@@ -238,6 +240,20 @@ def _update_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam template question could not be updated",
+    )
+
+
+def _deletion_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during a deletion.
+
+    Fixed and generic, like the creation and update failures: the client learns
+    only that the question was not deleted, and nothing about the database, the
+    statement, the constraint, or the driver.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam template question could not be deleted",
     )
 
 
@@ -410,3 +426,90 @@ def update_exam_template_question_route(
         raise
 
     return ExamTemplateQuestionResponse.model_validate(question)
+
+
+@router.delete(
+    "/exam-templates/{exam_template_id}/questions/{question_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_exam_template_question_route(
+    exam_template_id: int,
+    question_id: int,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Delete one question and its options from the template in the path.
+
+    ``204 No Content`` is the success response because there is nothing left to
+    return: the question and its options are gone, and echoing the deleted
+    content back would hand the caller a copy of data it just removed. The body
+    is empty, so no response model is declared.
+
+    The route owns no rule. The template lookup, the scoped question lookup, the
+    authorization check, and the option cascade all belong to
+    ``app.services.exam_template_question_deletion.delete_template_question``.
+    The handler never resolves the question's template, never loads an option,
+    and never writes an ORM field, so there is exactly one definition of what a
+    deletion means.
+
+    Both path ids are passed through unchanged, so the service's scoped lookup
+    stays authoritative: a question that belongs to another template is simply
+    not found and is reported as a 404, identical to a question that does not
+    exist at all. The route does not distinguish the two, because doing so would
+    disclose that another template holds that id.
+
+    No lock is applied. FR-01 (page 6, section 7.1) locks the questions, the
+    answer key, the duration, and the window of an *actual exam* once its first
+    attempt enters ``In Progress``. A reusable template has no attempts and the
+    PRD states no lock on template content, so this route performs no attempt
+    lookup and returns no lock-related 409. Applying that rule here would invent
+    a restriction the PRD does not state; the exam-level lock remains in
+    ``app.services.exam_update``.
+
+    Deleting template content cannot reach an existing exam: an exam holds
+    independent ``ExamQuestion``/``ExamQuestionOption`` copies with no foreign key
+    back to the template, and this route adds no propagation query or write.
+
+    Transaction ownership follows Issues #71 and #72: the service flushes and
+    rolls back on database failure, and this route commits once, after a
+    successful return.
+    """
+
+    try:
+        delete_template_question(
+            db,
+            actor,
+            exam_template_id=exam_template_id,
+            question_id=question_id,
+        )
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamTemplateAuthorizationError:
+        # Raised before any read, so there is nothing to discard.
+        db.rollback()
+        raise _forbidden() from None
+    except ExamTemplateNotFoundError:
+        # Raised before any write.
+        db.rollback()
+        raise _template_not_found() from None
+    except ExamTemplateQuestionNotFoundError:
+        # Covers both a missing question and one owned by another template; the
+        # service scopes the lookup and reports them identically on purpose.
+        db.rollback()
+        raise _question_not_found() from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # applied delete, including a half-removed option collection.
+        db.rollback()
+        raise _deletion_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially applied delete or a session holding a failed unit of work.
+        db.rollback()
+        raise
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
