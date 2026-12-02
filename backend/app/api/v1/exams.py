@@ -1,12 +1,13 @@
-"""Exam configuration and lifecycle endpoints (Issues #64, #66, and #77).
+"""Exam configuration, lifecycle, and candidate-invitation endpoints.
 
-This module exposes exam creation, exam configuration updates, and exam
-publication to HR. Every handler is deliberately thin: it authenticates,
-delegates every rule to the Issue #62 schemas and the Issue #63/#65/#76
-services, and translates domain failures into fixed responses. They do not
-re-validate the duration range, the availability window, the name rules, the
-name allocation sequence, the FR-01 edit lock, or any FR-08 publication rule,
-because those already live in exactly one place.
+This module exposes exam creation, exam configuration updates, exam publication,
+and candidate registration to HR. Every handler is deliberately thin: it
+authenticates, delegates every rule to the Issue #62/#79 schemas and the
+Issue #63/#65/#76/#80 services, and translates domain failures into fixed
+responses. They do not re-validate the duration range, the availability window,
+the name rules, the name allocation sequence, the FR-01 edit lock, any FR-08
+publication rule, or any candidate-identity or question-selection rule, because
+those already live in exactly one place.
 
 The update handler in particular never queries ``AssessmentAttempt`` itself: the
 historical first-entry lock is owned by ``app.services.exam_update``, and
@@ -18,6 +19,15 @@ The publication handler likewise owns no lifecycle rule. It never inspects
 column. ``app.services.exam_publication.publish_exam`` decides eligibility,
 runs the Issue #75 validation, and performs the ``Created -> Published``
 transition; this route only maps its outcomes to HTTP.
+
+The candidate-registration handler owns no identity, selection, or token rule. It
+never queries ``Candidate`` or ``ExamQuestion``, never writes an ORM field, and
+never generates or hashes a token. ``app.services.candidate_registration``
+decides candidate reuse, phone canonicalization, question-selection validity, and
+token allocation. This route supplies the exam's persisted ``available_until`` as
+the invitation expiry, commits once, and maps outcomes to HTTP. It returns the raw
+invitation token exactly once and composes no URL, because no approved candidate
+route or link base exists.
 
 Authorization
 -------------
@@ -72,7 +82,15 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
+from app.models.exam import Exam
+from app.schemas.candidate import CandidateInvitationRequest, CandidateInvitationResponse
 from app.schemas.exam import ExamCreateRequest, ExamResponse, ExamUpdateRequest
+from app.services.candidate_registration import (
+    CandidateIdentityConflictError,
+    ExamNotFoundError,
+    InvalidQuestionSelectionError,
+    register_candidate_for_exam,
+)
 from app.services.exam_creation import create_exam
 from app.services.exam_name import ExamNameConflictError
 from app.services.exam_publication import (
@@ -89,6 +107,7 @@ from app.services.exam_update import (
     update_exam,
 )
 from app.services.hr_session import AuthenticatedHR
+from app.services.invitation_token import InvitationTokenUnavailableError
 
 router = APIRouter(prefix="/api/v1", tags=["exams"])
 
@@ -246,6 +265,92 @@ def _publish_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam could not be published",
+    )
+
+
+def _registration_exam_not_found() -> HTTPException:
+    """Return a fresh 404 for an unknown exam id on the invitation route.
+
+    Built separately from the other not-found builders so the invitation route can
+    diverge in wording without silently changing another route. The detail does
+    not echo the requested id.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam not found",
+    )
+
+
+def _registration_identity_conflict() -> HTTPException:
+    """Return a fresh 409 for an ambiguous or conflicting candidate identity.
+
+    Issue #80 requires a conflict rather than an automatic merge when the supplied
+    email and phone resolve to different candidates, or when a contact identifier
+    matches a candidate with a different name. The detail is fixed: it does not
+    say which identifier matched, which candidate was found, or how many records
+    were involved, so the response cannot be used to probe the candidate table.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Candidate identity conflict",
+    )
+
+
+def _registration_invalid() -> HTTPException:
+    """Return a fresh 422 for an invalid question selection or exam mismatch.
+
+    Covers the service's ``InvalidQuestionSelectionError`` (empty, duplicate,
+    nonexistent, or cross-exam question ids, and an invalid question snapshot) and
+    a body ``exam_id`` that disagrees with the path. The detail names the rule and
+    never echoes the submitted ids, so no client input is reflected back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Candidate registration request is invalid",
+    )
+
+
+def _registration_exam_mismatch() -> HTTPException:
+    """Return a fresh 422 when the body exam id disagrees with the path.
+
+    The path is authoritative, so a mismatched body is rejected rather than
+    ignored: silently registering the candidate against either exam would be a
+    wrong-exam invitation, which is the one outcome this route must never produce.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Exam id in the request body does not match the path",
+    )
+
+
+def _registration_token_unavailable() -> HTTPException:
+    """Return a fresh 503 when no unique invitation token could be allocated.
+
+    Token allocation is an internal capability, not a client error, so this is a
+    service-unavailable response rather than a 4xx. The detail is fixed and
+    carries no token, digest, or database text.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Invitation could not be created",
+    )
+
+
+def _registration_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during registration.
+
+    Fixed and generic: nothing about the database, the statement, the driver, or
+    the stack reaches the client.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Candidate could not be registered",
     )
 
 
@@ -441,3 +546,137 @@ def publish_exam_route(
         raise
 
     return ExamResponse.model_validate(exam)
+
+
+@router.post(
+    "/exams/{exam_id}/invitations",
+    response_model=CandidateInvitationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register_candidate_route(
+    exam_id: int,
+    request: CandidateInvitationRequest,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> CandidateInvitationResponse:
+    """Register one candidate for one exam and return their invitation token.
+
+    ``POST`` is the method because this creates a new invitation resource on every
+    call. The path names the parent exam explicitly, so the operation cannot be
+    confused with a configuration update on ``/exams/{exam_id}`` or with the
+    publication transition on ``/exams/{exam_id}/publication``.
+
+    The route owns no business rule. Candidate matching and safe reuse, phone
+    normalization, question-selection validation, snapshot validation, token
+    generation, and the atomic savepoint are all decided by
+    ``app.services.candidate_registration.register_candidate_for_exam``. The
+    handler never queries ``Candidate``, ``ExamQuestion``, or ``ExamInvitation``
+    itself, and it never writes an ORM field.
+
+    Path versus body exam id
+    ------------------------
+    The path id is authoritative. ``CandidateInvitationRequest`` still carries an
+    ``exam_id`` field from the Issue #79 contract, so a body value that disagrees
+    with the path is rejected with 422 before the service runs. The field is not
+    silently overridden: registering the candidate against a different exam than
+    the caller named would create an invitation for the wrong exam.
+
+    Invitation expiry
+    -----------------
+    ``expires_at`` is the target exam's persisted ``available_until``, read from
+    the exam the service already loaded. The approved product decision for this
+    field is that an invitation expires when its exam's link window closes; no
+    separate expiry policy is calculated here. ``invitation_validation`` continues
+    to enforce both the stored invitation expiry and the exam window.
+
+    Invitation token
+    ----------------
+    The raw token is returned exactly once, in this response, so HR can copy it
+    and distribute the invitation manually (PRD section 5.1 step 6, DD-13). The
+    Backend composes no URL: the approved PRD and the Frontend contract define no
+    candidate route or link base. Only the token digest is persisted, and the
+    token is never logged, audited, or echoed in an error (NFR-08). For that
+    reason this handler deliberately does not log the response body.
+
+    Authorization
+    -------------
+    ``get_authenticated_hr`` admits all three persisted HR roles, because the
+    approved PRD role table gives every HR role the same assessment-area
+    permissions. ``get_hr_management_actor`` is not used: it is scoped to account
+    management and would wrongly exclude ordinary ``HR``. Technical Support cannot
+    reach this handler, because that identity authenticates through the separate
+    Technical Support boundary and never resolves to an ``AuthenticatedHR``.
+
+    No exam-status gate is applied. The PRD workflow (section 5.1 steps 5-7) has HR
+    register candidates while the exam is still ``Created`` and publish afterwards,
+    so requiring ``Published`` here would contradict the documented flow.
+
+    Transaction ownership
+    ---------------------
+    The service flushes and never commits. This route commits exactly once after a
+    successful return, so one registration is one committed unit of work. Every
+    failure path rolls back explicitly, including a failed commit, so a rejected
+    registration leaves no candidate, invitation, or question-selection record.
+    """
+
+    # The path is authoritative; a disagreeing body id is refused, never ignored.
+    if request.exam_id != exam_id:
+        raise _registration_exam_mismatch()
+
+    # The approved decision: an invitation expires when its exam's window closes.
+    # The exam is loaded once here so the route can supply that persisted value;
+    # the service re-checks existence and still raises its own not-found error.
+    # This is one extra primary-key lookup, which is the cost of keeping the
+    # Issue #80 service's explicit-expiry contract unchanged.
+    try:
+        exam = db.get(Exam, exam_id)
+    except SQLAlchemyError:
+        db.rollback()
+        raise _registration_failed() from None
+
+    if exam is None:
+        db.rollback()
+        raise _registration_exam_not_found()
+
+    try:
+        response = register_candidate_for_exam(
+            db,
+            request,
+            expires_at=exam.available_until,
+        )
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamNotFoundError:
+        # Raised before any write, so there is nothing to discard.
+        db.rollback()
+        raise _registration_exam_not_found() from None
+    except CandidateIdentityConflictError:
+        # Raised after the read-only checks but before the write savepoint, so no
+        # candidate or invitation row was created.
+        db.rollback()
+        raise _registration_identity_conflict() from None
+    except InvalidQuestionSelectionError:
+        # Also raised during the read-only checks; nothing was written.
+        db.rollback()
+        raise _registration_invalid() from None
+    except InvitationTokenUnavailableError:
+        # The service's own savepoint already discarded the partial invitation.
+        db.rollback()
+        raise _registration_token_unavailable() from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # persisted candidate, invitation, or selection. A second rollback is a
+        # harmless no-op.
+        db.rollback()
+        raise _registration_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged and
+        # the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partial registration or a session holding a failed unit of work.
+        db.rollback()
+        raise
+
+    return response

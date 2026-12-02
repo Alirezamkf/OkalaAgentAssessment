@@ -780,25 +780,48 @@ def test_route_does_not_write_the_status_column() -> None:
     assert "exam.status =" not in source
 
 
-def test_route_does_not_query_questions_or_invitations() -> None:
-    """No content read and no invitation write in the handler."""
+def test_publication_handler_does_not_query_questions_or_invitations() -> None:
+    """No content read and no invitation write inside the publication handler.
+
+    The check is scoped to the handler's own body rather than the whole module.
+    ``exams.py`` also hosts the Issue #84 candidate-registration route, which
+    legitimately imports the candidate schemas and the Issue #80 registration
+    service. Scanning module-level imports would therefore fail on a correct
+    module, so the assertions below inspect only what the publication handler
+    itself references and calls.
+    """
 
     module_path = (
         Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "exams.py"
     )
     tree = ast.parse(module_path.read_text(encoding="utf-8"))
 
-    imported: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            imported.append(node.module)
-        elif isinstance(node, ast.Import):
-            imported.extend(alias.name for alias in node.names)
+    handler = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "publish_exam_route"
+    )
 
-    forbidden = ("exam_question", "exam_invitation", "candidate", "assessment_attempt")
-    assert not [
-        name for name in imported if any(part in name for part in forbidden)
-    ]
+    referenced: list[str] = []
+    for node in ast.walk(handler):
+        if isinstance(node, ast.Name):
+            referenced.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            referenced.append(node.attr)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            referenced.append(node.func.id)
+
+    forbidden = (
+        "ExamQuestion",
+        "ExamQuestionOption",
+        "ExamInvitation",
+        "Candidate",
+        "AssessmentAttempt",
+        "register_candidate_for_exam",
+    )
+    assert not [name for name in referenced if name in forbidden]
+    # The only service the publication handler may call is the publication one.
+    assert "publish_exam" in referenced
 
 
 # ---------------------------------------------------------------------------
