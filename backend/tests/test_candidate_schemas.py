@@ -133,7 +133,7 @@ def test_invitation_response_supports_new_candidate():
         email="sara@example.com",
         phone=None,
         candidate_reused=False,
-        invitation_url="https://example.com/invitation/secure-token",
+        invitation_token="raw-invitation-token",
     )
     assert response.candidate_reused is False
     assert response.invitation_id == 50
@@ -148,7 +148,7 @@ def test_invitation_response_supports_reused_candidate():
         email="sara@example.com",
         phone=None,
         candidate_reused=True,
-        invitation_url="https://example.com/invitation/secure-token",
+        invitation_token="raw-invitation-token",
     )
     assert response.candidate_reused is True
 
@@ -162,7 +162,7 @@ def test_invitation_response_rejects_candidate_id():
             candidate_name="Sara Ahmadi",
             email="sara@example.com",
             candidate_reused=False,
-            invitation_url="https://example.com/invitation/secure-token",
+            invitation_token="raw-invitation-token",
         )
 
 
@@ -175,7 +175,7 @@ def test_invitation_response_rejects_candidate_code():
             candidate_name="Sara Ahmadi",
             email="sara@example.com",
             candidate_reused=False,
-            invitation_url="https://example.com/invitation/secure-token",
+            invitation_token="raw-invitation-token",
         )
 
 
@@ -205,7 +205,12 @@ def test_registration_rejects_unsupported_phone_region():
         )
 
 
-def test_invitation_response_rejects_invalid_url():
+def test_invitation_response_rejects_empty_token():
+    """A successful registration always yields a token, so an empty one is invalid.
+
+    This replaces the former ``invitation_url`` URL-validity test: the response no
+    longer carries a URL, and a blank token would be an unusable invitation.
+    """
     with pytest.raises(ValidationError):
         CandidateInvitationResponse(
             invitation_id=50,
@@ -214,7 +219,7 @@ def test_invitation_response_rejects_invalid_url():
             email="sara@example.com",
             phone=None,
             candidate_reused=False,
-            invitation_url="not-a-valid-url",
+            invitation_token="",
         )
 
 
@@ -232,7 +237,7 @@ def test_strict_models_reject_unknown_fields():
             exam_id=10,
             candidate_name="Sara Ahmadi",
             candidate_reused=False,
-            invitation_url="https://example.com/invitation/token",
+            invitation_token="raw-invitation-token",
             unexpected_field="x",
         )
 

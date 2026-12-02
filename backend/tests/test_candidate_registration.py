@@ -443,7 +443,8 @@ def test_raw_token_not_persisted(db, seeded, monkeypatch):
     invitation = db.get(ExamInvitation, response.invitation_id)
     assert invitation.token_hash == token_digest("fixed-raw-token-for-test")
     assert "fixed-raw-token-for-test" not in str(invitation.token_hash)
-    assert response.invitation_url is None
+    # The raw token is returned once to the caller and never persisted.
+    assert response.invitation_token == "fixed-raw-token-for-test"
 
 
 def test_token_hash_collision_is_bounded_and_translated(db, seeded, monkeypatch):
@@ -561,8 +562,12 @@ def test_registration_succeeds_without_any_url_configuration(db, seeded, monkeyp
     monkeypatch.delenv("INVITATION_BASE_URL", raising=False)
     response = register(db, make_request())
     db.commit()
-    assert response.invitation_url is None
-    assert "candidate/verify" not in str(response.model_dump())
+    # No URL is composed and no base URL is required: the caller gets the raw
+    # token and the Frontend builds the link once its route is agreed.
+    assert response.invitation_token
+    dumped = str(response.model_dump())
+    assert "candidate/verify" not in dumped
+    assert "http://" not in dumped and "https://" not in dumped
     assert db.scalar(select(ExamInvitation).where(
         ExamInvitation.id == response.invitation_id
     )) is not None

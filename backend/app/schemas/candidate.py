@@ -4,7 +4,6 @@ from typing import Self
 
 import phonenumbers
 from pydantic import (
-    AnyHttpUrl,
     BaseModel,
     EmailStr,
     Field,
@@ -143,7 +142,22 @@ class CandidateInvitationRequest(CandidateRegistrationRequest):
 
 
 class CandidateInvitationResponse(StrictModel):
-    """Safe HR-facing result after an invitation has been created."""
+    """Safe HR-facing result after an invitation has been created.
+
+    ``invitation_token`` carries the raw bearer token exactly once, so HR can copy
+    it and distribute the invitation manually (PRD section 5.1 step 6, DD-13).
+    Only the token itself is returned: the Backend does not compose a URL, because
+    the approved PRD and the Frontend contract do not define a candidate route or
+    a link base URL.
+
+    The field replaces the earlier ``invitation_url``. That field was URL-typed and
+    never populated, so it could not represent a raw token without pretending the
+    token was a URL. Nothing consumed it, so the contract is changed rather than
+    kept misleading.
+
+    The token is a credential: it must never be logged, persisted, or included in
+    an exception, audit record, metric, or diagnostic output (NFR-08).
+    """
 
     invitation_id: PositiveInt
     exam_id: PositiveInt
@@ -151,4 +165,4 @@ class CandidateInvitationResponse(StrictModel):
     email: EmailStr | None = None
     phone: str | None = None
     candidate_reused: bool
-    invitation_url: AnyHttpUrl | None = None
+    invitation_token: str = Field(min_length=1, max_length=512)

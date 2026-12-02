@@ -847,6 +847,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # exposes no question text, option text, answer key, candidate, or
         # attempt data, and it creates no invitation.
         "/api/v1/exams/{exam_id}/publication",
+        # Issue #84: authenticated HR candidate registration. It accepts candidate
+        # contact details and an explicit ExamQuestion selection and returns the
+        # created invitation with the raw invitation token once. The token is a
+        # bearer credential for the candidate flow, not assessment content: the
+        # response carries no question text, option text, answer key, score,
+        # attempt, or recording data, and the token digest is never returned.
+        # Candidate reuse, selection validation, and token generation are decided
+        # by the Issue #80 service; the route only maps outcomes to HTTP.
+        "/api/v1/exams/{exam_id}/invitations",
         # Issue #71: authenticated HR template question creation. It accepts a
         # question and its complete option set and returns the persisted
         # question with correctness flags to the authorized HR caller only.

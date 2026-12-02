@@ -133,8 +133,14 @@ def _persist_invitation(
     exam: Exam,
     expires_at: datetime,
     questions: list[ExamQuestion],
-) -> ExamInvitation:
-    """Create the invitation and selections; only the digest is persisted."""
+) -> tuple[ExamInvitation, str]:
+    """Create the invitation and selections; only the digest is persisted.
+
+    Returns the persisted invitation and the raw token. The raw token is the only
+    copy that will ever exist: it is not stored on the ORM object, not written to
+    a column, and not retained anywhere else, so the caller must hand it straight
+    to the authorized HR response (PRD section 5.1 step 6).
+    """
     for _ in range(MAX_TOKEN_PERSIST_ATTEMPTS):
         raw_token = allocate_unique_invitation_token(db)
         digest = hash_invitation_token(raw_token)
@@ -173,7 +179,7 @@ def _persist_invitation(
                 )
             )
         db.flush()
-        return invitation
+        return invitation, raw_token
 
     raise InvitationTokenUnavailableError()
 
@@ -190,7 +196,14 @@ def register_candidate_for_exam(
         db: Caller-owned SQLAlchemy session. It is never committed here.
         request: Already-validated HR registration request.
         expires_at: Explicit invitation expiry supplied by the caller. Issue #80
-            defines no expiration policy, so the service does not derive one.
+            defines no expiration policy, so the service does not derive one. The
+            API route supplies the target exam's persisted ``available_until``,
+            which is the approved product decision for this field.
+
+    Returns:
+        The HR-facing response, including the raw ``invitation_token``. That
+        token is returned exactly once and is never persisted, logged, or carried
+        on an ORM object; only its SHA-256 digest reaches the database.
 
     Raises:
         ExamNotFoundError: The target exam does not exist.
@@ -232,7 +245,7 @@ def register_candidate_for_exam(
         except ValueError as error:
             raise CandidateIdentityConflictError(str(error)) from error
 
-        invitation = _persist_invitation(
+        invitation, raw_token = _persist_invitation(
             db,
             candidate_id=candidate.id,
             exam=exam,
@@ -247,4 +260,5 @@ def register_candidate_for_exam(
         email=candidate.email,
         phone=candidate.phone,
         candidate_reused=candidate_reused,
+        invitation_token=raw_token,
     )
