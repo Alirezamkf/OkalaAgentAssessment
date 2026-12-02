@@ -12,7 +12,7 @@ The PRD rules under test are FR-12 (page 7), section 5.2 step 3 (page 4), DD-04
 import json
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -217,38 +217,43 @@ def test_blank_phone_is_rejected() -> None:
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
 def test_blank_token_is_rejected(blank: str) -> None:
-    with pytest.raises(ValidationError):
-        build(token=blank)
+    request = build(token=blank)
+    with pytest.raises(CandidateIdentityInputError, match="Invalid invitation token"):
+        normalize_identity_contact(request)
 
 
 def test_short_token_is_rejected() -> None:
-    with pytest.raises(ValidationError, match="malformed"):
-        build(token="abc123")
+    request = build(token="abc123")
+    with pytest.raises(CandidateIdentityInputError, match="Invalid invitation token"):
+        normalize_identity_contact(request)
 
 
 def test_token_with_illegal_characters_is_rejected() -> None:
     """A token outside the URL-safe Base64 alphabet is malformed, not unknown."""
 
-    with pytest.raises(ValidationError, match="malformed"):
-        build(token="A1b2C3d4E5f6G7h8I9j0 K1l2M3n4O5p6Q7r8S9t0UvW")
+    request = build(token="A1b2C3d4E5f6G7h8I9j0 K1l2M3n4O5p6Q7r8S9t0UvW")
+    with pytest.raises(CandidateIdentityInputError, match="Invalid invitation token"):
+        normalize_identity_contact(request)
 
 
 def test_token_with_url_unsafe_characters_is_rejected() -> None:
-    with pytest.raises(ValidationError, match="malformed"):
-        build(token="A1b2C3d4E5f6G7h8I9j0/K1l2M3n4O5p6Q7r8S9t0UvW+")
+    request = build(token="A1b2C3d4E5f6G7h8I9j0/K1l2M3n4O5p6Q7r8S9t0UvW+")
+    with pytest.raises(CandidateIdentityInputError, match="Invalid invitation token"):
+        normalize_identity_contact(request)
 
 
 def test_over_long_token_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        build(token="a" * (MAX_TOKEN_LENGTH + 1))
+    request = build(token="a" * (MAX_TOKEN_LENGTH + 1))
+    with pytest.raises(CandidateIdentityInputError, match="Invalid invitation token"):
+        normalize_identity_contact(request)
 
 
 def test_token_is_preserved_verbatim() -> None:
-    """The token is opaque: it must not be case-folded or otherwise altered."""
+    """A valid opaque token is kept byte-for-byte for digest calculation."""
 
-    request = build(token=f"  {TOKEN}  ")
-
+    request = build()
     assert request.token == TOKEN
+    assert normalize_identity_contact(request).email == "sara@example.com"
 
 
 def test_token_is_required() -> None:
@@ -370,13 +375,7 @@ def test_mismatch_outcome_is_a_single_generic_value() -> None:
 
 
 def test_validation_error_body_never_echoes_the_token() -> None:
-    """The reason this module has no model-level validator.
-
-    A ``mode="after"`` validator would make Pydantic echo the whole request body,
-    token included, and FastAPI writes ``exc.errors()`` into the 422 response.
-    Every rule here is field-level or a plain function, so the worst case is the
-    single offending field being echoed.
-    """
+    """Token-shape failures are handled outside Pydantic's 422 machinery."""
 
     probe = FastAPI()
 
@@ -384,25 +383,52 @@ def test_validation_error_body_never_echoes_the_token() -> None:
     def verify(
         request: CandidateIdentityVerificationRequest,
     ) -> CandidateIdentityVerificationResponse:
+        try:
+            normalize_identity_contact(request)
+        except CandidateIdentityInputError as error:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid identity verification input",
+            ) from error
         return CandidateIdentityVerificationResponse(
             outcome=CandidateIdentityVerificationOutcome.VERIFIED
         )
 
     client = TestClient(probe)
 
-    # Missing contact identifier: the cross-field rule, raised as a domain error.
-    valid = client.post("/verify", json={"token": TOKEN})
+    valid = client.post(
+        "/verify", json={"token": TOKEN, "email": "sara@example.com"}
+    )
     assert valid.status_code == 200
 
-    # Malformed token: the echoed input is the token field itself, which the
-    # caller already supplied, and no other field is disclosed.
-    malformed = client.post("/verify", json={"token": "short", "email": "a@b.com"})
-    assert malformed.status_code == 422
-    assert "sara@example.com" not in malformed.text
+    secret_tokens = [
+        "short",
+        "A1b2C3d4E5f6G7h8I9j0 K1l2M3n4O5p6Q7r8S9t0UvW",
+        "a" * (MAX_TOKEN_LENGTH + 1),
+    ]
+    for secret in secret_tokens:
+        response = client.post(
+            "/verify", json={"token": secret, "email": "sara@example.com"}
+        )
+        assert response.status_code == 400
+        assert secret not in response.text
+        assert "Invalid identity verification input" in response.text
 
-    # Unexpected field: only that field is echoed.
+    # SkipValidation also prevents a non-string token value from being echoed.
+    non_string_secret = {"private": "do-not-echo-this"}
+    response = client.post(
+        "/verify",
+        json={"token": non_string_secret, "email": "sara@example.com"},
+    )
+    assert response.status_code == 400
+    assert "do-not-echo-this" not in response.text
+
+    # Missing token has no token value to disclose; unknown fields remain forbidden.
+    missing = client.post("/verify", json={"email": "sara@example.com"})
+    assert missing.status_code == 422
     extra = client.post(
-        "/verify", json={"token": TOKEN, "email": "sara@example.com", "candidate_id": 42}
+        "/verify",
+        json={"token": TOKEN, "email": "sara@example.com", "candidate_id": 42},
     )
     assert extra.status_code == 422
     assert TOKEN not in extra.text
