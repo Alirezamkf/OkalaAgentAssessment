@@ -4,6 +4,11 @@ This module adds the PRD's failed-attempt policy on top of the Issue #88
 verification service. It does not re-implement identity matching: it calls
 ``verify_candidate_identity`` and only decides what to persist afterwards.
 
+Issue #96 adds one more thing to that "what to persist" step: the first
+successful verification stamps ``identity_verified_at`` from the same server
+clock, so a later request can tell from the database that identity was already
+established. The lockout state and the verification record stay independent.
+
 PRD rules enforced here
 -----------------------
 * FR-11 (page 7): five unsuccessful identity matches lock the link for fifteen
@@ -14,6 +19,8 @@ PRD rules enforced here
 * DD-07 (page 16): five identity errors begin the fifteen-minute lock.
 * NFR-08 (page 13): no raw token, contact value, or counter is logged or
   returned.
+* FR-15 (page 7) and section 5.2 (page 4): consent comes after identity, so a
+  successful verification must leave a durable record (Issue #96).
 
 "Consecutive" is what makes the reset rule well defined: only a successful match
 breaks the run, so a success clears the counter and the lock.
@@ -183,8 +190,10 @@ def verify_candidate_identity_with_lockout(
     4. If the invitation is actively locked, reject with the generic mismatch
        without comparing contacts and without touching the counter.
     5. Otherwise compare through the Issue #88 service.
-    6. On a match, clear the counter and the lock. On a mismatch, increment the
-       counter and, at the threshold, set the lock expiry from the server clock.
+    6. On a match, clear the counter and the lock, and stamp
+       ``identity_verified_at`` if it is still empty (Issue #96). On a mismatch,
+       increment the counter and, at the threshold, set the lock expiry from the
+       server clock. A mismatch never touches ``identity_verified_at``.
     7. Flush. The caller commits.
 
     Args:
@@ -273,9 +282,17 @@ def verify_candidate_identity_with_lockout(
         invitation.failed_identity_attempts = 0
         invitation.identity_locked_until = None
         locked_until = None
+        # Issue #96: record the first successful verification only. A later
+        # success must not move the timestamp, because it is the historical fact
+        # that identity was established, not a "last seen" value.
+        if invitation.identity_verified_at is None:
+            invitation.identity_verified_at = now
     else:
         attempts = invitation.failed_identity_attempts + 1
         invitation.failed_identity_attempts = attempts
+        # Issue #96: a failed attempt never sets, clears, or moves the
+        # verification timestamp. It is deliberately absent from this branch, so
+        # a failure after an earlier success leaves the record intact.
         if attempts >= IDENTITY_LOCKOUT_THRESHOLD:
             locked_until = now + IDENTITY_LOCKOUT_DURATION
             invitation.identity_locked_until = locked_until

@@ -72,6 +72,16 @@ class ExamInvitation(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # Issue #96: when the candidate first proved identity for this invitation.
+    # Nullable because an invitation starts unverified, and because a failed
+    # attempt must leave it null rather than recording anything. It is written
+    # only by the identity-verification service from the server clock, and it is
+    # deliberately independent of ``identity_locked_until``: a later lockout must
+    # not erase the historical fact that identity was once verified.
+    identity_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     candidate: Mapped["Candidate"] = relationship(back_populates="invitations")
     exam: Mapped["Exam"] = relationship(back_populates="invitations")
