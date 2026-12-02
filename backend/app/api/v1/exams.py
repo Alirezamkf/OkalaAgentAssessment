@@ -633,7 +633,6 @@ def register_candidate_route(
     except SQLAlchemyError:
         db.rollback()
         raise _registration_failed() from None
-
     if exam is None:
         db.rollback()
         raise _registration_exam_not_found()
