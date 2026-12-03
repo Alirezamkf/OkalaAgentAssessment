@@ -40,12 +40,19 @@ The approved PRD governs this contract:
 
 Why the six statuses are not redefined here
 -------------------------------------------
-The approved Recording Status Contract (Issue #113) fixes exactly six values and
-their transitions, and Issue #19 already implemented them as
-``app.models.recording_metadata.RecordingStatus`` with ``can_transition_to`` and
-the ``ck_recording_metadata_status_allowed`` database constraint. This module
-imports that enum and uses it directly. It defines no second status vocabulary,
-no alias, and no extra lifecycle value, so the schema and the ORM cannot drift.
+The approved Recording Status Contract fixes exactly six values and
+their transitions. Issue #19 implements these values in the ORM as
+``app.models.recording_metadata.RecordingStatus`` and declares the
+``ck_recording_metadata_status_allowed`` constraint.
+
+However, the current database migration does not create that status constraint.
+PostgreSQL therefore does not enforce the six approved values at the database
+level.
+
+This schema imports the ORM enum directly and validates the six approved values
+at the schema boundary. The missing database constraint is documented separately
+and must be addressed by a dedicated migration issue. This module defines no
+second status vocabulary, no alias, and no extra lifecycle value.
 
 Why the session identifier is not persisted
 -------------------------------------------
