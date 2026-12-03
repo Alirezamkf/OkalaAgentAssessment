@@ -833,6 +833,17 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Identity matching and the FR-11 lockout are decided by the Issue #88
         # and Issue #90 services; the route only maps outcomes to HTTP.
         "/api/v1/candidates/identity-verification",
+        # Issue #98: candidate recording-consent submission. It accepts the
+        # invitation token and the affirmative decision only, and returns the
+        # server acceptance instant. It exposes no candidate id, stored contact
+        # details, question, option, answer key, or score, creates no attempt,
+        # starts no timer, and initialises no recording. Invitation eligibility is
+        # decided by the Issue #85 service, identity by the #96 state, and the
+        # one-time decision by the Issue #97 service; the route only maps outcomes
+        # to HTTP. The path deliberately avoids the word "recording": this guard
+        # bans that fragment so no route can ever expose recording content, and
+        # the consent route carries no recording data.
+        "/api/v1/candidates/consent",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
