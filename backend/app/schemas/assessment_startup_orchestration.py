@@ -221,8 +221,9 @@ class StartupOutcome(str, Enum):
         A precondition outside recording failed. ``prerequisite`` names it.
 
     ``NOT_STARTABLE``
-        The prepared attempt is in a state from which startup is not possible:
-        terminal, missing, or an unexplained lifecycle inconsistency.
+        The attempt already has a terminal status: ``Submitted``, ``Timed Out``,
+        ``Interrupted``, or ``Cancelled``. These are the only statuses for which
+        ``derive_startup_outcome`` returns ``NOT_STARTABLE``.
 
     Only ``STARTED`` and ``RESUMED`` describe an ``In Progress`` attempt. Every
     other outcome is an initial-startup failure and therefore describes an
