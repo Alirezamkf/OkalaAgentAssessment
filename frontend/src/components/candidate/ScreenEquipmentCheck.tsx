@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import candidatePortrait from '../../assets/images/candidate_webcam_portrait_1795960082310.jpg';
 
 export type EquipmentSimState = 'all-ready' | 'cam-error' | 'screen-error' | 'permission-denied';
@@ -8,8 +9,6 @@ interface ScreenEquipmentCheckProps {
   onJumpToScreen: (screen: 'equipment' | 'readiness' | 'exam') => void;
   onNotify: (type: 'info' | 'success' | 'warning' | 'error', title: string, description?: string) => void;
 }
-
-const CANDIDATE_PORTRAIT_URL = candidatePortrait.src;
 
 export const ScreenEquipmentCheck: React.FC<ScreenEquipmentCheckProps> = ({
   onNextStep,
@@ -315,10 +314,11 @@ export const ScreenEquipmentCheck: React.FC<ScreenEquipmentCheckProps> = ({
                           className="w-full h-full object-cover scale-x-[-1]"
                         />
                       ) : !imgFailed ? (
-                        <img
-                          src={CANDIDATE_PORTRAIT_URL}
+                        <Image
+                          src={candidatePortrait}
+                          fill
+                          sizes="100vw"
                           alt="نمای دوربین داوطلب آماده ارزیابی در محیط کار آرام"
-                          referrerPolicy="no-referrer"
                           onError={() => setImgFailed(true)}
                           className="w-full h-full object-cover"
                         />

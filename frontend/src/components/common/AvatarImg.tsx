@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Image from 'next/image';
 
 interface AvatarImgProps {
   src?: string;
@@ -26,11 +27,13 @@ export const AvatarImg: React.FC<AvatarImgProps> = ({
   }
 
   return (
-    <img
+    <Image
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
+      width={44}
+      height={44}
       className={`common-avatar__image ${className}`}
     />
   );
