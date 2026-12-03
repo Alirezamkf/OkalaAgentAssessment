@@ -114,7 +114,7 @@ erDiagram
         TIMESTAMPTZ created_at "NOT NULL; now()"
         TIMESTAMPTZ started_at "NULL"
         TIMESTAMPTZ completed_at "NULL"
-        TIMESTAMPTZ deadline_at "NOT NULL; no default"
+        TIMESTAMPTZ deadline_at "NULL until In Progress; then server deadline"
         INTEGER current_question_position "NULL"
         NUMERIC102 official_score "NULL"
         NUMERIC102 max_score "NULL"
