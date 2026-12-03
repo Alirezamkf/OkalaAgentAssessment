@@ -44,6 +44,7 @@ class AttemptPreparationStatus(str, Enum):
     IDENTITY_NOT_VERIFIED = "Identity Not Verified"
     CONSENT_NOT_ACCEPTED = "Consent Not Accepted"
     TERMINAL_ATTEMPT = "Terminal Attempt"
+    IDENTITY_LOCKED = "Identity Locked"
     UNUSABLE_INVITATION = "Unusable Invitation"
 
 
@@ -131,6 +132,22 @@ def prepare_candidate_assessment_attempt(
         return AttemptPreparationResult(
             AttemptPreparationStatus.UNUSABLE_INVITATION, attempt, validation
         )
+
+    # A later run of failed identity checks can lock an invitation even after
+    # an earlier successful verification. FR-11 still blocks a new start while
+    # that server-side lock is active; it does not invalidate an already-running
+    # attempt (handled above).
+    now = (now_fn or (lambda: datetime.now(timezone.utc)))()
+    if now.tzinfo is None or now.utcoffset() is None:
+        now = now.replace(tzinfo=timezone.utc)
+    locked_until = invitation.identity_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None or locked_until.utcoffset() is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if now < locked_until:
+            return AttemptPreparationResult(
+                AttemptPreparationStatus.IDENTITY_LOCKED, attempt, validation
+            )
 
     # Identity must be a persisted successful verification for this invitation.
     if invitation.identity_verified_at is None:
