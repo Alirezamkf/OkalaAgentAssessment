@@ -301,6 +301,48 @@ def test_concurrent_reentry_returns_the_in_progress_attempt_unchanged(engine, cl
 # ---------------------------------------------------------------------------
 
 
+def test_clearing_an_obsolete_deadline_keeps_the_response_consistent(engine, clean):
+    """The flushed clear and the returned response agree on PostgreSQL.
+
+    This is the production path: the clear is a real UPDATE inside the caller's
+    transaction, and the response must not keep advertising the old deadline.
+    """
+
+    invitation_id, token = seed(engine)
+    obsolete_deadline = NOW + timedelta(minutes=25)
+
+    with Session(engine) as session:
+        invitation = session.get(ExamInvitation, invitation_id)
+        session.add(AssessmentAttempt(
+            exam_id=invitation.exam_id,
+            candidate_id=invitation.candidate_id,
+            exam_invitation_id=invitation.id,
+            status=AttemptStatus.NOT_STARTED,
+            started_at=None,
+            deadline_at=obsolete_deadline,
+        ))
+        session.commit()
+
+    with Session(engine) as session:
+        result = prepare(session, token)
+        assert result.status is AttemptPreparationStatus.ALREADY_PREPARED
+        assert result.invitation.response.attempt_deadline_at is None
+        prepared_id = result.attempt.id
+        session.commit()
+
+    with Session(engine) as session:
+        attempt = session.scalar(
+            select(AssessmentAttempt).where(
+                AssessmentAttempt.exam_invitation_id == invitation_id
+            )
+        )
+        assert attempt.id == prepared_id
+        assert attempt.deadline_at is None
+        assert attempt.started_at is None
+
+    assert attempt_count(engine, invitation_id) == 1
+
+
 def test_caller_rollback_discards_the_prepared_attempt(engine, clean):
     """A released savepoint stays inside the caller's transaction on PostgreSQL."""
 

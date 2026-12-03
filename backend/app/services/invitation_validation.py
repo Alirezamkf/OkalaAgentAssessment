@@ -141,6 +141,38 @@ def _result(
     )
 
 
+def refresh_validation_response(
+    result: InvitationValidationResult,
+) -> InvitationValidationResult:
+    """Rebuild the public response from the currently resolved entities.
+
+    ``response`` is a snapshot taken when the token was validated. A caller that
+    changes an entity afterwards (Issue #110 clears an obsolete provisional
+    deadline on a Not Started attempt) would otherwise return a response that
+    contradicts the row it just persisted. The outcome is carried over
+    unchanged, because this only refreshes the values the response is derived
+    from; it never re-decides eligibility.
+
+    A result without resolved entities has nothing to rebuild from and is
+    returned as-is, so every generic invalid outcome keeps its exact shape.
+    """
+
+    if (
+        result.invitation is None
+        or result.candidate is None
+        or result.exam is None
+    ):
+        return result
+
+    return _result(
+        result.outcome,
+        invitation=result.invitation,
+        candidate=result.candidate,
+        exam=result.exam,
+        attempt=result.attempt,
+    )
+
+
 def validate_invitation_token(
     db: Session,
     token: object,

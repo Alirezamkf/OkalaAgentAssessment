@@ -39,6 +39,7 @@ from app.models import (
     InvitationStatus,
 )
 from app.schemas.candidate_assessment_start import CandidateAssessmentStartRequest
+from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.services.candidate_assessment_attempt_preparation import (
     AttemptPreparationStatus,
     prepare_candidate_assessment_attempt,
@@ -295,6 +296,108 @@ def test_reuse_clears_an_obsolete_provisional_deadline(db):
     assert result.attempt.id == existing.id
     assert existing.deadline_at is None
     assert existing.started_at is None
+    assert len(attempts(db)) == 1
+
+
+def test_clearing_an_obsolete_deadline_also_clears_it_from_the_response(db):
+    """The returned response must agree with the row the service just flushed.
+
+    ``validation.response`` is built while the token is validated, before the
+    obsolete deadline is cleared. Without a rebuild, the caller would receive a
+    response advertising a deadline that no longer exists in the database.
+    """
+
+    invitation, token = seed(db)
+    obsolete_deadline = NOW + timedelta(minutes=25)
+    existing = add_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED,
+        started_at=None, deadline_at=obsolete_deadline,
+    )
+    original_id = existing.id
+
+    result = prepare(db, token)
+
+    # The outcome and identity are unchanged.
+    assert result.status is AttemptPreparationStatus.ALREADY_PREPARED
+    assert result.attempt.id == original_id
+    assert result.invitation.attempt is not None
+    assert result.invitation.attempt.id == original_id
+
+    # The persisted row and the returned response now agree.
+    assert existing.deadline_at is None
+    assert result.invitation.response.attempt_deadline_at is None
+
+    # Exactly one attempt exists for the invitation.
+    assert len(attempts(db)) == 1
+    assert attempts(db)[0].id == original_id
+
+
+def test_clearing_an_obsolete_deadline_keeps_the_rest_of_the_response(db):
+    """Rebuilding the response must not blank its other scheduling metadata."""
+
+    invitation, token = seed(db)
+    existing = add_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED,
+        started_at=None, deadline_at=NOW + timedelta(minutes=25),
+    )
+
+    result = prepare(db, token)
+
+    response = result.invitation.response
+    assert response.outcome is InvitationValidationOutcome.ELIGIBLE
+    assert response.exam_name is not None
+    assert response.exam_duration_minutes is not None
+    assert response.exam_available_from is not None
+    assert response.exam_available_until is not None
+    assert response.invitation_expires_at is not None
+    assert result.invitation.exam is not None
+    assert result.invitation.candidate is not None
+    assert existing.deadline_at is None
+
+
+def test_reuse_without_an_obsolete_deadline_reports_no_deadline(db):
+    """The already-clean case is unaffected by the rebuild."""
+
+    invitation, token = seed(db)
+    existing = add_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED,
+        started_at=None, deadline_at=None,
+    )
+
+    result = prepare(db, token)
+
+    assert result.status is AttemptPreparationStatus.ALREADY_PREPARED
+    assert result.attempt.id == existing.id
+    assert existing.deadline_at is None
+    assert result.invitation.response.attempt_deadline_at is None
+    assert len(attempts(db)) == 1
+
+
+def test_clearing_an_obsolete_deadline_does_not_commit(db):
+    """The rebuild must not change transaction ownership."""
+
+    invitation, token = seed(db)
+    obsolete_deadline = NOW + timedelta(minutes=25)
+    existing = add_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED,
+        started_at=None, deadline_at=obsolete_deadline,
+    )
+    original_id = existing.id
+
+    prepare(db, token)
+
+    assert db.in_transaction()
+    assert existing.deadline_at is None
+
+    # The clear happened inside the caller's transaction, so a rollback puts the
+    # row back exactly as the caller committed it.
+    db.rollback()
+
+    reloaded = db.scalar(
+        select(AssessmentAttempt).where(AssessmentAttempt.id == original_id)
+    )
+    assert reloaded is not None
+    assert as_utc(reloaded.deadline_at) == obsolete_deadline
     assert len(attempts(db)) == 1
 
 

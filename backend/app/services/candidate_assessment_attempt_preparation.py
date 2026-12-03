@@ -31,6 +31,7 @@ from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.services.invitation_validation import (
     TERMINAL_ATTEMPT_STATUSES,
     InvitationValidationResult,
+    refresh_validation_response,
     validate_invitation_token,
 )
 
@@ -186,6 +187,10 @@ def prepare_candidate_assessment_attempt(
             if attempt.deadline_at is not None:
                 attempt.deadline_at = None
                 db.flush()
+                # ``validation.response`` was built before this clear, so it
+                # still carries the obsolete deadline. Rebuild it from the
+                # flushed row so the response and the database agree.
+                validation = refresh_validation_response(validation)
             return AttemptPreparationResult(
                 AttemptPreparationStatus.ALREADY_PREPARED, attempt, validation
             )
