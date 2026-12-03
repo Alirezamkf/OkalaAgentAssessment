@@ -102,7 +102,11 @@ def _response(
         exam_available_from=_as_utc(exam.available_from),
         exam_available_until=_as_utc(exam.available_until),
         invitation_expires_at=_as_utc(invitation.expires_at),
-        attempt_deadline_at=_as_utc(attempt.deadline_at) if attempt is not None else None,
+        attempt_deadline_at=(
+            _as_utc(attempt.deadline_at)
+            if attempt is not None and attempt.deadline_at is not None
+            else None
+        ),
     )
 
 
@@ -230,7 +234,7 @@ def validate_invitation_token(
 
         if attempt is not None:
             if attempt.status == AttemptStatus.IN_PROGRESS:
-                if now < _as_utc(attempt.deadline_at):
+                if attempt.deadline_at is not None and now < _as_utc(attempt.deadline_at):
                     return _result(
                         InvitationValidationOutcome.IN_PROGRESS,
                         invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
