@@ -367,12 +367,12 @@ class StartupResult(StrictModel):
 
     ``status``
         The attempt's status after the operation. It is ``In Progress`` for a
-        successful startup, and it is always ``Not Started`` for a failure: a
-        failed startup describes an attempt that never started, so it cannot
-        describe one that is already running or already finished. Typed as
-        ``AttemptStatus`` rather than a literal because the status is read from
-        the attempt rather than asserted by this contract, and the validator
-        enforces the ``Not Started`` rule for every failure outcome.
+        successful startup. Initial prerequisite and recording failures preserve
+        ``Not Started`; ``NOT_STARTABLE`` preserves the existing terminal
+        status (``Submitted``, ``Timed Out``, ``Interrupted``, or
+        ``Cancelled``) that made startup impossible. Typed as
+        ``AttemptStatus`` because the result reports the attempt's actual
+        lifecycle state rather than replacing it with a generic failure state.
 
     ``started_at`` / ``deadline_at``
         The server-produced clock. Both are present for ``STARTED`` and
@@ -465,13 +465,24 @@ class StartupResult(StrictModel):
                 )
             return self
 
-        # Every failure path: no clock, no question, never In Progress, and the
-        # attempt is still Not Started. A failure describes an attempt that never
-        # started, so it cannot describe one that is already running or already
-        # finished.
-        if self.status is not AttemptStatus.NOT_STARTED:
+        # Every failure has no clock and releases no question. Initial
+        # prerequisite/recording failures leave the attempt Not Started.
+        # Not Startable is different: it preserves the terminal status that
+        # caused startup to be impossible.
+        if self.outcome is StartupOutcome.NOT_STARTABLE:
+            terminal_statuses = (
+                AttemptStatus.SUBMITTED,
+                AttemptStatus.TIMED_OUT,
+                AttemptStatus.INTERRUPTED,
+                AttemptStatus.CANCELLED,
+            )
+            if self.status not in terminal_statuses:
+                raise ValueError(
+                    "Not Startable must preserve a terminal attempt status"
+                )
+        elif self.status is not AttemptStatus.NOT_STARTED:
             raise ValueError(
-                "A failed startup describes an attempt that is Not Started, "
+                "An initial startup failure must report Not Started, "
                 f"not {self.status.value}"
             )
         if self.started_at is not None or self.deadline_at is not None:

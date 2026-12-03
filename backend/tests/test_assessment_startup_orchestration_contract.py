@@ -536,22 +536,40 @@ def test_the_resumed_documentation_does_not_claim_a_readiness_or_deadline_check(
     assert "already ``in progress`` and still inside" not in resumed_doc
 
 
-def test_not_startable_result_describes_a_not_started_attempt():
-    """A failed startup never reports the attempt's terminal status back.
+NOT_STARTABLE_STATUSES = (
+    AttemptStatus.SUBMITTED,
+    AttemptStatus.TIMED_OUT,
+    AttemptStatus.INTERRUPTED,
+    AttemptStatus.CANCELLED,
+)
 
-    The result describes the attempt as it still is, which is ``Not Started``.
-    The terminal status that made startup impossible is the caller's input, not
-    part of this result.
-    """
+
+@pytest.mark.parametrize("status", NOT_STARTABLE_STATUSES)
+def test_not_startable_result_preserves_the_terminal_status(status):
+    """The result preserves the terminal lifecycle state that blocked startup."""
 
     result = StartupResult(
         outcome=StartupOutcome.NOT_STARTABLE,
         attempt_id=11,
-        status=AttemptStatus.NOT_STARTED,
+        status=status,
     )
 
-    assert result.status is AttemptStatus.NOT_STARTED
+    assert result.status is status
+    assert result.started_at is None
+    assert result.deadline_at is None
     assert result.first_question_available is False
+
+
+@pytest.mark.parametrize(
+    "status", [AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS]
+)
+def test_not_startable_rejects_non_terminal_status(status):
+    with pytest.raises(ValidationError):
+        StartupResult(
+            outcome=StartupOutcome.NOT_STARTABLE,
+            attempt_id=11,
+            status=status,
+        )
 
 
 FAILURE_OUTCOMES = (
@@ -559,7 +577,6 @@ FAILURE_OUTCOMES = (
     StartupOutcome.SCREEN_NOT_READY,
     StartupOutcome.RECORDING_NOT_READY,
     StartupOutcome.PREREQUISITE_NOT_MET,
-    StartupOutcome.NOT_STARTABLE,
 )
 
 NON_NOT_STARTED_STATUSES = (
@@ -588,20 +605,16 @@ def failure_payload(outcome: StartupOutcome, status: AttemptStatus) -> dict:
 
 @pytest.mark.parametrize("outcome", FAILURE_OUTCOMES)
 @pytest.mark.parametrize("status", NON_NOT_STARTED_STATUSES)
-def test_every_failure_outcome_rejects_a_non_not_started_status(outcome, status):
-    """A failure describes an attempt that never started, so it is Not Started.
-
-    This is the lifecycle invariant: an initial-startup failure cannot describe
-    an attempt that is already running or already finished.
-    """
+def test_every_initial_startup_failure_rejects_a_non_not_started_status(outcome, status):
+    """Initial prerequisite/recording failures leave the attempt Not Started."""
 
     with pytest.raises(ValidationError):
         StartupResult(**failure_payload(outcome, status))
 
 
 @pytest.mark.parametrize("outcome", FAILURE_OUTCOMES)
-def test_every_failure_outcome_accepts_not_started(outcome):
-    """The same payloads are valid at Not Started, so the rule is the status."""
+def test_every_initial_startup_failure_accepts_not_started(outcome):
+    """Prerequisite and recording failures leave the attempt Not Started."""
 
     result = StartupResult(**failure_payload(outcome, AttemptStatus.NOT_STARTED))
 

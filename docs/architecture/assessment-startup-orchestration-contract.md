@@ -135,7 +135,7 @@ server-side conclusion; NFR-08 keeps the credential out of anything loggable.
 | --- | --- | --- |
 | `outcome` | `StartupOutcome` | Always |
 | `attempt_id` | strict positive int | Always, including failures |
-| `status` | `AttemptStatus` | Always — `In Progress` for a success, `Not Started` for every failure |
+| `status` | `AttemptStatus` | Always — `In Progress` for success; `Not Started` for initial failures; existing terminal status for `Not Startable` |
 | `started_at` | aware datetime | `Started`, `Resumed` only |
 | `deadline_at` | aware datetime | `Started`, `Resumed` only |
 | `prerequisite` | `StartupPrerequisite` | `Prerequisite Not Met` only |
@@ -157,17 +157,14 @@ first question are all rejected at construction.
 | `Screen Not Ready` | Screen not `Recording`, webcam is | `Not Started` | None | Not available |
 | `Recording Not Ready` | Neither source `Recording` | `Not Started` | None | Not available |
 | `Prerequisite Not Met` | A non-recording precondition failed; `prerequisite` names it | `Not Started` | None | Not available |
-| `Not Startable` | The attempt is in a state from which startup is not possible | `Not Started` | None | Not available |
+| `Not Startable` | The attempt is in a terminal state from which startup is not possible | Existing terminal status | None | Not available |
 
-Every failure outcome describes an attempt that is still `Not Started`, and
-`StartupResult` refuses to construct a failure at any other status. A failure
-cannot describe an attempt that is already `In Progress`, `Submitted`,
-`Timed Out`, `Interrupted`, or `Cancelled`.
-
-For `Not Startable` this is worth stating plainly: the terminal or inconsistent
-status that made startup impossible is the caller's *input* to
-`derive_startup_outcome`, not part of the result. The result reports the attempt
-as it still is, which is `Not Started`. The failure changes nothing.
+Initial prerequisite and recording failure outcomes describe an attempt that
+remains `Not Started`; `StartupResult` rejects those outcomes at every other
+status. `Not Startable` is the exception: it preserves the terminal status that
+made startup impossible — `Submitted`, `Timed Out`, `Interrupted`, or
+`Cancelled`. It cannot report `Not Started` or `In Progress`, because
+`derive_startup_outcome` returns `Not Startable` only for a terminal attempt.
 
 `StartupPrerequisite` values: `Exam Not Published`, `Invitation Not Usable`,
 `Identity Not Verified`, `Consent Not Accepted`.
@@ -243,10 +240,10 @@ These are expectations the implementation must satisfy. None is implemented here
    attempt already `In Progress` returns `Resumed` with the original
    `started_at` and `deadline_at` unchanged. It never creates a second attempt
    and never resets the deadline (§5.3, `uq_assessment_attempts_invitation_id`).
-7. **A failed startup never leaves `In Progress`.** Every failure outcome leaves
-   the attempt `Not Started`, with no clock. `StartupResult` enforces this at
-   construction, so a failure cannot be reported against an attempt that is
-   already running or already finished.
+7. **A failed startup never activates the attempt or releases a question.**
+   Initial prerequisite and recording failures leave the attempt `Not Started`;
+   `Not Startable` preserves the existing terminal status. Every failure has
+   no startup clock and cannot make the first question available.
 8. **One active session per invitation.** A second concurrent session is refused
    and recorded as `ConcurrentSessionBlocked` (§5.3, §9).
 9. **Recording interruption is not an attempt transition.** A source moving to
