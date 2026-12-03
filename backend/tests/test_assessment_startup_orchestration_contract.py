@@ -475,15 +475,186 @@ def test_resumed_does_not_assert_the_deadline_has_not_passed():
     assert "deadline_at" not in signature.parameters
 
 
-def test_not_startable_result_keeps_the_terminal_status():
+def test_resumed_does_not_re_evaluate_the_recording_readiness_gate():
+    """Readiness is consulted only on the Not Started path.
+
+    A re-entering candidate whose sources are both unusable still derives
+    ``RESUMED``, because the attempt is already ``In Progress``. Whether re-entry
+    should re-gate on recording is an open product decision, not a rule this
+    contract enforces.
+    """
+
+    outcome = derive_startup_outcome(
+        make_input(
+            webcam=StartupSourceReadiness.FAILED,
+            screen=StartupSourceReadiness.FAILED,
+        ),
+        make_context(),
+        attempt_status=AttemptStatus.IN_PROGRESS,
+    )
+
+    assert outcome is StartupOutcome.RESUMED
+
+
+def test_resumed_does_not_re_evaluate_prerequisites():
+    """An In Progress attempt resumes even if a prerequisite flag is now false."""
+
+    outcome = derive_startup_outcome(
+        make_input(),
+        make_context(consent_accepted=False, invitation_usable=False),
+        attempt_status=AttemptStatus.IN_PROGRESS,
+    )
+
+    assert outcome is StartupOutcome.RESUMED
+
+
+def test_the_resumed_documentation_does_not_claim_a_readiness_or_deadline_check():
+    """Guard the documentation itself, since the wrong claim was the defect.
+
+    The docstrings must not describe ``RESUMED`` as requiring ready sources or a
+    verified deadline. This test reads the source text so a future edit cannot
+    quietly reintroduce the misleading wording.
+    """
+
+    import app.schemas.assessment_startup_orchestration as contract
+
+    resumed_doc = (contract.StartupOutcome.__doc__ or "").lower()
+    derive_doc = (contract.derive_startup_outcome.__doc__ or "").lower()
+
+    # Both docstrings must state the deadline disclaimer.
+    for doc in (resumed_doc, derive_doc):
+        assert "deadline" in doc
+        assert "does not prove the deadline" in doc or "deadline eligibility" in doc
+
+    # Both must state that readiness is not re-evaluated on the resume path.
+    for doc in (resumed_doc, derive_doc):
+        assert "re-evaluated" in doc or "not consulted" in doc or "re-gat" in doc
+
+    # The old, wrong claims must be gone.
+    assert "only when every prerequisite holds and both sources are ready" not in derive_doc
+    assert "still inside its deadline" not in derive_doc
+    assert "already ``in progress`` and still inside" not in resumed_doc
+
+
+def test_not_startable_result_describes_a_not_started_attempt():
+    """A failed startup never reports the attempt's terminal status back.
+
+    The result describes the attempt as it still is, which is ``Not Started``.
+    The terminal status that made startup impossible is the caller's input, not
+    part of this result.
+    """
+
     result = StartupResult(
         outcome=StartupOutcome.NOT_STARTABLE,
         attempt_id=11,
-        status=AttemptStatus.SUBMITTED,
+        status=AttemptStatus.NOT_STARTED,
     )
 
-    assert result.status is AttemptStatus.SUBMITTED
+    assert result.status is AttemptStatus.NOT_STARTED
     assert result.first_question_available is False
+
+
+FAILURE_OUTCOMES = (
+    StartupOutcome.WEBCAM_NOT_READY,
+    StartupOutcome.SCREEN_NOT_READY,
+    StartupOutcome.RECORDING_NOT_READY,
+    StartupOutcome.PREREQUISITE_NOT_MET,
+    StartupOutcome.NOT_STARTABLE,
+)
+
+NON_NOT_STARTED_STATUSES = (
+    AttemptStatus.IN_PROGRESS,
+    AttemptStatus.SUBMITTED,
+    AttemptStatus.TIMED_OUT,
+    AttemptStatus.INTERRUPTED,
+    AttemptStatus.CANCELLED,
+)
+
+
+def failure_payload(outcome: StartupOutcome, status: AttemptStatus) -> dict:
+    """The minimum coherent payload for a failure outcome at a given status."""
+
+    payload = {"outcome": outcome, "attempt_id": 11, "status": status}
+    if outcome is StartupOutcome.WEBCAM_NOT_READY:
+        payload["not_ready_sources"] = ("webcam",)
+    elif outcome is StartupOutcome.SCREEN_NOT_READY:
+        payload["not_ready_sources"] = ("screen",)
+    elif outcome is StartupOutcome.RECORDING_NOT_READY:
+        payload["not_ready_sources"] = ("webcam", "screen")
+    elif outcome is StartupOutcome.PREREQUISITE_NOT_MET:
+        payload["prerequisite"] = StartupPrerequisite.CONSENT_NOT_ACCEPTED
+    return payload
+
+
+@pytest.mark.parametrize("outcome", FAILURE_OUTCOMES)
+@pytest.mark.parametrize("status", NON_NOT_STARTED_STATUSES)
+def test_every_failure_outcome_rejects_a_non_not_started_status(outcome, status):
+    """A failure describes an attempt that never started, so it is Not Started.
+
+    This is the lifecycle invariant: an initial-startup failure cannot describe
+    an attempt that is already running or already finished.
+    """
+
+    with pytest.raises(ValidationError):
+        StartupResult(**failure_payload(outcome, status))
+
+
+@pytest.mark.parametrize("outcome", FAILURE_OUTCOMES)
+def test_every_failure_outcome_accepts_not_started(outcome):
+    """The same payloads are valid at Not Started, so the rule is the status."""
+
+    result = StartupResult(**failure_payload(outcome, AttemptStatus.NOT_STARTED))
+
+    assert result.outcome is outcome
+    assert result.status is AttemptStatus.NOT_STARTED
+    assert result.started_at is None
+    assert result.deadline_at is None
+    assert result.first_question_available is False
+
+
+def test_a_failure_outcome_rejects_in_progress_specifically():
+    """In Progress is the most tempting wrong answer, so it gets its own test."""
+
+    with pytest.raises(ValidationError):
+        StartupResult(
+            outcome=StartupOutcome.RECORDING_NOT_READY,
+            attempt_id=11,
+            status=AttemptStatus.IN_PROGRESS,
+            not_ready_sources=("webcam", "screen"),
+        )
+
+
+def test_the_success_outcomes_are_unaffected_by_the_lifecycle_rule():
+    """Started and Resumed still require In Progress and are still successful."""
+
+    assert make_started_result().status is AttemptStatus.IN_PROGRESS
+
+    resumed = StartupResult(
+        outcome=StartupOutcome.RESUMED,
+        attempt_id=11,
+        status=AttemptStatus.IN_PROGRESS,
+        started_at=NOW,
+        deadline_at=NOW + timedelta(minutes=10),
+        first_question_available=True,
+    )
+    assert resumed.outcome.is_success is True
+
+
+def test_resumed_does_not_require_ready_recording_sources():
+    """The lifecycle rule must not be read as a readiness requirement."""
+
+    resumed = StartupResult(
+        outcome=StartupOutcome.RESUMED,
+        attempt_id=11,
+        status=AttemptStatus.IN_PROGRESS,
+        started_at=NOW,
+        deadline_at=NOW + timedelta(minutes=10),
+        first_question_available=True,
+        not_ready_sources=(),
+    )
+
+    assert resumed.not_ready_sources == ()
+    assert resumed.outcome is StartupOutcome.RESUMED
 
 
 # ---------------------------------------------------------------------------

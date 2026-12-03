@@ -183,18 +183,29 @@ class StartupOutcome(str, Enum):
         ``In Progress`` with server-produced ``started_at`` and ``deadline_at``.
 
     ``RESUMED``
-        The attempt was already ``In Progress``. Re-entry never resets the
-        deadline (section 5.3, page 5), so the existing clock is returned
-        unchanged.
+        The attempt was already ``In Progress``. That is the whole meaning of
+        this outcome. Re-entry never resets the deadline (section 5.3, page 5),
+        so the existing clock is returned unchanged.
 
-        This outcome does **not** assert that the deadline has not passed.
-        ``derive_startup_outcome`` takes no clock and performs no time
-        comparison, so an ``In Progress`` attempt whose deadline has already
-        expired still derives ``RESUMED``. Deciding that an expired attempt is
-        not resumable is the caller's job, because it needs the current server
-        time; Issue #110's validation service already owns that decision through
-        its own deadline check. Treating ``RESUMED`` as "resumable right now"
-        without that check would be wrong.
+        ``RESUMED`` asserts nothing beyond the attempt's current status. In
+        particular it does **not** mean any of the following, and no docstring,
+        caller, or later implementation may read it as if it did:
+
+        * **It does not prove the deadline is still valid.** ``RESUMED`` is
+          returned before any time comparison, because
+          ``derive_startup_outcome`` takes no clock and performs none. An
+          ``In Progress`` attempt whose deadline has already expired still
+          derives ``RESUMED``. Deadline eligibility is the invitation validation
+          service's decision, not this contract's, and a caller that treated
+          ``RESUMED`` as "resumable right now" without that check would be wrong.
+        * **It does not mean the initial-startup readiness gate was
+          re-evaluated.** Recording readiness is checked only on the
+          ``Not Started`` path. A re-entering candidate whose webcam is now
+          ``Interrupted`` or ``Failed`` still derives ``RESUMED``; the readiness
+          of the sources is not consulted at all for an ``In Progress`` attempt.
+          Whether re-entry should re-gate on recording is an open product
+          decision recorded in the contract document, not a rule this outcome
+          enforces.
 
     ``WEBCAM_NOT_READY`` / ``SCREEN_NOT_READY``
         Exactly one required source is not persisted as ``Recording`` and the
@@ -212,6 +223,10 @@ class StartupOutcome(str, Enum):
     ``NOT_STARTABLE``
         The prepared attempt is in a state from which startup is not possible:
         terminal, missing, or an unexplained lifecycle inconsistency.
+
+    Only ``STARTED`` and ``RESUMED`` describe an ``In Progress`` attempt. Every
+    other outcome is an initial-startup failure and therefore describes an
+    attempt that is still ``Not Started``; ``StartupResult`` enforces that.
 
     The partial cases exist because FR-14 (page 7) and FR-16 (page 8) make a
     start without both sources impossible, and because the orchestration has to
@@ -351,12 +366,13 @@ class StartupResult(StrictModel):
         without a second lookup.
 
     ``status``
-        The attempt's status after the operation. It is ``In Progress`` only for
-        a successful startup, and it is never ``In Progress`` for a partial or
-        failed one: a failed startup must not leave an attempt falsely marked as
-        running. Typed as ``AttemptStatus`` rather than a literal because a
-        failure legitimately reports the unchanged ``Not Started`` or terminal
-        state.
+        The attempt's status after the operation. It is ``In Progress`` for a
+        successful startup, and it is always ``Not Started`` for a failure: a
+        failed startup describes an attempt that never started, so it cannot
+        describe one that is already running or already finished. Typed as
+        ``AttemptStatus`` rather than a literal because the status is read from
+        the attempt rather than asserted by this contract, and the validator
+        enforces the ``Not Started`` rule for every failure outcome.
 
     ``started_at`` / ``deadline_at``
         The server-produced clock. Both are present for ``STARTED`` and
@@ -449,9 +465,15 @@ class StartupResult(StrictModel):
                 )
             return self
 
-        # Every failure path: no clock, no question, and never In Progress.
-        if self.status is AttemptStatus.IN_PROGRESS:
-            raise ValueError("A failed startup must not report In Progress")
+        # Every failure path: no clock, no question, never In Progress, and the
+        # attempt is still Not Started. A failure describes an attempt that never
+        # started, so it cannot describe one that is already running or already
+        # finished.
+        if self.status is not AttemptStatus.NOT_STARTED:
+            raise ValueError(
+                "A failed startup describes an attempt that is Not Started, "
+                f"not {self.status.value}"
+            )
         if self.started_at is not None or self.deadline_at is not None:
             raise ValueError("A failed startup must not carry a clock")
         if self.first_question_available:
@@ -525,19 +547,23 @@ def derive_startup_outcome(
     candidate can still fix by granting permission, and reporting a recording
     failure for an attempt that could never have started would be misleading.
 
+    An ``In Progress`` attempt short-circuits to ``RESUMED`` before any other
+    check runs. That is deliberate: ``RESUMED`` means only "the attempt is
+    already ``In Progress``". It does not prove the deadline is still valid, and
+    it does not mean the initial-startup recording readiness gate was
+    re-evaluated, because neither the clock nor the source readiness is consulted
+    on that path. Deadline eligibility belongs to the invitation validation
+    service.
+
     This function decides an outcome and nothing else. It does not read the
     database, take a lock, write a row, or transition the attempt; Issue #120
     owns those. It exists so the outcome vocabulary is testable without a
     database, which is the only kind of test this contract issue may add.
 
-    It also takes no clock. ``RESUMED`` therefore means "the attempt is already
-    ``In Progress``", not "the attempt is still inside its deadline"; the caller
-    must apply the deadline check, which Issue #110's validation service already
-    implements.
-
     Returns:
-        The outcome, which is ``STARTED`` or ``RESUMED`` only when every
-        prerequisite holds and both sources are ready.
+        The outcome. ``STARTED`` requires every prerequisite to hold and both
+        sources to be ready. ``RESUMED`` requires only that the attempt is
+        already ``In Progress``.
     """
 
     if attempt_status is AttemptStatus.IN_PROGRESS:

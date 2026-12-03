@@ -135,7 +135,7 @@ server-side conclusion; NFR-08 keeps the credential out of anything loggable.
 | --- | --- | --- |
 | `outcome` | `StartupOutcome` | Always |
 | `attempt_id` | strict positive int | Always, including failures |
-| `status` | `AttemptStatus` | Always — the attempt's status after the operation |
+| `status` | `AttemptStatus` | Always — `In Progress` for a success, `Not Started` for every failure |
 | `started_at` | aware datetime | `Started`, `Resumed` only |
 | `deadline_at` | aware datetime | `Started`, `Resumed` only |
 | `prerequisite` | `StartupPrerequisite` | `Prerequisite Not Met` only |
@@ -153,11 +153,21 @@ first question are all rejected at construction.
 | --- | --- | --- | --- | --- |
 | `Started` | Both sources `Recording`; attempt activated | `In Progress` | Set by the server | Available |
 | `Resumed` | Attempt already `In Progress`; the existing clock is returned unchanged | `In Progress` | Unchanged | Available |
-| `Webcam Not Ready` | Webcam not `Recording`, screen is | Unchanged | None | Not available |
-| `Screen Not Ready` | Screen not `Recording`, webcam is | Unchanged | None | Not available |
-| `Recording Not Ready` | Neither source `Recording` | Unchanged | None | Not available |
-| `Prerequisite Not Met` | A non-recording precondition failed; `prerequisite` names it | Unchanged | None | Not available |
-| `Not Startable` | The attempt is terminal, missing, or lifecycle-inconsistent | Unchanged | None | Not available |
+| `Webcam Not Ready` | Webcam not `Recording`, screen is | `Not Started` | None | Not available |
+| `Screen Not Ready` | Screen not `Recording`, webcam is | `Not Started` | None | Not available |
+| `Recording Not Ready` | Neither source `Recording` | `Not Started` | None | Not available |
+| `Prerequisite Not Met` | A non-recording precondition failed; `prerequisite` names it | `Not Started` | None | Not available |
+| `Not Startable` | The attempt is in a state from which startup is not possible | `Not Started` | None | Not available |
+
+Every failure outcome describes an attempt that is still `Not Started`, and
+`StartupResult` refuses to construct a failure at any other status. A failure
+cannot describe an attempt that is already `In Progress`, `Submitted`,
+`Timed Out`, `Interrupted`, or `Cancelled`.
+
+For `Not Startable` this is worth stating plainly: the terminal or inconsistent
+status that made startup impossible is the caller's *input* to
+`derive_startup_outcome`, not part of the result. The result reports the attempt
+as it still is, which is `Not Started`. The failure changes nothing.
 
 `StartupPrerequisite` values: `Exam Not Published`, `Invitation Not Usable`,
 `Identity Not Verified`, `Consent Not Accepted`.
@@ -177,6 +187,13 @@ deadline has already passed still derives `Resumed`. The deadline check is the
 caller's, and Issue #110's validation service already implements it. An
 implementation that treated `Resumed` as "resumable right now" without that check
 would be wrong.
+
+`Resumed` also does not mean the initial-startup readiness gate was re-evaluated.
+Recording readiness and the prerequisite flags are consulted only on the
+`Not Started` path. An `In Progress` attempt short-circuits to `Resumed` before
+any of those checks run, so a re-entering candidate whose sources are now
+`Failed` still derives `Resumed`. Whether re-entry *should* re-gate on recording
+is the open decision recorded below, not a rule this contract enforces.
 
 ### Operation ownership and sequencing
 
@@ -227,7 +244,9 @@ These are expectations the implementation must satisfy. None is implemented here
    `started_at` and `deadline_at` unchanged. It never creates a second attempt
    and never resets the deadline (§5.3, `uq_assessment_attempts_invitation_id`).
 7. **A failed startup never leaves `In Progress`.** Every failure outcome leaves
-   the attempt in its prior status, with no clock.
+   the attempt `Not Started`, with no clock. `StartupResult` enforces this at
+   construction, so a failure cannot be reported against an attempt that is
+   already running or already finished.
 8. **One active session per invitation.** A second concurrent session is refused
    and recorded as `ConcurrentSessionBlocked` (§5.3, §9).
 9. **Recording interruption is not an attempt transition.** A source moving to
