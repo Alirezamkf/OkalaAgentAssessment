@@ -85,7 +85,7 @@ class AssessmentAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     current_question_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     official_score: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     max_score: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)

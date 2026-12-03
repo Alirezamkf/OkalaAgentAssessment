@@ -161,23 +161,38 @@ def make_invitation(
     return invitation, raw
 
 
+_UNSET = object()
+
+
 def make_attempt(
     db: Session,
     invitation: ExamInvitation,
     *,
     attempt_id: int = 1,
     status: AttemptStatus = AttemptStatus.NOT_STARTED,
-    deadline_at: datetime | None = None,
+    deadline_at: datetime | None | object = _UNSET,
+    started_at: datetime | None | object = _UNSET,
     candidate_id: int | None = None,
     exam_id: int | None = None,
 ) -> AssessmentAttempt:
+    # Issue #110 made deadline_at nullable so a prepared attempt can exist in
+    # Not Started with no clock. A running attempt still has to carry both
+    # timestamps, so an In Progress fixture gets a start time by default; a
+    # test that wants to prove the corrupt-row case passes started_at=None or
+    # deadline_at=None explicitly. The sentinel keeps "not given" distinct from
+    # "explicitly NULL".
+    resolved_deadline = NOW + DAY if deadline_at is _UNSET else deadline_at
+    resolved_start = started_at
+    if resolved_start is _UNSET:
+        resolved_start = None if status is not AttemptStatus.IN_PROGRESS else NOW - timedelta(minutes=5)
     attempt = AssessmentAttempt(
         id=attempt_id,
         exam_invitation_id=invitation.id,
         candidate_id=invitation.candidate_id if candidate_id is None else candidate_id,
         exam_id=invitation.exam_id if exam_id is None else exam_id,
         status=status,
-        deadline_at=deadline_at if deadline_at is not None else NOW + DAY,
+        started_at=resolved_start,
+        deadline_at=resolved_deadline,
     )
     db.add(attempt)
     db.flush()
@@ -454,6 +469,84 @@ def test_in_progress_attempt_at_and_after_own_deadline_not_resumable(db, seeded)
     db.commit()
     assert validate(db, raw, NOW + DAY).outcome is Outcome.EXPIRED
     assert validate(db, raw, NOW + DAY + timedelta(seconds=1)).outcome is Outcome.EXPIRED
+
+
+# --- Issue #110: nullable deadline and corrupt running attempts ------------
+
+def test_not_started_attempt_without_a_deadline_reports_no_deadline(db, seeded):
+    """Issue #110 section 5: a prepared attempt has no deadline to report.
+
+    ``_response`` must not call ``_as_utc(None)``; the public field stays None
+    and the attempt is still eligible to start inside the window.
+    """
+
+    hr, exam, candidate, invitation, raw = seeded
+    make_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED, deadline_at=None,
+    )
+    db.commit()
+
+    result = validate(db, raw)
+
+    assert result.outcome is Outcome.ELIGIBLE
+    assert result.response.attempt_deadline_at is None
+
+
+def test_not_started_attempt_without_a_deadline_keeps_its_other_metadata(db, seeded):
+    """The nullable deadline must not blank the rest of the public response."""
+
+    hr, exam, candidate, invitation, raw = seeded
+    make_attempt(
+        db, invitation, status=AttemptStatus.NOT_STARTED, deadline_at=None,
+    )
+    db.commit()
+
+    result = validate(db, raw)
+
+    assert result.response.exam_name is not None
+    assert result.response.exam_duration_minutes is not None
+    assert result.response.invitation_expires_at is not None
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        {"started_at": None, "deadline_at": NOW + DAY},
+        {"started_at": NOW - timedelta(minutes=5), "deadline_at": None},
+        {"started_at": None, "deadline_at": None},
+    ],
+)
+def test_in_progress_attempt_with_missing_timing_data_is_invalid(db, seeded, timing):
+    """Issue #110 section 5: inconsistent running timing is not a re-entry.
+
+    Neither EXPIRED nor IN_PROGRESS would be true, so the outcome is the same
+    generic invalid result used for every other unusable persisted state.
+    """
+
+    hr, exam, candidate, invitation, raw = seeded
+    make_attempt(db, invitation, status=AttemptStatus.IN_PROGRESS, **timing)
+    db.commit()
+
+    result = validate(db, raw)
+
+    assert result.outcome is Outcome.INVALID_TOKEN
+    assert result.invitation is None
+    assert result.response.attempt_deadline_at is None
+
+
+def test_in_progress_attempt_with_missing_timing_data_reveals_nothing(db, seeded):
+    """The corrupt-row outcome stays indistinguishable from an unknown token."""
+
+    hr, exam, candidate, invitation, raw = seeded
+    make_attempt(
+        db, invitation, status=AttemptStatus.IN_PROGRESS, deadline_at=None,
+    )
+    db.commit()
+
+    corrupt = validate(db, raw)
+    unknown = validate(db, "A" * 43)
+
+    assert corrupt.response == unknown.response
 
 
 @pytest.mark.parametrize("terminal", [

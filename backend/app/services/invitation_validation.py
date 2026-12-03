@@ -52,6 +52,20 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
+def _has_consistent_attempt_timing(attempt: AssessmentAttempt) -> bool:
+    """Whether a running attempt carries the timing data its status requires.
+
+    Issue #110 makes ``deadline_at`` nullable so a prepared attempt can exist in
+    ``Not Started`` with no clock. That nullability must not leak into
+    ``In Progress``: section 5.3 makes the server deadline the authority for the
+    end of a running attempt, and FR-17 makes the server start time the
+    authority for its beginning. An ``In Progress`` row missing either value
+    cannot be resumed or expired, because neither answer would be true.
+    """
+
+    return attempt.started_at is not None and attempt.deadline_at is not None
+
+
 def _usable_token(token: object) -> bool:
     if not isinstance(token, str):
         return False
@@ -102,7 +116,11 @@ def _response(
         exam_available_from=_as_utc(exam.available_from),
         exam_available_until=_as_utc(exam.available_until),
         invitation_expires_at=_as_utc(invitation.expires_at),
-        attempt_deadline_at=_as_utc(attempt.deadline_at) if attempt is not None else None,
+        attempt_deadline_at=(
+            _as_utc(attempt.deadline_at)
+            if attempt is not None and attempt.deadline_at is not None
+            else None
+        ),
     )
 
 
@@ -120,6 +138,38 @@ def _result(
         candidate=candidate,
         exam=exam,
         attempt=attempt,
+    )
+
+
+def refresh_validation_response(
+    result: InvitationValidationResult,
+) -> InvitationValidationResult:
+    """Rebuild the public response from the currently resolved entities.
+
+    ``response`` is a snapshot taken when the token was validated. A caller that
+    changes an entity afterwards (Issue #110 clears an obsolete provisional
+    deadline on a Not Started attempt) would otherwise return a response that
+    contradicts the row it just persisted. The outcome is carried over
+    unchanged, because this only refreshes the values the response is derived
+    from; it never re-decides eligibility.
+
+    A result without resolved entities has nothing to rebuild from and is
+    returned as-is, so every generic invalid outcome keeps its exact shape.
+    """
+
+    if (
+        result.invitation is None
+        or result.candidate is None
+        or result.exam is None
+    ):
+        return result
+
+    return _result(
+        result.outcome,
+        invitation=result.invitation,
+        candidate=result.candidate,
+        exam=result.exam,
+        attempt=result.attempt,
     )
 
 
@@ -230,6 +280,20 @@ def validate_invitation_token(
 
         if attempt is not None:
             if attempt.status == AttemptStatus.IN_PROGRESS:
+                # An In Progress attempt is resumable only while its own server
+                # deadline is still ahead. Section 5.3 makes that deadline the
+                # authority for the end of the attempt, independent of the
+                # invitation's original start window.
+                #
+                # A running attempt must therefore carry both timestamps. A NULL
+                # deadline or a missing start is a corrupt row, not an expired
+                # attempt and not a resumable one: reporting EXPIRED would claim
+                # a deadline that was never persisted, and reporting IN_PROGRESS
+                # would hand the candidate a timer with no authority behind it.
+                # This follows the same fail-closed convention the structural
+                # checks above already use for a mismatched attempt identity.
+                if not _has_consistent_attempt_timing(attempt):
+                    return _invalid()
                 if now < _as_utc(attempt.deadline_at):
                     return _result(
                         InvitationValidationOutcome.IN_PROGRESS,
