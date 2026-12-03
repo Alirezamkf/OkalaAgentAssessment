@@ -75,6 +75,15 @@ from app.schemas.staff_auth import (
     StaffSession,
     TechnicalSupportStaffIdentity,
 )
+from app.schemas.recording_session import (
+    MAX_MEDIA_TYPE_LENGTH,
+    RECORDING_SOURCES,
+    RecordingInitializationOutcome,
+    RecordingInitializationRequest,
+    RecordingSessionResponse,
+    RecordingSource,
+    RecordingSourceResult,
+)
 
 __all__ = [
     "HRRole",
@@ -134,4 +143,11 @@ __all__ = [
     "InvitationValidationOutcome",
     "InvitationValidationRequest",
     "InvitationValidationResponse",
+    "MAX_MEDIA_TYPE_LENGTH",
+    "RECORDING_SOURCES",
+    "RecordingInitializationOutcome",
+    "RecordingInitializationRequest",
+    "RecordingSessionResponse",
+    "RecordingSource",
+    "RecordingSourceResult",
 ]
