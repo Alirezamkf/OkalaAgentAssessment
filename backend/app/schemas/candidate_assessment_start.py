@@ -273,7 +273,7 @@ class CandidateAssessmentStartResponse(StrictModel):
         """Refuse a deadline that does not follow the start instant.
 
         Section 5.3 (page 5) fixes the deadline as the server start time plus the
-        exam duration, and FR-08 (page 7) bounds that duration at 20 to 52
+        exam duration, and FR-08 (page 7) bounds that duration at 20 to 25
         minutes, so a real attempt always has ``deadline_at > started_at``. This
         check is a contract invariant rather than a calculation: it catches a
         swapped or mis-sourced field before the frontend renders a negative
