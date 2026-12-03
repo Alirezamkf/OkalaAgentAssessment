@@ -44,6 +44,13 @@ from app.schemas.candidate_consent import (
     CandidateConsentSubmissionResponse,
     validate_consent_submission,
 )
+from app.schemas.candidate_assessment_start import (
+    CandidateAssessmentStartInputError,
+    CandidateAssessmentStartOutcome,
+    CandidateAssessmentStartRequest,
+    CandidateAssessmentStartResponse,
+    validate_assessment_start_request,
+)
 from app.schemas.staff_auth import (
     HRRole,
     HRStaffIdentity,
@@ -95,6 +102,11 @@ __all__ = [
     "CandidateConsentSubmissionRequest",
     "CandidateConsentSubmissionResponse",
     "validate_consent_submission",
+    "CandidateAssessmentStartInputError",
+    "CandidateAssessmentStartOutcome",
+    "CandidateAssessmentStartRequest",
+    "CandidateAssessmentStartResponse",
+    "validate_assessment_start_request",
     "InvitationValidationOutcome",
     "InvitationValidationRequest",
     "InvitationValidationResponse",
