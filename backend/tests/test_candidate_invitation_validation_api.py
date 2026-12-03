@@ -143,11 +143,18 @@ def make_invitation(db, exam, candidate, *, invitation_id=1,
     return invitation, raw
 
 
-def make_attempt(db, invitation, *, status, deadline_at=None, attempt_id=1):
+def make_attempt(db, invitation, *, status, deadline_at=None, started_at=None, attempt_id=1):
+    # Issue #110: a running attempt must carry both timestamps, so an In Progress
+    # fixture gets a start time by default. A test proving the corrupt-row case
+    # passes started_at=None explicitly.
+    resolved_start = started_at
+    if resolved_start is None and status is AttemptStatus.IN_PROGRESS:
+        resolved_start = NOW - timedelta(minutes=5)
     attempt = AssessmentAttempt(
         id=attempt_id, exam_invitation_id=invitation.id,
         candidate_id=invitation.candidate_id, exam_id=invitation.exam_id,
         status=status,
+        started_at=resolved_start,
         deadline_at=deadline_at if deadline_at is not None else NOW + DAY,
     )
     db.add(attempt)

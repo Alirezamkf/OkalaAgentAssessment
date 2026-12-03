@@ -34,8 +34,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Refuse to discard the new NULL state silently. A downgrade is only safe
-    # after every prepared attempt has either been started or otherwise removed.
+    # Restores the original NOT NULL contract. This fails loudly if any
+    # prepared attempt still has a NULL deadline, which is the correct
+    # behaviour: silently inventing a deadline for an unstarted attempt would
+    # fabricate a server clock value that never existed. Start or remove those
+    # attempts before downgrading.
     op.alter_column(
         "assessment_attempts",
         "deadline_at",

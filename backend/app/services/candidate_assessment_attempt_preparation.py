@@ -45,6 +45,7 @@ class AttemptPreparationStatus(str, Enum):
     CONSENT_NOT_ACCEPTED = "Consent Not Accepted"
     TERMINAL_ATTEMPT = "Terminal Attempt"
     IDENTITY_LOCKED = "Identity Locked"
+    INCONSISTENT_ATTEMPT = "Inconsistent Attempt"
     UNUSABLE_INVITATION = "Unusable Invitation"
 
 
@@ -168,8 +169,23 @@ def prepare_candidate_assessment_attempt(
         )
 
     if attempt is not None:
-        # Existing Not Started attempt: reuse it without changing any fields.
+        # An existing Not Started attempt is reused without touching its start
+        # timestamp or its identity. Issue #110 section 4 allows one exception:
+        # a provisional deadline left behind by an earlier preparation is
+        # obsolete, because a Not Started attempt has no clock at all, and it is
+        # cleared so the row cannot later be mistaken for a started attempt.
         if attempt.status is AttemptStatus.NOT_STARTED:
+            # A Not Started row that already carries a start timestamp is an
+            # unexplained lifecycle inconsistency. Repairing it silently would
+            # erase evidence of a broken transition, so preparation fails closed
+            # and the caller sees the persisted state instead of a guess.
+            if attempt.started_at is not None:
+                return AttemptPreparationResult(
+                    AttemptPreparationStatus.INCONSISTENT_ATTEMPT, attempt, validation
+                )
+            if attempt.deadline_at is not None:
+                attempt.deadline_at = None
+                db.flush()
             return AttemptPreparationResult(
                 AttemptPreparationStatus.ALREADY_PREPARED, attempt, validation
             )
