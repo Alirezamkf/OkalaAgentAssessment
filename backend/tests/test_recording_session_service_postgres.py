@@ -4,6 +4,25 @@ These require an operator-supplied disposable PostgreSQL URL in
 ``ISSUE116_TEST_POSTGRES_URL``. They never fall back to a development or
 production database, and they are skipped when the variable is absent.
 
+Safety model
+------------
+Two independent guards keep this suite away from data it does not own.
+
+*The database guard.* ``_require_disposable_url`` positively identifies its
+target by name: the database must match ``issue116_..._test...`` and must carry
+no development or production marker. Broad substrings such as ``test``,
+``issue``, or ``tmp`` are not accepted, because ``test_db``, ``contest``, and
+``latest`` would all pass them. A variable that is set but not positively
+identified is a hard failure rather than a skip: skipping there would leave an
+operator believing the suite ran when it had actually refused to.
+
+*The row guard.* ``delete_issue116_rows`` deletes only rows this suite created,
+identified by the ``ISSUE116_`` prefix on ``hr_users.username``, ``exams.name``,
+and ``candidates.first_name``. It never truncates a table. A shared or
+long-lived disposable database therefore keeps every unrelated HR user, exam,
+candidate, invitation, attempt, consent, and recording row, and
+``test_cleanup_removes_only_issue116_rows`` proves it.
+
 Why PostgreSQL and not SQLite
 -----------------------------
 Three things this issue depends on cannot be proved on SQLite:
@@ -22,6 +41,9 @@ What is proved here
 -------------------
 * Concurrent initialization of the same source creates exactly one row.
 * Concurrent initialization of both sources creates exactly one row per source.
+* Concurrent transitions resolve to the single status reachable from both serial
+  orders, which a lost update could not produce.
+* Concurrent identical transitions are idempotent and write the clock once.
 * A caller rollback discards an initialized row.
 * A caller rollback discards a transition.
 * A uniqueness race is recovered through the savepoint without poisoning the
@@ -29,9 +51,12 @@ What is proved here
 * The unique constraint is enforced by the server.
 * A failed operation leaves the caller's transaction usable.
 * The service never writes ``AssessmentAttempt.status``.
+* The cleanup deletes this suite's rows and nothing else.
+* The database guard refuses ambiguous names and accepts dedicated ones.
 """
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -59,6 +84,7 @@ from app.schemas.recording_session import RecordingInitializationRequest, Record
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
 from app.services.recording_session import (
     AttemptNotEligibleError,
+    InvalidRecordingTransitionError,
     initialize_source,
     transition_source,
 )
@@ -74,23 +100,78 @@ pytestmark = pytest.mark.skipif(
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
-# Every object this suite creates is named with this prefix so a shared
-# disposable database can be cleaned without touching anything else.
+# Every object this suite creates carries this prefix on hr_users.username,
+# exams.name, and candidates.first_name. Cleanup uses it to delete only its own
+# rows, so a shared disposable database keeps everything else.
 PREFIX = "ISSUE116_"
+
+# The database name must match this to be considered dedicated to this suite.
+# It is deliberately narrow: "issue116" plus a "test" segment. Names like
+# "test_db", "contest", "latest", or "issue116_dev" do not match.
+DISPOSABLE_DATABASE_PATTERN = re.compile(r"^issue116(?:[_-][a-z0-9]+)*[_-]test(?:[_-][a-z0-9]+)*$")
+
+# Any of these in the database name means it is not a throwaway database, no
+# matter what else the name contains.
+FORBIDDEN_DATABASE_MARKERS = (
+    "prod",
+    "production",
+    "live",
+    "staging",
+    "stage",
+    "dev",
+    "develop",
+    "development",
+    "main",
+    "master",
+    "primary",
+    "shared",
+    "okala",
+)
+
+
+def _database_name(url: str) -> str:
+    """Return the database name from a PostgreSQL URL, without query or params."""
+
+    without_query = url.split("?", 1)[0]
+    return without_query.rsplit("/", 1)[-1].lower()
 
 
 def _require_disposable_url() -> str:
-    """Refuse anything that does not look like a throwaway test database."""
+    """Return the URL only if it is positively a dedicated Issue #116 database.
 
-    raw = POSTGRES_URL or ""
+    Fails closed. A missing variable skips the module, because that is an
+    operator choice not to run these tests. A variable that is set but cannot be
+    positively identified as a dedicated Issue #116 test database is an error,
+    not a skip: skipping would let an operator believe the suite ran when it had
+    actually refused to touch the target.
+    """
+
+    raw = (POSTGRES_URL or "").strip()
     if not raw.lower().startswith(("postgresql://", "postgresql+psycopg://")):
-        pytest.skip(f"{PG_URL_ENV} must be a PostgreSQL URL; refusing to connect")
-    database = raw.rsplit("/", 1)[-1].split("?", 1)[0].lower()
-    if not any(marker in database for marker in ("test", "issue", "disposable", "tmp")):
-        pytest.skip(
-            f"{PG_URL_ENV} database name does not identify a disposable test database; "
-            "refusing to create or drop schema"
+        raise RuntimeError(
+            f"{PG_URL_ENV} must be a PostgreSQL URL; refusing to connect"
         )
+
+    database = _database_name(raw)
+    if not database:
+        raise RuntimeError(
+            f"{PG_URL_ENV} does not name a database; refusing to connect"
+        )
+
+    forbidden = [marker for marker in FORBIDDEN_DATABASE_MARKERS if marker in database]
+    if forbidden:
+        raise RuntimeError(
+            f"{PG_URL_ENV} database {database!r} carries the marker(s) "
+            f"{forbidden}, so it is not a throwaway database; refusing to connect"
+        )
+
+    if not DISPOSABLE_DATABASE_PATTERN.match(database):
+        raise RuntimeError(
+            f"{PG_URL_ENV} database {database!r} is not positively identified as a "
+            "dedicated Issue #116 test database (expected a name matching "
+            f"{DISPOSABLE_DATABASE_PATTERN.pattern!r}); refusing to connect"
+        )
+
     return raw
 
 
@@ -129,18 +210,124 @@ def _run_migrations(url: str) -> None:
         )
 
 
+# The LIKE pattern that matches only this suite's rows.
+#
+# ``_`` is a single-character wildcard in LIKE, so the literal underscore in
+# ``ISSUE116_`` must be escaped or the pattern would also match ``ISSUE1167...``,
+# ``ISSUE116X...``, and any other name sharing the first eight characters. The
+# escape character is ``!`` rather than the conventional backslash because
+# PostgreSQL treats a backslash in a standard-conforming string literal as an
+# escape of its own. Every LIKE below therefore carries ``ESCAPE '!'``.
+_LIKE_ESCAPE = "!"
+PREFIX_PATTERN = (
+    PREFIX.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+    .replace("%", f"{_LIKE_ESCAPE}%")
+    .replace("_", f"{_LIKE_ESCAPE}_")
+    + "%"
+)
+
+# The attempt ids this suite owns, matched through any of their parents. Written
+# once so every attempt-scoped child delete uses the same scoping rule.
+_ISSUE116_ATTEMPT_IDS = (
+    "SELECT id FROM assessment_attempts WHERE exam_id IN ("
+    "  SELECT id FROM exams WHERE name LIKE :prefix ESCAPE '!'"
+    "  ) OR candidate_id IN ("
+    "    SELECT id FROM candidates WHERE first_name LIKE :prefix ESCAPE '!'"
+    "  ) OR exam_invitation_id IN ("
+    "    SELECT id FROM exam_invitations WHERE candidate_id IN ("
+    "      SELECT id FROM candidates WHERE first_name LIKE :prefix ESCAPE '!'"
+    "    )"
+    "  )"
+)
+
+_ISSUE116_EXAM_IDS = "SELECT id FROM exams WHERE name LIKE :prefix ESCAPE '!'"
+
+_ISSUE116_INVITATION_IDS = (
+    "SELECT id FROM exam_invitations WHERE exam_id IN ("
+    "  SELECT id FROM exams WHERE name LIKE :prefix ESCAPE '!'"
+    "  ) OR candidate_id IN ("
+    "    SELECT id FROM candidates WHERE first_name LIKE :prefix ESCAPE '!'"
+    "  )"
+)
+
+
+def delete_issue116_rows(connection) -> None:
+    """Delete only the rows this suite created, in foreign-key-safe order.
+
+    Scoping is by the ``ISSUE116_`` prefix the seed writes onto
+    ``hr_users.username``, ``exams.name``, and ``candidates.first_name``, matched
+    with an escaped LIKE so the literal underscore cannot act as a wildcard. No
+    statement here is unscoped, so a database that also holds unrelated data
+    keeps all of it.
+
+    Order follows the foreign keys: attempt-scoped children first, then the
+    attempt, then the invitation, then the candidate and exam, and finally the HR
+    user the exam references. Attempts are matched through their exam, candidate,
+    or invitation so an attempt is removed even if only one parent carries the
+    prefix.
+    """
+
+    prefix = {"prefix": PREFIX_PATTERN}
+
+    # Attempt-scoped children. The seed creates none of these, but a foreign key
+    # would otherwise block the attempt delete if a future test did.
+    for table in (
+        "attempt_events",
+        "candidate_answers",
+        "attempt_question_orders",
+        "recording_metadata",
+    ):
+        connection.execute(
+            text(f"DELETE FROM {table} WHERE attempt_id IN ({_ISSUE116_ATTEMPT_IDS})"),
+            prefix,
+        )
+
+    # Invitation-scoped children.
+    connection.execute(
+        text(
+            "DELETE FROM candidate_consents "
+            f"WHERE exam_invitation_id IN ({_ISSUE116_INVITATION_IDS})"
+        ),
+        prefix,
+    )
+
+    # Exam-scoped children that are not attempt-scoped.
+    connection.execute(
+        text(
+            "DELETE FROM assessment_retention_processing "
+            f"WHERE exam_id IN ({_ISSUE116_EXAM_IDS})"
+        ),
+        prefix,
+    )
+
+    connection.execute(
+        text(f"DELETE FROM assessment_attempts WHERE id IN ({_ISSUE116_ATTEMPT_IDS})"),
+        prefix,
+    )
+    connection.execute(
+        text(f"DELETE FROM exam_invitations WHERE id IN ({_ISSUE116_INVITATION_IDS})"),
+        prefix,
+    )
+    connection.execute(
+        text("DELETE FROM candidates WHERE first_name LIKE :prefix ESCAPE '!'"),
+        prefix,
+    )
+    connection.execute(
+        text(f"DELETE FROM exams WHERE id IN ({_ISSUE116_EXAM_IDS})"),
+        prefix,
+    )
+    connection.execute(
+        text("DELETE FROM hr_users WHERE username LIKE :prefix ESCAPE '!'"),
+        prefix,
+    )
+
+
 @pytest.fixture
 def clean(engine):
-    """Remove this suite's rows before each test, in dependency order."""
+    """Remove this suite's own rows before each test, in dependency order."""
 
     with engine.begin() as connection:
-        connection.execute(text("DELETE FROM recording_metadata"))
-        connection.execute(text("DELETE FROM candidate_consents"))
-        connection.execute(text("DELETE FROM assessment_attempts"))
-        connection.execute(text("DELETE FROM exam_invitations"))
-        connection.execute(text("DELETE FROM candidates"))
-        connection.execute(text("DELETE FROM exams"))
-        connection.execute(text("DELETE FROM hr_users"))
+        delete_issue116_rows(connection)
     yield
 
 
@@ -290,7 +477,23 @@ def test_concurrent_initialization_of_both_sources_creates_one_row_each(engine, 
 
 
 def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
-    """Racing transitions cannot both advance the same source incoherently."""
+    """Racing transitions resolve to the one status both serial orders agree on.
+
+    From ``Starting`` the approved graph allows ``Recording`` and ``Failed``.
+    Two callers race those two targets against the same row. Under the attempt
+    row lock the two requests are serialized, and whichever order the lock
+    grants, the reachable final statuses are:
+
+    * ``Failed`` then ``Recording``: ``Failed`` is terminal, so the second
+      request is refused. Final status ``Failed``.
+    * ``Recording`` then ``Failed``: both are legal. Final status ``Failed``.
+
+    Both serial orders therefore end at ``Failed``, and exactly one request is
+    refused. A lost update, where both callers read ``Starting`` and the last
+    writer wins, would instead leave ``Recording`` with no refusal recorded. That
+    is the outcome this test exists to exclude, which is why the assertion is a
+    single status rather than a set of two.
+    """
 
     attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
     with Session(engine) as session:
@@ -302,6 +505,7 @@ def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
 
     barrier = threading.Barrier(2)
     outcomes = []
+    lock = threading.Lock()
 
     def worker(target):
         try:
@@ -309,13 +513,14 @@ def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
                 barrier.wait(timeout=10)
                 transition_source(session, attempt_id, RecordingSource.WEBCAM, target)
                 session.commit()
-                outcomes.append(target)
-        except Exception as error:  # noqa: BLE001 - recorded, not raised
-            outcomes.append(type(error).__name__)
+                result = ("applied", target)
+        except InvalidRecordingTransitionError:
+            result = ("refused", target)
+        except Exception as error:  # noqa: BLE001 - surfaced below
+            result = ("error", f"{type(error).__name__}: {error}")
+        with lock:
+            outcomes.append(result)
 
-    # Recording and Failed are both legal from Starting, but only one may win:
-    # once the row is Recording, Failed is legal too, so the point proved here is
-    # that the row ends in a single coherent status, never a torn one.
     threads = [
         threading.Thread(target=worker, args=(RecordingStatus.RECORDING,)),
         threading.Thread(target=worker, args=(RecordingStatus.FAILED,)),
@@ -325,9 +530,112 @@ def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
     for thread in threads:
         thread.join(timeout=30)
 
+    assert [outcome for outcome, _ in outcomes].count("error") == 0, outcomes
+
     rows = rows_for(engine, attempt_id)
     assert len(rows) == 1
-    assert rows[0].status in {RecordingStatus.RECORDING, RecordingStatus.FAILED}
+    # The only status reachable from both serial orders.
+    assert rows[0].status is RecordingStatus.FAILED
+    # Exactly one request won; the other lost the serialization and was refused
+    # by the approved transition graph, not by a torn write.
+    assert [outcome for outcome, _ in outcomes].count("applied") == 1
+    assert [outcome for outcome, _ in outcomes].count("refused") == 1
+    # The refused request is the one that lost, and ``Failed`` is terminal, so a
+    # ``Recording`` request can only be the one refused.
+    assert ("refused", RecordingStatus.RECORDING) in outcomes
+    assert ("applied", RecordingStatus.FAILED) in outcomes
+
+
+def test_concurrent_identical_transitions_are_idempotent(engine, clean):
+    """Two racing requests for the same status both succeed and write one clock.
+
+    ``Pending -> Starting`` is a normal edge, so neither caller is refused. The
+    row must still end ``Starting`` with a single coherent write, and the
+    idempotency policy must not let the second caller produce a second row or a
+    different status.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    with Session(engine) as session:
+        initialize_source(session, request_for(attempt_id, RecordingSource.WEBCAM))
+        session.commit()
+
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def worker():
+        try:
+            with Session(engine) as session:
+                barrier.wait(timeout=10)
+                transition_source(
+                    session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.STARTING
+                )
+                session.commit()
+        except Exception as error:  # noqa: BLE001 - surfaced below
+            errors.append(error)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == [], errors
+    rows = rows_for(engine, attempt_id)
+    assert len(rows) == 1
+    assert rows[0].status is RecordingStatus.STARTING
+    # Starting is not a clock-writing edge; neither caller may have set either
+    # instant.
+    assert rows[0].started_at is None
+    assert rows[0].ended_at is None
+
+
+def test_concurrent_first_recording_writes_the_start_instant_once(engine, clean):
+    """Racing requests that first reach ``Recording`` agree on one start instant.
+
+    ``started_at`` is written only when it is still null, so the second caller
+    must observe the first caller's value instead of overwriting it. The barrier
+    makes both callers read before either commits, which is exactly the window a
+    lost update would corrupt.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    with Session(engine) as session:
+        initialize_source(session, request_for(attempt_id, RecordingSource.WEBCAM))
+        transition_source(
+            session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.STARTING
+        )
+        session.commit()
+
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def worker():
+        try:
+            with Session(engine) as session:
+                barrier.wait(timeout=10)
+                transition_source(
+                    session,
+                    attempt_id,
+                    RecordingSource.WEBCAM,
+                    RecordingStatus.RECORDING,
+                )
+                session.commit()
+        except Exception as error:  # noqa: BLE001 - surfaced below
+            errors.append(error)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == [], errors
+    rows = rows_for(engine, attempt_id)
+    assert len(rows) == 1
+    assert rows[0].status is RecordingStatus.RECORDING
+    assert rows[0].started_at is not None
+    assert rows[0].ended_at is None
 
 
 # ---------------------------------------------------------------------------
@@ -557,3 +865,292 @@ def test_recording_clock_is_preserved_across_recovery(engine, clean):
     assert row.status is RecordingStatus.RECORDING
     assert row.started_at == NOW
     assert row.ended_at is None
+
+
+# ---------------------------------------------------------------------------
+# 6. The cleanup guard: only this suite's rows are deleted
+# ---------------------------------------------------------------------------
+
+
+def seed_foreign_rows(engine) -> dict[str, int]:
+    """Create a complete set of rows that carry no ``ISSUE116_`` prefix.
+
+    These stand in for another suite's or a developer's data in a shared
+    disposable database. Nothing in this suite may touch them.
+    """
+
+    suffix = generate_invitation_token()[:12]
+    with Session(engine) as session:
+        hr = HRUser(
+            username=f"FOREIGN_hr-{suffix}",
+            password_hash="hash",
+            first_name="Foreign",
+            last_name="HR",
+            position="Recruiter",
+        )
+        session.add(hr)
+        session.flush()
+        exam = Exam(
+            name=f"FOREIGN_Exam {suffix}",
+            status=ExamStatus.PUBLISHED,
+            duration_minutes=25,
+            available_from=NOW - DAY,
+            available_until=NOW + DAY,
+            created_by_hr_user_id=hr.id,
+        )
+        candidate = Candidate(
+            first_name="Foreign",
+            last_name="Candidate",
+            email=f"foreign-{suffix}@example.com",
+            phone="+989121230000",
+        )
+        session.add_all([exam, candidate])
+        session.flush()
+        invitation = ExamInvitation(
+            candidate_id=candidate.id,
+            exam_id=exam.id,
+            token_hash=hash_invitation_token(generate_invitation_token()),
+            status=InvitationStatus.PENDING,
+            created_at=NOW - DAY,
+            expires_at=NOW + DAY,
+            identity_verified_at=NOW - timedelta(minutes=5),
+        )
+        session.add(invitation)
+        session.flush()
+        attempt = AssessmentAttempt(
+            exam_id=exam.id,
+            candidate_id=candidate.id,
+            exam_invitation_id=invitation.id,
+            status=AttemptStatus.IN_PROGRESS,
+        )
+        session.add(attempt)
+        session.flush()
+        session.add(
+            RecordingMetadata(
+                attempt_id=attempt.id,
+                source="webcam",
+                status=RecordingStatus.RECORDING,
+            )
+        )
+        session.commit()
+        return {
+            "hr_user_id": hr.id,
+            "exam_id": exam.id,
+            "candidate_id": candidate.id,
+            "invitation_id": invitation.id,
+            "attempt_id": attempt.id,
+        }
+
+
+def count_rows(engine, table: str) -> int:
+    with engine.connect() as connection:
+        return connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
+
+
+def test_cleanup_removes_only_issue116_rows(engine):
+    """The cleanup deletes this suite's rows and leaves foreign rows intact.
+
+    This is the guard on the guard: it fails if a future edit reintroduces an
+    unscoped ``DELETE FROM <table>``.
+    """
+
+    foreign = seed_foreign_rows(engine)
+    issue116_attempt = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+
+    with Session(engine) as session:
+        initialize_source(
+            session, request_for(issue116_attempt, RecordingSource.WEBCAM)
+        )
+        initialize_source(
+            session, request_for(issue116_attempt, RecordingSource.SCREEN)
+        )
+        session.commit()
+
+    # Both sets exist before the cleanup runs.
+    assert len(rows_for(engine, issue116_attempt)) == 2
+    assert len(rows_for(engine, foreign["attempt_id"])) == 1
+
+    with engine.begin() as connection:
+        delete_issue116_rows(connection)
+
+    # This suite's rows are gone.
+    assert rows_for(engine, issue116_attempt) == []
+    with Session(engine) as session:
+        assert session.get(AssessmentAttempt, issue116_attempt) is None
+
+    # Every foreign row survives, including the ones in the same tables.
+    assert len(rows_for(engine, foreign["attempt_id"])) == 1
+    with Session(engine) as session:
+        assert session.get(AssessmentAttempt, foreign["attempt_id"]) is not None
+        assert session.get(ExamInvitation, foreign["invitation_id"]) is not None
+        assert session.get(Candidate, foreign["candidate_id"]) is not None
+        assert session.get(Exam, foreign["exam_id"]) is not None
+        assert session.get(HRUser, foreign["hr_user_id"]) is not None
+
+    # And the tables are not empty, which an unscoped delete would have made them.
+    for table in (
+        "hr_users",
+        "exams",
+        "candidates",
+        "exam_invitations",
+        "assessment_attempts",
+        "recording_metadata",
+    ):
+        assert count_rows(engine, table) >= 1, f"{table} was emptied by the cleanup"
+
+
+def test_cleanup_is_repeatable_and_removes_nothing_when_nothing_matches(engine):
+    """A second cleanup with no matching rows is a harmless no-op."""
+
+    foreign = seed_foreign_rows(engine)
+
+    with engine.begin() as connection:
+        delete_issue116_rows(connection)
+    with engine.begin() as connection:
+        delete_issue116_rows(connection)
+
+    assert len(rows_for(engine, foreign["attempt_id"])) == 1
+
+
+def test_cleanup_does_not_match_names_where_the_underscore_is_a_wildcard(engine):
+    """A near-miss name that a naive LIKE would match must survive.
+
+    ``ISSUE116_`` contains an underscore, which LIKE treats as "any one
+    character". Without escaping, the pattern ``ISSUE116_%`` also matches
+    ``ISSUE1167...``, ``ISSUE116X...``, and ``ISSUE116-...``. Those belong to
+    someone else, so the cleanup must leave them alone.
+    """
+
+    suffix = generate_invitation_token()[:12]
+    near_miss_names = [
+        f"ISSUE1167_{suffix}",  # digit where the underscore sits
+        f"ISSUE116X_{suffix}",  # letter where the underscore sits
+        f"ISSUE116-{suffix}",  # hyphen where the underscore sits
+    ]
+
+    with Session(engine) as session:
+        hr = HRUser(
+            username=f"ISSUE1167_hr-{suffix}",
+            password_hash="hash",
+            first_name="Near",
+            last_name="Miss",
+            position="Recruiter",
+        )
+        session.add(hr)
+        session.flush()
+        exam = Exam(
+            name=near_miss_names[0],
+            status=ExamStatus.PUBLISHED,
+            duration_minutes=25,
+            available_from=NOW - DAY,
+            available_until=NOW + DAY,
+            created_by_hr_user_id=hr.id,
+        )
+        candidate = Candidate(
+            first_name=near_miss_names[1],
+            last_name="Candidate",
+            email=f"near-{suffix}@example.com",
+            phone="+989121230002",
+        )
+        session.add_all([exam, candidate])
+        session.commit()
+        near_miss_exam_id = exam.id
+        near_miss_candidate_id = candidate.id
+        near_miss_hr_id = hr.id
+
+    # A real ISSUE116_ row exists alongside them.
+    issue116_attempt = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+
+    with engine.begin() as connection:
+        delete_issue116_rows(connection)
+
+    # The real row is gone.
+    with Session(engine) as session:
+        assert session.get(AssessmentAttempt, issue116_attempt) is None
+
+    # The near misses survive.
+    with Session(engine) as session:
+        assert session.get(Exam, near_miss_exam_id) is not None
+        assert session.get(Candidate, near_miss_candidate_id) is not None
+        assert session.get(HRUser, near_miss_hr_id) is not None
+
+    # Clean up the near-miss rows by exact id so the next test starts clean.
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM exams WHERE id = :id"), {"id": near_miss_exam_id}
+        )
+        connection.execute(
+            text("DELETE FROM candidates WHERE id = :id"),
+            {"id": near_miss_candidate_id},
+        )
+        connection.execute(
+            text("DELETE FROM hr_users WHERE id = :id"), {"id": near_miss_hr_id}
+        )
+
+
+def test_prefix_pattern_escapes_the_literal_underscore():
+    """The LIKE pattern escapes the underscore and keeps the wildcard suffix."""
+
+    assert PREFIX == "ISSUE116_"
+    # The underscore is escaped, and the trailing % is a real wildcard.
+    assert PREFIX_PATTERN == "ISSUE116!_%"
+    assert PREFIX_PATTERN.endswith("%")
+    assert "!_" in PREFIX_PATTERN
+
+
+# ---------------------------------------------------------------------------
+# 7. The database guard: ambiguous names are refused, dedicated ones accepted
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Broad-substring names the old guard wrongly accepted.
+        "postgresql+psycopg://u:p@localhost:5432/test_db",
+        "postgresql+psycopg://u:p@localhost:5432/contest",
+        "postgresql+psycopg://u:p@localhost:5432/latest",
+        "postgresql+psycopg://u:p@localhost:5432/issue116",
+        "postgresql+psycopg://u:p@localhost:5432/tmp",
+        # Right suite, wrong environment.
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test_dev",
+        "postgresql+psycopg://u:p@localhost:5432/issue116_prod_test",
+        "postgresql+psycopg://u:p@localhost:5432/okalaagentassessment",
+        # Not PostgreSQL at all.
+        "sqlite:///./issue116_test.db",
+        "mysql://u:p@localhost/issue116_test",
+    ],
+)
+def test_guard_refuses_ambiguous_or_unsafe_databases(url, monkeypatch):
+    """A set-but-unidentified variable is a hard failure, never a silent skip."""
+
+    monkeypatch.setattr(sys.modules[__name__], "POSTGRES_URL", url)
+    with pytest.raises(RuntimeError):
+        _require_disposable_url()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test",
+        "postgresql+psycopg://u:p@localhost:15543/issue116_test",
+        "postgresql+psycopg://u:p@localhost:5432/issue116_service_test",
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test_db",
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test?sslmode=disable",
+        "postgresql://u:p@localhost:5432/issue116_test",
+    ],
+)
+def test_guard_accepts_dedicated_issue116_databases(url, monkeypatch):
+    """A positively identified dedicated database is accepted."""
+
+    monkeypatch.setattr(sys.modules[__name__], "POSTGRES_URL", url)
+    assert _require_disposable_url() == url
+
+
+def test_guard_parses_the_database_name_without_query_parameters():
+    assert _database_name("postgresql+psycopg://u:p@h:5432/issue116_test?x=1") == (
+        "issue116_test"
+    )
+    assert _database_name("postgresql+psycopg://u:p@h:5432/Issue116_Test") == (
+        "issue116_test"
+    )
