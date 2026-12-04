@@ -55,13 +55,16 @@ What is proved here
 * The database guard refuses ambiguous names and accepts dedicated ones.
 """
 
+import ipaddress
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -136,14 +139,75 @@ def _database_name(url: str) -> str:
     return without_query.rsplit("/", 1)[-1].lower()
 
 
+def _host_from_url(url: str) -> str | None:
+    """Return the lowercased host from a PostgreSQL URL, or None if absent.
+
+    Only the host is extracted. Credentials are never read, returned, or logged.
+    """
+
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        # A malformed authority, such as an invalid IPv6 literal or port.
+        return None
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    """Whether the host is a loopback address, proved by address, not by name.
+
+    ``localhost`` is resolved and every resolved address must be loopback, so a
+    hosts-file or DNS entry pointing ``localhost`` elsewhere is refused. Literal
+    addresses are checked directly. A container service name such as ``postgres``
+    is not loopback and is refused, because it is not provably this machine.
+    """
+
+    if not host:
+        return False
+
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return True
+        # A literal address that is not loopback is a remote host.
+        return False
+    except ValueError:
+        pass
+
+    try:
+        resolved = socket.getaddrinfo(host, None)
+    except (socket.gaierror, UnicodeError, OSError):
+        return False
+
+    if not resolved:
+        return False
+
+    for entry in resolved:
+        address = entry[4][0]
+        try:
+            if not ipaddress.ip_address(address).is_loopback:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
 def _require_disposable_url() -> str:
     """Return the URL only if it is positively a dedicated Issue #116 database.
 
+    Two independent identifications are required, because either alone is
+    insufficient: a remote server can host a database named ``issue116_test``,
+    and a local server can host the development database.
+
+    1. The database name must match the dedicated Issue #116 test convention and
+       carry no development, staging, production, or shared marker.
+    2. The host must be loopback, proved by resolving it and checking every
+       resolved address rather than trusting the name.
+
     Fails closed. A missing variable skips the module, because that is an
     operator choice not to run these tests. A variable that is set but cannot be
-    positively identified as a dedicated Issue #116 test database is an error,
-    not a skip: skipping would let an operator believe the suite ran when it had
-    actually refused to touch the target.
+    positively identified is an error, not a skip: skipping would let an operator
+    believe the suite ran when it had actually refused to touch the target.
+
+    No connection is opened here, and no credential is included in any message.
     """
 
     raw = (POSTGRES_URL or "").strip()
@@ -170,6 +234,19 @@ def _require_disposable_url() -> str:
             f"{PG_URL_ENV} database {database!r} is not positively identified as a "
             "dedicated Issue #116 test database (expected a name matching "
             f"{DISPOSABLE_DATABASE_PATTERN.pattern!r}); refusing to connect"
+        )
+
+    host = _host_from_url(raw)
+    if not host:
+        raise RuntimeError(
+            f"{PG_URL_ENV} does not name a host, so the server cannot be identified "
+            "as local; refusing to connect"
+        )
+    if not _is_loopback_host(host):
+        raise RuntimeError(
+            f"{PG_URL_ENV} host {host!r} is not a verified loopback address, so it "
+            "cannot be shown to be a local disposable test server; refusing to "
+            "connect"
         )
 
     return raw
@@ -477,22 +554,28 @@ def test_concurrent_initialization_of_both_sources_creates_one_row_each(engine, 
 
 
 def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
-    """Racing transitions resolve to the one status both serial orders agree on.
+    """Racing transitions resolve to one of the two valid serialized outcomes.
 
-    From ``Starting`` the approved graph allows ``Recording`` and ``Failed``.
-    Two callers race those two targets against the same row. Under the attempt
-    row lock the two requests are serialized, and whichever order the lock
-    grants, the reachable final statuses are:
+    From ``Starting`` the approved graph allows ``Recording`` and ``Failed``, and
+    from ``Recording`` it allows ``Failed``. Two callers race those two targets
+    against the same row. Under the attempt row lock the requests serialize, and
+    whichever order the lock grants, exactly two outcomes are valid:
 
-    * ``Failed`` then ``Recording``: ``Failed`` is terminal, so the second
-      request is refused. Final status ``Failed``.
-    * ``Recording`` then ``Failed``: both are legal. Final status ``Failed``.
+    * **Outcome A, ``Failed`` first.** ``Failed`` is applied. ``Recording`` is
+      then refused, because ``Failed`` is terminal. Final status ``Failed``.
+    * **Outcome B, ``Recording`` first.** ``Recording`` is applied. ``Failed`` is
+      then applied, because ``Recording -> Failed`` is a legal edge. Both
+      requests succeed. Final status ``Failed``.
 
-    Both serial orders therefore end at ``Failed``, and exactly one request is
-    refused. A lost update, where both callers read ``Starting`` and the last
-    writer wins, would instead leave ``Recording`` with no refusal recorded. That
-    is the outcome this test exists to exclude, which is why the assertion is a
-    single status rather than a set of two.
+    Both orders end at ``Failed``, so the final status is asserted exactly. What
+    differs between the orders is the pair of per-request results, so that pair is
+    asserted as one of the two valid combinations rather than assuming which
+    thread wins the lock. A lost update, where both callers read ``Starting`` and
+    the last writer wins, would leave ``Recording`` with no refusal recorded and
+    no second application, which matches neither outcome and fails here.
+
+    The test does not assume an order: the barrier only lines the two callers up,
+    and the outcome is read from what each caller actually observed.
     """
 
     attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
@@ -530,20 +613,30 @@ def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
     for thread in threads:
         thread.join(timeout=30)
 
-    assert [outcome for outcome, _ in outcomes].count("error") == 0, outcomes
+    # No unexpected exception is allowed, and both callers must have reported.
+    errors = [outcome for outcome in outcomes if outcome[0] == "error"]
+    assert errors == [], outcomes
+    assert len(outcomes) == 2, outcomes
 
+    # The final persisted status is the same under both valid orders.
     rows = rows_for(engine, attempt_id)
     assert len(rows) == 1
-    # The only status reachable from both serial orders.
     assert rows[0].status is RecordingStatus.FAILED
-    # Exactly one request won; the other lost the serialization and was refused
-    # by the approved transition graph, not by a torn write.
-    assert [outcome for outcome, _ in outcomes].count("applied") == 1
-    assert [outcome for outcome, _ in outcomes].count("refused") == 1
-    # The refused request is the one that lost, and ``Failed`` is terminal, so a
-    # ``Recording`` request can only be the one refused.
-    assert ("refused", RecordingStatus.RECORDING) in outcomes
-    assert ("applied", RecordingStatus.FAILED) in outcomes
+
+    # Exactly one of the two valid serialized outcomes, compared as a set so the
+    # lock order is not assumed.
+    outcome_a = {("applied", RecordingStatus.FAILED), ("refused", RecordingStatus.RECORDING)}
+    outcome_b = {("applied", RecordingStatus.RECORDING), ("applied", RecordingStatus.FAILED)}
+    observed = set(outcomes)
+    assert observed in (outcome_a, outcome_b), (
+        f"observed {sorted(observed)} is neither the Failed-first outcome "
+        f"{sorted(outcome_a)} nor the Recording-first outcome {sorted(outcome_b)}"
+    )
+
+    # A refused request can only ever be the Recording one, because Failed is
+    # terminal and nothing is refused after it in the Recording-first order.
+    if observed == outcome_a:
+        assert ("refused", RecordingStatus.FAILED) not in observed
 
 
 def test_concurrent_identical_transitions_are_idempotent(engine, clean):
@@ -1154,3 +1247,125 @@ def test_guard_parses_the_database_name_without_query_parameters():
     assert _database_name("postgresql+psycopg://u:p@h:5432/Issue116_Test") == (
         "issue116_test"
     )
+
+
+# ---------------------------------------------------------------------------
+# 8. The host guard: only a verified loopback host is accepted
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # A remote hostname can serve a database named issue116_test.
+        "postgresql+psycopg://u:p@db.example.com:5432/issue116_test",
+        "postgresql+psycopg://u:p@postgres.example.org:5432/issue116_test",
+        # A container service name is not provably this machine.
+        "postgresql+psycopg://u:p@postgres:5432/issue116_test",
+        # Remote literal addresses.
+        "postgresql+psycopg://u:p@10.0.0.5:5432/issue116_test",
+        "postgresql+psycopg://u:p@192.168.1.50:5432/issue116_test",
+        "postgresql+psycopg://u:p@203.0.113.9:5432/issue116_test",
+        "postgresql+psycopg://u:p@[2001:db8::1]:5432/issue116_test",
+        # No host at all, so the server cannot be identified.
+        "postgresql+psycopg:///issue116_test",
+        # Malformed authority.
+        "postgresql+psycopg://u:p@[::1:5432/issue116_test",
+        "postgresql+psycopg://u:p@:5432/issue116_test",
+    ],
+)
+def test_guard_refuses_non_loopback_or_missing_hosts(url, monkeypatch):
+    """A dedicated database name on an unverified host is refused."""
+
+    monkeypatch.setattr(sys.modules[__name__], "POSTGRES_URL", url)
+    with pytest.raises(RuntimeError):
+        _require_disposable_url()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test",
+        "postgresql+psycopg://u:p@127.0.0.1:5432/issue116_test",
+        "postgresql+psycopg://u:p@127.0.0.1:15543/issue116_test",
+        "postgresql+psycopg://u:p@[::1]:5432/issue116_test",
+        "postgresql+psycopg://u:p@LOCALHOST:5432/issue116_test",
+    ],
+)
+def test_guard_accepts_verified_loopback_hosts(url, monkeypatch):
+    """A dedicated database on a verified loopback host is accepted."""
+
+    monkeypatch.setattr(sys.modules[__name__], "POSTGRES_URL", url)
+    assert _require_disposable_url() == url
+
+
+def test_guard_refuses_a_hostname_that_resolves_off_machine(monkeypatch):
+    """A name that looks local but resolves to a remote address is refused.
+
+    ``localhost`` is not trusted by name: every resolved address must be
+    loopback, so a hosts-file or DNS entry pointing it elsewhere is caught.
+    """
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    assert _is_loopback_host("localhost") is False
+
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "POSTGRES_URL",
+        "postgresql+psycopg://u:p@localhost:5432/issue116_test",
+    )
+    with pytest.raises(RuntimeError):
+        _require_disposable_url()
+
+
+def test_guard_refuses_an_unresolvable_host(monkeypatch):
+    """A host that cannot be resolved is not positively local."""
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        raise socket.gaierror("name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    assert _is_loopback_host("nonexistent.invalid") is False
+
+
+def test_guard_never_leaks_credentials_in_its_error(monkeypatch):
+    """The refusal message names the host but never the password or full URL."""
+
+    secret = "sup3rs3cr3tpassword"
+    url = f"postgresql+psycopg://user:{secret}@db.example.com:5432/issue116_test"
+    monkeypatch.setattr(sys.modules[__name__], "POSTGRES_URL", url)
+
+    with pytest.raises(RuntimeError) as error:
+        _require_disposable_url()
+
+    message = str(error.value)
+    assert secret not in message
+    assert "db.example.com" in message
+
+
+def test_guard_requires_both_a_dedicated_name_and_a_local_host(monkeypatch):
+    """Neither half of the guard is sufficient on its own."""
+
+    # Right host, wrong database name.
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "POSTGRES_URL",
+        "postgresql+psycopg://u:p@localhost:5432/okala_assessment",
+    )
+    with pytest.raises(RuntimeError):
+        _require_disposable_url()
+
+    # Right database name, wrong host.
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "POSTGRES_URL",
+        "postgresql+psycopg://u:p@db.example.com:5432/issue116_test",
+    )
+    with pytest.raises(RuntimeError):
+        _require_disposable_url()

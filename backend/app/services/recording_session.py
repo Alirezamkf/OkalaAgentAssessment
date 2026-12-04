@@ -356,8 +356,16 @@ def transition_source(
     """Apply one approved status transition to a source's existing row.
 
     Idempotency: asking for the status the row already has is a no-op that
-    returns the row unchanged. It never bypasses validation, because a request
-    for a *different* status still has to be one of the approved transitions.
+    returns the row unchanged and does not read the clock. It never bypasses
+    validation, because a request for a *different* status still has to be one of
+    the approved transitions, and supplied metadata is validated even when the
+    status already matches.
+
+    Validation order is deliberate: the transition graph is checked first, then
+    optional metadata, and only then the same-status early return. That keeps an
+    invalid status change reporting ``InvalidRecordingTransitionError`` while
+    still refusing an invalid media type or a negative size on a repeated
+    same-status request.
 
     The row must already exist; initialization is the only operation that creates
     metadata. ``media_type`` and ``file_size_bytes`` are optional and are
@@ -384,16 +392,23 @@ def transition_source(
             f"Recording source {source.value} is not initialized for attempt {attempt_id}"
         )
 
-    if recording.status is target:
-        return recording
-
-    if not recording.status.can_transition_to(target):
+    # The transition graph is checked first so an invalid status change keeps
+    # raising ``InvalidRecordingTransitionError`` regardless of the metadata it
+    # carries. A same-status request is not a graph edge, so it is skipped here.
+    if recording.status is not target and not recording.status.can_transition_to(target):
         raise InvalidRecordingTransitionError(
             f"Invalid recording status transition: {recording.status.value} -> {target.value}"
         )
 
+    # Optional metadata is validated before the same-status early return, so a
+    # repeated request cannot smuggle an invalid media type or a negative size
+    # past validation simply because the status already matches. Validation is
+    # read-only, so it does not disturb the idempotent no-op below.
     if media_type is not None or file_size_bytes is not None:
         _validate_optional_metadata(source, target, media_type, file_size_bytes)
+
+    if recording.status is target:
+        return recording
 
     now = _as_utc((now_fn or _utc_now)())
 

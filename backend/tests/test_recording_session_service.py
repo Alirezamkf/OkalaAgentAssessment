@@ -812,6 +812,117 @@ def test_transition_requires_an_initialized_source(engine):
     assert rows_for(engine, attempt_id) == []
 
 
+# ---------------------------------------------------------------------------
+# Same-status requests still validate supplied metadata
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "media_type",
+    ["/var/recordings/17/webcam.webm", "s3://bucket/key", r"C:\recordings\17.webm"],
+)
+def test_repeated_recording_rejects_a_path_like_media_type(engine, media_type):
+    """A repeated ``Recording`` request cannot smuggle a storage path past validation.
+
+    The same-status early return used to run before optional metadata validation,
+    so an invalid media type was accepted whenever the requested status already
+    matched the persisted one.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    seed_recording(
+        engine, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING, started_at=NOW
+    )
+
+    with open_session(engine) as session:
+        with pytest.raises(InvalidRecordingMetadataError):
+            transition_source(
+                session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING,
+                media_type=media_type,
+            )
+        session.rollback()
+
+    row = rows_for(engine, attempt_id)[0]
+    assert row.status is RecordingStatus.RECORDING
+    assert row.media_type is None
+
+
+def test_repeated_recording_rejects_a_negative_file_size(engine):
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    seed_recording(
+        engine, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING, started_at=NOW
+    )
+
+    with open_session(engine) as session:
+        with pytest.raises(InvalidRecordingMetadataError):
+            transition_source(
+                session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING,
+                file_size_bytes=-1,
+            )
+        session.rollback()
+
+    row = rows_for(engine, attempt_id)[0]
+    assert row.file_size_bytes is None
+
+
+def test_repeated_recording_with_valid_metadata_is_still_a_no_op(engine):
+    """Valid metadata on a repeated same-status request changes nothing.
+
+    The request is accepted, but it must not rewrite the clock or the stored
+    metadata, and it must not call the clock at all.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    seed_recording(
+        engine, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING, started_at=NOW
+    )
+
+    def clock_must_not_be_read():
+        raise AssertionError("the clock must not be read for a same-status no-op")
+
+    with open_session(engine) as session:
+        recording = transition_source(
+            session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING,
+            media_type="video/webm",
+            file_size_bytes=4096,
+            now_fn=clock_must_not_be_read,
+        )
+        session.commit()
+
+    row = rows_for(engine, attempt_id)[0]
+    assert row.status is RecordingStatus.RECORDING
+    # The original start instant survives, and no end instant appears.
+    assert row.started_at.replace(tzinfo=timezone.utc) == NOW
+    assert row.ended_at is None
+    # Valid metadata is validated but not written by a no-op.
+    assert row.media_type is None
+    assert row.file_size_bytes is None
+    assert recording.started_at.replace(tzinfo=timezone.utc) == NOW
+
+
+def test_repeated_same_status_still_reports_an_invalid_transition_first(engine):
+    """An invalid status change reports the transition error, not a metadata error.
+
+    The graph is checked before metadata so the reported failure names the real
+    problem when both are wrong.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    seed_recording(
+        engine, attempt_id, RecordingSource.WEBCAM, RecordingStatus.COMPLETED, started_at=NOW
+    )
+
+    with open_session(engine) as session:
+        with pytest.raises(InvalidRecordingTransitionError):
+            transition_source(
+                session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.RECORDING,
+                media_type="/var/recordings/17/webcam.webm",
+            )
+        session.rollback()
+
+    assert rows_for(engine, attempt_id)[0].status is RecordingStatus.COMPLETED
+
+
 def test_session_state_echoes_the_logical_session_id(engine):
     attempt_id = seed_attempt(engine)
     session_id = uuid4()
