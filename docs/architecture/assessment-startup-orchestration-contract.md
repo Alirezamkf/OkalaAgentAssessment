@@ -197,19 +197,29 @@ is the open decision recorded below, not a rule this contract enforces.
 | # | Operation | Owner | Notes |
 | --- | --- | --- | --- |
 | 1 | Resolve the prepared attempt | Issue #110 service | Already exists; returns `Prepared`, `Already Prepared`, or `Resumed` |
-| 2 | Resolve invitation and exam context | Issue #85 service | Already exists; the invitation row is locked and refreshed |
+| 2 | Resolve invitation and exam context | Issue #85 shared rules | `evaluate_invitation_eligibility`, applied to rows the orchestration locks |
 | 3 | Conclude source readiness from persisted rows | Orchestration (Issue #120) | Reads `RecordingMetadata`; never trusts a client claim |
-| 4 | Initialize the webcam source | Issue #113 operation, called by orchestration | `Pending` → `Starting` → `Recording` |
-| 5 | Initialize the screen source | Issue #113 operation, called by orchestration | Same lifecycle, independent row |
+| 4 | ~~Initialize the webcam source~~ | **Not this issue** | Capture is out of scope; see the correction below |
+| 5 | ~~Initialize the screen source~~ | **Not this issue** | Same |
 | 6 | Confirm both sources persisted as `Recording` | Orchestration | The startup gate |
 | 7 | Produce the server start instant | Orchestration, server clock | Never from the request |
 | 8 | Derive the deadline | Orchestration, `derive_deadline` | Server start + exam duration |
 | 9 | Transition the attempt to `In Progress` | Orchestration | Coordinated with step 8 |
 | 10 | Make the first question available | Question delivery (later issue) | Only after step 9 commits |
 
-Steps 1–2 belong to existing services and are not re-implemented. Steps 3–9 are
-Issue #120. Step 10 is a later issue; this contract only fixes that it cannot
-happen before step 9.
+Steps 1–2 belong to existing services and are not re-implemented. Steps 3 and
+6–9 are Issue #120. Step 10 is a later issue; this contract only fixes that it
+cannot happen before step 9.
+
+**Correction (Issue #120 implementation).** Steps 4 and 5 as originally written
+were not implementable and are not implemented. Issue #116's
+`initialize_source()` creates a `Pending` metadata row and nothing more; only a
+capture event can drive a source to `Recording`, and browser capture is
+explicitly out of scope for Issue #120. A service that claimed to initialize
+would be inventing a state it cannot produce. Issue #120's actual and correct
+responsibility is **read persisted readiness → evaluate the gate → activate**,
+which satisfies every acceptance criterion in the issue. The overstatement is
+recorded here rather than quietly dropped.
 
 The frontend performs browser media preflight — camera permission, screen-share
 selection, device presence. Those checks are **not** proof that recording has
@@ -259,16 +269,184 @@ These are expectations the implementation must satisfy. None is implemented here
 ### Concurrency expectations
 
 The lock order established for later lifecycle work is **exam → invitation →
-attempt**. The startup orchestration must follow it. The invitation lock taken by
-Issue #85's validation service already serializes preparation for one invitation
-on PostgreSQL; startup must take the same lock so that a preparation, a startup,
-and an exam cancellation cannot interleave into an inconsistent state.
+attempt**. The startup orchestration follows it, and the order is verified from
+PostgreSQL's own lock table rather than assumed.
 
-The known, unresolved race from the Issue #97 audit still applies: exam
-cancellation and attempt transition take no invitation lock, so a live race
-exists under `READ COMMITTED`. This contract does not claim to solve it. Any
-implementation of steps 7–9 must either take the invitation lock in the required
-order or document why it is safe not to.
+#### What Issue #120 actually implements
+
+`backend/app/services/assessment_startup_orchestration.py` takes, in this order:
+
+1. An **unlocked** column-only read of the attempt's `exam_id` and
+   `exam_invitation_id`. This is only for discovering which rows to lock; no
+   eligibility or timing decision is made from it, and no ORM entity is loaded,
+   so nothing stale can enter the identity map.
+2. `SELECT ... FOR UPDATE` on **`exams`**, with `populate_existing=True`.
+3. `SELECT ... FOR UPDATE` on **`exam_invitations`**, with `populate_existing=True`.
+4. `SELECT ... FOR UPDATE` on **`assessment_attempts`**, with `populate_existing=True`.
+5. A revalidation that the three locked rows still describe one attempt.
+6. Every eligibility and prerequisite decision, from the refreshed rows.
+7. The authoritative `duration_minutes`, read from the **locked** exam row.
+8. Recording readiness, read from `RecordingMetadata` while the attempt lock is held.
+9. The activation, as the last step.
+
+`populate_existing` is required rather than cosmetic. Without it SQLAlchemy
+returns the already-loaded object with its stale attributes, so a
+`duration_minutes` committed by another transaction would be invisible even
+though the row is locked, and the deadline would be derived from the old value.
+
+#### The race this closes: a concurrent duration update
+
+`app.services.exam_update` refuses a duration change only once an attempt has
+entered `In Progress`, and Issue #120's own transition is the *last* step of its
+transaction. Without the exam lock, an `update_exam` could read "no attempt has
+started", commit a new `duration_minutes`, and the orchestration would then
+derive a deadline from a duration it read before that commit.
+
+`exam_update`'s own module note asks for exactly this fix: "the attempt-start
+operation must acquire the same exam-row lock before it transitions an attempt to
+`In Progress`". Taking the exam lock first satisfies it without changing
+`exam_update` at all. The regression test is
+`test_concurrent_exam_duration_update_and_startup_serialize`, and the held-lock
+test is `test_startup_waits_for_a_held_exam_row_lock`.
+
+#### The race this does **not** close: exam cancellation
+
+**No service currently writes `ExamStatus.CANCELLED` or `AttemptStatus.CANCELLED`.**
+`exam_publication.publish_exam()` only moves `Created → Published` and explicitly
+rejects `Cancelled` as an input, and no code assigns `AttemptStatus` anywhere
+except Issue #110's constructor default. The §6.1 behaviour "HR cancels the exam →
+open attempts become `Cancelled`" is unimplemented, and there is no cancellation
+service.
+
+The cancellation race is therefore **latent, not live**: one of its two
+participants does not exist. Issue #120 takes the lock in the approved order so
+that a future cancellation writer which does the same will serialize against it,
+but it does **not** claim to have closed the race. That remains a documented
+limitation until a cancellation service exists and follows this order.
+
+#### Deadlock analysis
+
+- `update_exam` and `publish_exam` hold the exam lock only, and never wait for
+  the invitation or the attempt.
+- Issue #85's token validation holds the invitation lock only, and never waits
+  for the exam or the attempt.
+- Issue #116 holds the attempt lock only, and never waits for the exam or the
+  invitation.
+- Issue #120 is the only transaction holding more than one, and it acquires them
+  in the stated order.
+
+No inversion exists **provided** no future service takes attempt-then-exam. That
+is a constraint on future work, not a defect in this one.
+
+### Consistency requirements, as implemented
+
+1. **`Not Started` is unchanged until the gate passes.** No write happens before
+   the activation step, so every failure path leaves the row untouched.
+2. **Activation is atomic with the clock.** `started_at`, `deadline_at`, and
+   `status` are assigned in one flush. The database does not enforce the pairing
+   (see the risk below), so this is a code invariant asserted directly in tests.
+3. **The server clock is authoritative.** `started_at` comes from an injectable
+   server clock; `deadline_at` is `derive_deadline(started_at, duration)`. No
+   request field can supply either.
+4. **The duration stays in range.** Read from the locked exam row and validated
+   by `StartupContext`; `ck_exams_duration_minutes_range` makes anything else
+   unrepresentable.
+5. **The first question waits for the gate.** `first_question_available` is
+   `True` only for `Started` and `Resumed`; question delivery is a later issue.
+6. **Duplicate startup does not duplicate a session.** The attempt lock
+   serializes callers; the second sees `In Progress` and returns `Resumed` with
+   the persisted clock unchanged. `uq_assessment_attempts_invitation_id` blocks a
+   second attempt.
+7. **A failed startup never activates the attempt or releases a question.** Every
+   failure returns before the activation step.
+8. **One active session per invitation.** The attempt lock plus the unique
+   constraint. The `ConcurrentSessionBlocked` event remains a later issue.
+9. **Recording interruption is not an attempt transition.** Issue #120 never
+   writes attempt status on the interruption path; it only reads readiness.
+10. **A tolerated gap extends the deadline.** `extend_deadline_for_recording_gap`
+    exists; wiring it is the interruption service's job, not this one's.
+
+### Recording readiness, as implemented
+
+The two `RecordingMetadata` rows are read **directly** while the attempt lock is
+held. Issue #116's `get_session()` is deliberately not used for this: it is
+read-only by design and takes no lock, so reading it here would let a source
+change status between the readiness decision and the activation — exactly the
+window the attempt lock exists to close.
+
+Only `Recording` is ready. `Missing`, `Pending`, `Starting`, `Interrupted`,
+`Failed`, and `Completed` all block. `Missing` (no row) is distinguished from
+`Pending` (row exists) because only `Missing` means initialization never ran.
+
+The service **does not** create a `Pending` row, advance a status, stop a
+source, or fail a source. A source that reached `Recording` is left exactly as it
+is even when the other source blocks startup, because the teardown policy is
+undecided (see the open decisions below) and acting would decide it.
+
+## Service implementation (Issue #120)
+
+`backend/app/services/assessment_startup_orchestration.py` exposes one function:
+
+```python
+start_assessment(db, attempt_id, *, now_fn=None) -> StartupResult
+```
+
+### Context resolution and the shared Issue #85 rules
+
+The approved input is `attempt_id` and nothing else. There is no approved service
+that resolves an attempt id through the token-based Issue #85 interface, so the
+orchestration resolves the identifiers itself and then applies Issue #85's
+**eligibility rules** through a shared function rather than a copy.
+
+`app/services/invitation_validation.py` now exposes two additive helpers:
+
+- `evaluate_invitation_eligibility(*, invitation, exam, attempt, now)` — the
+  single implementation of the usability rules: cancellation, terminal and
+  in-progress attempt handling, the link window, expiry, and publication state.
+- `identity_lock_is_active(invitation, now)` — the FR-11 lockout predicate.
+
+`validate_invitation_token()` was refactored to call
+`evaluate_invitation_eligibility`, so the token path and the attempt path cannot
+drift. Its interface, token hashing, uniform invalid-token behaviour, structural
+checks, `for_update` semantics, and public response shape are unchanged; the 172
+tests covering #85, #110, #97, and #96 pass unmodified.
+
+The lockout predicate is applied **only** on the `Not Started` path. FR-11 blocks
+a new start; it does not invalidate a running attempt, so applying it to an
+`In Progress` attempt would contradict §5.3.
+
+`INVALID_TOKEN` is returned by the shared rule for a corrupt lifecycle value and
+mapped by the token path to its uniform invalid outcome, preserving the existing
+fail-closed convention. The orchestration maps it to
+`INVITATION_NOT_USABLE`, the contract's coarse prerequisite.
+
+### Transaction ownership
+
+The service does not own the transaction. It flushes and returns; the caller
+commits or rolls back, matching every other service in `app/services/`. A caller
+rollback discards the activation entirely, which is what makes "a failed startup
+leaves the attempt unchanged" true at the database level and not merely in the
+returned value. A `SQLAlchemyError` is rolled back and re-raised unchanged;
+domain errors pass through untouched.
+
+### Domain errors
+
+| Error | Meaning |
+| --- | --- |
+| `AttemptNotFoundError` | No attempt has that id |
+| `InconsistentAttemptRelationshipError` | The attempt, invitation, and exam do not describe one another, or the identifiers changed during startup |
+| `InconsistentAttemptTimingError` | The attempt is `In Progress` but is missing its start or its deadline |
+
+A running attempt with an incomplete clock fails closed rather than returning a
+`Resumed` result that claims a clock the row does not have.
+
+### Logging
+
+Only safe identifiers and fixed reason categories are logged: `attempt_id`,
+`exam_id`, `duration_minutes`, the outcome value, the prerequisite value, and the
+unready source names. No token, token digest, candidate contact detail,
+`candidate_code`, consent content, storage reference, private path, URL, or
+credential is logged (NFR-08).
 
 ## Boundary with Issue #113
 
@@ -314,51 +492,108 @@ readiness, both sources ready, duplicate-startup representation, invalid source
 and status values, the absence of a microphone source, the absence of sensitive
 storage or token fields, and the deadline and recording-gap arithmetic.
 
-These tests do not prove orchestration, recording capture, database concurrency,
-or transaction atomicity. Those are out of scope for this issue and are not
-claimed.
+`backend/tests/test_assessment_startup_orchestration_service.py` (Issue #120, 55
+tests, SQLite) covers the service logic: successful activation, the server clock,
+the deadline for 20/22/25 minutes, atomicity of the three fields, every
+prerequisite in the contract's order, the first-unmet-prerequisite rule, every
+readiness state for both sources, the partial-failure no-teardown rule, retry and
+`Resumed` behaviour, terminal attempts, and transaction ownership.
+
+`backend/tests/test_assessment_startup_orchestration_service_postgres.py`
+(Issue #120, 30 tests) covers what SQLite cannot: concurrent startups producing
+exactly one activation, the concurrent exam-duration race, held exam and attempt
+row locks proved by PostgreSQL's own `lock_timeout` (`55P03`), the lock **order**
+proved from `pg_locks` while the service is blocked, caller rollback discarding
+the activation, and failure atomicity. The suite is guarded by a disposable-URL
+check and deletes only rows carrying its own `ISSUE120_` prefix.
+
+The lock tests were verified to be discriminating rather than decorative: with
+the exam `FOR UPDATE` removed they fail, and with the lock order reversed to
+attempt → invitation → exam the order test fails.
 
 ## Unresolved product decisions
 
 Recorded rather than silently resolved. Each needs an owner decision before the
-corresponding implementation.
+corresponding implementation. Items 1–3 and 5 remain open after Issue #120; the
+implementation takes the non-destructive reading of each and does not decide
+them.
 
 1. **What happens to a partially initialized startup.** The PRD makes a start
    without both sources impossible (FR-14, FR-16) but does not say whether the
    source that did reach `Recording` is torn down, left `Recording` for a retry,
-   or moved to `Failed`. This contract reports the partial outcome and leaves the
-   attempt untouched; the teardown policy is undecided.
+   or moved to `Failed`. Issue #120 reports the partial outcome and leaves the
+   attempt and every source untouched. The teardown policy is undecided.
 2. **Whether a partial failure consumes the invitation's one attempt.** Issue
    #110 creates the attempt at preparation, before recording. A startup that
-   fails on recording therefore leaves a `Not Started` attempt behind. Whether
-   that is acceptable, or whether repeated recording failures should eventually
-   refuse the candidate, is not specified.
+   fails on recording therefore leaves a `Not Started` attempt behind. Because
+   `Failed` is terminal in Issue #116's lifecycle and there is one attempt per
+   invitation, a candidate whose screen source fails may be unable to retry.
+   That consequence needs a product answer before the frontend is built.
 3. **The exact attempt status for a recording failure at startup.** The PRD's
    `Interrupted` is defined for a stop during a running attempt (FR-23). A
-   failure *before* activation is not that case, and this contract leaves the
+   failure *before* activation is not that case, and Issue #120 leaves the
    attempt `Not Started`. Whether a pre-start recording failure should be
    recorded as an `AttemptEvent` at all is undecided — no approved event type
-   names a startup recording failure.
+   names a startup recording failure. See the FR-14 gap below.
 4. **How long a prepared `Not Started` attempt may wait.** Issue #110 leaves the
    attempt with no clock. The PRD bounds the link window but says nothing about a
-   prepared attempt that is never started.
+   prepared attempt that is never started. Issue #120 does not impose a bound.
 5. **Whether `Resumed` re-checks recording readiness.** §5.3 allows re-entry
    while `In Progress`; it does not say whether a re-entering candidate whose
    camera is now unavailable should be blocked or allowed to continue with an
-   `Interrupted` source. This contract returns `Resumed` without re-gating on
-   recording, which is the literal reading of §5.3, and flags it as a decision
-   the product owner may want to revisit.
+   `Interrupted` source. Issue #120 returns `Resumed` without re-gating, which is
+   the literal reading of §5.3 and the approved contract's behaviour, and flags
+   it as a decision the product owner may want to revisit.
+
+### FR-14 failure-event gap (unresolved, not implemented)
+
+FR-14 (page 7) requires that a start failing for lack of camera or screen "is
+recorded". The approved event vocabulary (§8, page 11) has twelve values —
+`TabHidden`, `CameraStopped`, `ScreenShareStopped`, `CopyAttempt`, `PasteAttempt`,
+`Reentered`, `ConcurrentSessionBlocked`, `Idle`, `NetworkDisconnected`,
+`NetworkRestored`, `RecordingGap`, `TabVisible` — and **none of them names a
+pre-start recording failure**. `AttemptEventType` is a PostgreSQL native enum, so
+adding a value requires a migration.
+
+Issue #120 therefore:
+
+- does **not** invent an event type;
+- does **not** add a migration or alter the native enum;
+- does **not** misuse `CameraStopped`, `ScreenShareStopped`, `RecordingGap`, or
+  `Interrupted` to represent a pre-start failure, because those are defined by
+  FR-23 for a stop *during* a running attempt and reusing them would corrupt the
+  interruption logic;
+- keeps the attempt `Not Started` and reports the specific internal
+  `StartupResult` outcome.
+
+**FR-14 failure-event persistence is not complete.** The failure is recorded at
+the `RecordingMetadata.status` level for the source that failed, which is
+persisted; the attempt-level event is not. Closing this needs an owner decision
+and a migration.
 
 ## Technical risks
 
-1. **The `RecordingMetadata.status` database gap** described above. Until a
-   migration adds the check constraint, an invalid status can be persisted.
-2. **The unresolved exam-cancellation race** from the Issue #97 audit. Startup
-   must not assume the invitation lock alone makes activation safe.
-3. **`Interrupted` is both a source status and an attempt status.** They are
+1. **The `RecordingMetadata.status` database gap.** The migration that creates
+   the table declares `status` as `sa.String(length=50)` and creates **no** status
+   check constraint and no enum type. The ORM declares
+   `ck_recording_metadata_status_allowed`, but that constraint was never
+   migrated, so on a real database the column accepts any string up to 50
+   characters. The approved six-value contract is enforced **only in Python**.
+   Issue #120 does not rely on the database rejecting an invalid status, and does
+   not repair the gap.
+2. **No database constraint ties `In Progress` to a clock.** Migration
+   `20261203_0000` made `deadline_at` nullable so a prepared `Not Started` attempt
+   can have no deadline. Nothing requires `started_at` and `deadline_at` to be
+   non-null when `status = 'In Progress'`, so an `In Progress` row with a NULL
+   deadline is representable. Issue #120 enforces the pairing in code and asserts
+   it in tests; the database does not.
+3. **The unresolved exam-cancellation race.** No cancellation service exists, so
+   the race is latent rather than live. Issue #120 takes the lock in the approved
+   order but does not claim to close it.
+4. **`Interrupted` is both a source status and an attempt status.** They are
    different columns with different meanings, and the PRD uses the same word for
-   both. Any implementation must be explicit about which one it is writing.
-4. **The 120-second gap tolerance interacts with the deadline.** Extending the
+   both. Issue #120 writes neither on the interruption path.
+5. **The 120-second gap tolerance interacts with the deadline.** Extending the
    deadline on every tolerated gap means the deadline is mutable after
    activation, which is in tension with `CandidateAssessmentStartResponse`
    returning a fixed `deadline_at`. The contract allows the extension because

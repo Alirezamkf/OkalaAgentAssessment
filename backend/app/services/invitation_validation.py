@@ -173,6 +173,116 @@ def refresh_validation_response(
     )
 
 
+def identity_lock_is_active(invitation: ExamInvitation, now: datetime) -> bool:
+    """Whether a server-side identity lockout currently blocks a new start.
+
+    FR-11 blocks a new start while the lockout is active. It does not invalidate
+    an already-running attempt, so this predicate must never be applied to an
+    ``In Progress`` attempt; the eligibility evaluation below applies it only on
+    the not-yet-started path.
+
+    ``identity_verified_at`` is deliberately not consulted here. A later run of
+    failed checks can lock an invitation that was verified earlier, and the two
+    columns answer different questions: one is the historical fact that identity
+    was proved, the other is a current block on starting.
+    """
+
+    locked_until = invitation.identity_locked_until
+    if locked_until is None:
+        return False
+    return _as_utc(now) < _as_utc(locked_until)
+
+
+def evaluate_invitation_eligibility(
+    *,
+    invitation: ExamInvitation,
+    exam: Exam,
+    attempt: AssessmentAttempt | None,
+    now: datetime,
+) -> InvitationValidationOutcome:
+    """Decide invitation usability from already-resolved, authoritative entities.
+
+    This is the single implementation of the eligibility rules, shared by the
+    token entry point (:func:`validate_invitation_token`, Issue #85) and the
+    attempt-id entry point (Issue #120's startup orchestration). Issue #120
+    receives an attempt id rather than a bearer token, so it cannot use the
+    token interface, and duplicating these rules there would let two entry points
+    disagree about whether the same invitation may be used.
+
+    The caller owns resolution. Every entity passed here must already be the
+    authoritative row: the token path refreshes and locks them before calling,
+    and the orchestration locks them in the approved ``exam -> invitation ->
+    attempt`` order. This function takes no lock and reads no database, so it
+    cannot be the thing that makes a stale decision.
+
+    ``INVALID_TOKEN`` is returned for a corrupt or inconsistent lifecycle value
+    rather than a specific refusal, matching the fail-closed convention the
+    token path already uses for a mismatched attempt identity. Callers that
+    serialize a public response must map it to their uniform invalid outcome,
+    which is what keeps a refusal from revealing which check failed.
+
+    Args:
+        invitation: The resolved invitation.
+        exam: The resolved exam the invitation belongs to.
+        attempt: The invitation's attempt, or ``None`` when none was prepared.
+        now: Server-side instant. A naive value is interpreted as UTC.
+
+    Returns:
+        The eligibility outcome. ``ELIGIBLE`` is the only value that permits a
+        new start.
+    """
+
+    now = _as_utc(now)
+
+    # Cancellation is authoritative for the exam and the invitation, and
+    # overrides an otherwise resumable in-progress attempt.
+    if (
+        invitation.status == InvitationStatus.CANCELLED
+        or exam.status == ExamStatus.CANCELLED
+    ):
+        return InvitationValidationOutcome.CANCELLED
+
+    if attempt is not None:
+        if attempt.status == AttemptStatus.IN_PROGRESS:
+            # An In Progress attempt is resumable only while its own server
+            # deadline is still ahead. Section 5.3 makes that deadline the
+            # authority for the end of the attempt, independent of the
+            # invitation's original start window.
+            #
+            # A running attempt must therefore carry both timestamps. A NULL
+            # deadline or a missing start is a corrupt row, not an expired
+            # attempt and not a resumable one: reporting EXPIRED would claim a
+            # deadline that was never persisted, and reporting IN_PROGRESS would
+            # hand the candidate a timer with no authority behind it. This
+            # follows the same fail-closed convention the structural checks in
+            # the token path already use for a mismatched attempt identity.
+            if not _has_consistent_attempt_timing(attempt):
+                return InvitationValidationOutcome.INVALID_TOKEN
+            if now < _as_utc(attempt.deadline_at):
+                return InvitationValidationOutcome.IN_PROGRESS
+            return InvitationValidationOutcome.EXPIRED
+        if attempt.status in TERMINAL_ATTEMPT_STATUSES:
+            return InvitationValidationOutcome.TERMINAL_ATTEMPT
+        if attempt.status != AttemptStatus.NOT_STARTED:
+            return InvitationValidationOutcome.INVALID_TOKEN
+
+    # Starting (or restarting a Not Started attempt) uses the normal window.
+    if (
+        invitation.status == InvitationStatus.EXPIRED
+        or now >= _as_utc(invitation.expires_at)
+        or now >= _as_utc(exam.available_until)
+    ):
+        return InvitationValidationOutcome.EXPIRED
+
+    if exam.status == ExamStatus.CREATED or now < _as_utc(exam.available_from):
+        return InvitationValidationOutcome.NOT_YET_ACTIVE
+
+    if exam.status != ExamStatus.PUBLISHED:
+        return InvitationValidationOutcome.INVALID_TOKEN
+
+    return InvitationValidationOutcome.ELIGIBLE
+
+
 def validate_invitation_token(
     db: Session,
     token: object,
@@ -267,74 +377,19 @@ def validate_invitation_token(
         ):
             return _invalid()
 
-        # Cancellation is authoritative for the exam and the invitation, and
-        # overrides an otherwise resumable in-progress attempt.
-        if (
-            invitation.status == InvitationStatus.CANCELLED
-            or exam.status == ExamStatus.CANCELLED
-        ):
-            return _result(
-                InvitationValidationOutcome.CANCELLED,
-                invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-            )
-
-        if attempt is not None:
-            if attempt.status == AttemptStatus.IN_PROGRESS:
-                # An In Progress attempt is resumable only while its own server
-                # deadline is still ahead. Section 5.3 makes that deadline the
-                # authority for the end of the attempt, independent of the
-                # invitation's original start window.
-                #
-                # A running attempt must therefore carry both timestamps. A NULL
-                # deadline or a missing start is a corrupt row, not an expired
-                # attempt and not a resumable one: reporting EXPIRED would claim
-                # a deadline that was never persisted, and reporting IN_PROGRESS
-                # would hand the candidate a timer with no authority behind it.
-                # This follows the same fail-closed convention the structural
-                # checks above already use for a mismatched attempt identity.
-                if not _has_consistent_attempt_timing(attempt):
-                    return _invalid()
-                if now < _as_utc(attempt.deadline_at):
-                    return _result(
-                        InvitationValidationOutcome.IN_PROGRESS,
-                        invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-                    )
-                return _result(
-                    InvitationValidationOutcome.EXPIRED,
-                    invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-                )
-            if attempt.status in TERMINAL_ATTEMPT_STATUSES:
-                return _result(
-                    InvitationValidationOutcome.TERMINAL_ATTEMPT,
-                    invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-                )
-            if attempt.status != AttemptStatus.NOT_STARTED:
-                return _invalid()
-
-        # Starting (or restarting a Not Started attempt) uses the normal window.
-        if (
-            invitation.status == InvitationStatus.EXPIRED
-            or now >= _as_utc(invitation.expires_at)
-            or now >= _as_utc(exam.available_until)
-        ):
-            return _result(
-                InvitationValidationOutcome.EXPIRED,
-                invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-            )
-
-        if (
-            exam.status == ExamStatus.CREATED
-            or now < _as_utc(exam.available_from)
-        ):
-            return _result(
-                InvitationValidationOutcome.NOT_YET_ACTIVE,
-                invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
-            )
-
-        if exam.status != ExamStatus.PUBLISHED:
+        # The decision itself lives in ``evaluate_invitation_eligibility`` so the
+        # attempt-id entry point (Issue #120) cannot drift from this one. The
+        # structural checks above stay here: they are about the token path's own
+        # resolution being coherent, not about invitation usability.
+        outcome = evaluate_invitation_eligibility(
+            invitation=invitation,
+            exam=exam,
+            attempt=attempt,
+            now=now,
+        )
+        if outcome is InvitationValidationOutcome.INVALID_TOKEN:
             return _invalid()
-
         return _result(
-            InvitationValidationOutcome.ELIGIBLE,
+            outcome,
             invitation=invitation, candidate=candidate, exam=exam, attempt=attempt,
         )
