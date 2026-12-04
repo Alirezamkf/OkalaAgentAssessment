@@ -58,8 +58,9 @@ What is proved here
 -------------------
 * Concurrent initialization of the same source creates exactly one row.
 * Concurrent initialization of both sources creates exactly one row per source.
-* Concurrent transitions resolve to one of the two valid serialized outcomes,
-  neither of which a lost update could produce.
+* Concurrent transition outcomes are checked against both valid serialized
+  orders. The final status alone is not treated as proof of locking; the held-lock
+  tests below directly prove both service operations wait on the attempt row lock.
 * Concurrent identical transitions are idempotent and write the clock once.
 * A held attempt row lock blocks both ``transition_source`` and
   ``initialize_source``, proved by PostgreSQL's own ``lock_timeout`` (``55P03``)
