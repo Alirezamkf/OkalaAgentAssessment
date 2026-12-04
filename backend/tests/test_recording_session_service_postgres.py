@@ -9,19 +9,36 @@ Safety model
 Two independent guards keep this suite away from data it does not own.
 
 *The database guard.* ``_require_disposable_url`` positively identifies its
-target by name: the database must match ``issue116_..._test...`` and must carry
-no development or production marker. Broad substrings such as ``test``,
-``issue``, or ``tmp`` are not accepted, because ``test_db``, ``contest``, and
-``latest`` would all pass them. A variable that is set but not positively
-identified is a hard failure rather than a skip: skipping there would leave an
-operator believing the suite ran when it had actually refused to.
+target by two independent checks, because either alone is insufficient.
+
+1. *The database name.* It must match ``issue116_..._test...`` and must carry no
+   development or production marker. Broad substrings such as ``test``,
+   ``issue``, or ``tmp`` are not accepted, because ``test_db``, ``contest``, and
+   ``latest`` would all pass them.
+2. *The host.* It must be a verified loopback address. A remote server can host a
+   database named ``issue116_test``, so the name alone proves nothing about where
+   the data lives. The host is proved by address rather than by name: literal
+   addresses are checked with ``ipaddress``, and a hostname is resolved and
+   accepted only if every resolved address is loopback, so a hosts-file or DNS
+   entry pointing ``localhost`` elsewhere is refused. Container service names such
+   as ``postgres`` are refused because they are not provably this machine. No
+   connection is opened to decide safety.
+
+A variable that is set but not positively identified is a hard failure rather
+than a skip: skipping there would leave an operator believing the suite ran when
+it had actually refused to.
 
 *The row guard.* ``delete_issue116_rows`` deletes only rows this suite created,
 identified by the ``ISSUE116_`` prefix on ``hr_users.username``, ``exams.name``,
-and ``candidates.first_name``. It never truncates a table. A shared or
-long-lived disposable database therefore keeps every unrelated HR user, exam,
-candidate, invitation, attempt, consent, and recording row, and
-``test_cleanup_removes_only_issue116_rows`` proves it.
+and ``candidates.first_name``. The prefix is matched as a literal with
+``ESCAPE '!'``, so the underscore in ``ISSUE116_`` cannot act as a wildcard and
+near-miss names are left alone. Deletion follows foreign-key order from the
+leaves up (recording metadata, then attempts, invitations, candidates, exams, and
+HR users), and parents are matched through the exam, candidate, and invitation
+rather than by id ranges. It never truncates a table and never issues an
+unscoped ``DELETE``. A shared or long-lived disposable database therefore keeps
+every unrelated HR user, exam, candidate, invitation, attempt, consent, and
+recording row, and ``test_cleanup_removes_only_issue116_rows`` proves it.
 
 Why PostgreSQL and not SQLite
 -----------------------------
@@ -41,9 +58,13 @@ What is proved here
 -------------------
 * Concurrent initialization of the same source creates exactly one row.
 * Concurrent initialization of both sources creates exactly one row per source.
-* Concurrent transitions resolve to the single status reachable from both serial
-  orders, which a lost update could not produce.
+* Concurrent transitions resolve to one of the two valid serialized outcomes,
+  neither of which a lost update could produce.
 * Concurrent identical transitions are idempotent and write the clock once.
+* A held attempt row lock blocks both ``transition_source`` and
+  ``initialize_source``, proved by PostgreSQL's own ``lock_timeout`` (``55P03``)
+  rather than by timing, and the blocked attempt changes nothing.
+* The same operation succeeds once the lock is released.
 * A caller rollback discards an initialized row.
 * A caller rollback discards a transition.
 * A uniqueness race is recovered through the savepoint without poisoning the
@@ -52,7 +73,8 @@ What is proved here
 * A failed operation leaves the caller's transaction usable.
 * The service never writes ``AssessmentAttempt.status``.
 * The cleanup deletes this suite's rows and nothing else.
-* The database guard refuses ambiguous names and accepts dedicated ones.
+* The database guard refuses ambiguous names and non-loopback hosts, and accepts
+  a dedicated name on a verified loopback host.
 """
 
 import ipaddress
@@ -69,6 +91,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -637,6 +660,165 @@ def test_concurrent_transitions_serialize_on_the_attempt_lock(engine, clean):
     # terminal and nothing is refused after it in the Recording-first order.
     if observed == outcome_a:
         assert ("refused", RecordingStatus.FAILED) not in observed
+
+
+# ---------------------------------------------------------------------------
+# 1b. The row lock is real: a held attempt lock blocks the service
+# ---------------------------------------------------------------------------
+
+
+def test_service_waits_for_a_held_attempt_row_lock(engine, clean):
+    """The service blocks on the attempt row lock, then succeeds once released.
+
+    The concurrency tests above show that racing callers end in a coherent state,
+    which is consistent with a lock but does not prove one is taken: a fast
+    sequential run could look the same. This test proves the lock directly, by
+    holding it from an independent transaction and showing the service cannot
+    proceed.
+
+    The mechanism is PostgreSQL's own ``lock_timeout``, set transaction-locally on
+    the service's session, so the wait is bounded and the failure is a server
+    error rather than a test-side guess. No sleep is used to establish ordering:
+    the lock is provably held because transaction A has executed ``FOR UPDATE``
+    and has not committed, and the service is provably blocked because PostgreSQL
+    raises ``55P03`` (``lock_not_available``) instead of returning a row.
+
+    The operation under test is the real ``transition_source``, so the lock being
+    proved is the one the service actually takes, not a copy of its query.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    with Session(engine) as session:
+        initialize_source(session, request_for(attempt_id, RecordingSource.WEBCAM))
+        session.commit()
+
+    # Transaction A: hold the attempt row lock and keep the transaction open.
+    holder = Session(engine)
+    holder_owns_lock = False
+    try:
+        holder.execute(
+            select(AssessmentAttempt)
+            .where(AssessmentAttempt.id == attempt_id)
+            .with_for_update()
+        ).scalar_one()
+        holder_owns_lock = True
+
+        # Transaction B: the real service call, bounded by a transaction-local
+        # lock_timeout so a regression cannot hang the suite.
+        blocked = Session(engine)
+        try:
+            blocked.execute(text("SET LOCAL lock_timeout = '750ms'"))
+            with pytest.raises(OperationalError) as error:
+                transition_source(
+                    blocked,
+                    attempt_id,
+                    RecordingSource.WEBCAM,
+                    RecordingStatus.STARTING,
+                )
+            # PostgreSQL's own lock-timeout code, not a generic failure.
+            assert getattr(error.value.orig, "sqlstate", None) == "55P03", (
+                f"expected a lock timeout (55P03), got {error.value!r}"
+            )
+        finally:
+            blocked.rollback()
+            blocked.close()
+
+        # The failed attempt changed nothing: the source is still Pending, no row
+        # was added, and the attempt status is untouched.
+        rows = rows_for(engine, attempt_id)
+        assert len(rows) == 1
+        assert rows[0].status is RecordingStatus.PENDING
+        assert rows[0].started_at is None
+        assert rows[0].ended_at is None
+        assert attempt_status(engine, attempt_id) is AttemptStatus.IN_PROGRESS
+    finally:
+        # Release transaction A's lock on every path, including assertion failure.
+        if holder_owns_lock:
+            holder.rollback()
+        holder.close()
+
+    # With the lock released, the same operation succeeds in a fresh transaction.
+    with Session(engine) as session:
+        transition_source(
+            session, attempt_id, RecordingSource.WEBCAM, RecordingStatus.STARTING
+        )
+        session.commit()
+
+    rows = rows_for(engine, attempt_id)
+    assert len(rows) == 1
+    assert rows[0].status is RecordingStatus.STARTING
+    assert attempt_status(engine, attempt_id) is AttemptStatus.IN_PROGRESS
+
+
+def test_initialization_waits_for_a_held_attempt_row_lock(engine, clean):
+    """Initialization is blocked by the attempt row lock, before it reads metadata.
+
+    ``initialize_source`` must take the attempt lock before it reads source
+    metadata, otherwise two callers could both observe "no row" and both insert.
+
+    The lock is isolated from the foreign-key check deliberately. Inserting a
+    ``recording_metadata`` row takes a ``FOR KEY SHARE`` lock on the referenced
+    attempt, so a first-time insert would block on a held ``FOR UPDATE`` even with
+    no lock in the service at all, and a passing test would prove nothing about
+    the service. The blocking call here is therefore a *re-initialization* of a
+    source that already exists: the service takes the attempt lock, then finds the
+    existing row and reuses it, performing no insert. With no insert there is no
+    key-share lock, so the only thing that can block is the service's own
+    ``SELECT ... FOR UPDATE``.
+    """
+
+    attempt_id = seed_attempt(engine, AttemptStatus.IN_PROGRESS)
+    with Session(engine) as session:
+        initialize_source(session, request_for(attempt_id, RecordingSource.WEBCAM))
+        session.commit()
+
+    holder = Session(engine)
+    holder_owns_lock = False
+    try:
+        holder.execute(
+            select(AssessmentAttempt)
+            .where(AssessmentAttempt.id == attempt_id)
+            .with_for_update()
+        ).scalar_one()
+        holder_owns_lock = True
+
+        blocked = Session(engine)
+        try:
+            blocked.execute(text("SET LOCAL lock_timeout = '750ms'"))
+            with pytest.raises(OperationalError) as error:
+                # A re-initialization of an existing source: the service takes the
+                # attempt lock, then reads the existing row and reuses it. No
+                # insert happens, so no key-share lock can be the cause.
+                initialize_source(
+                    blocked, request_for(attempt_id, RecordingSource.WEBCAM)
+                )
+            assert getattr(error.value.orig, "sqlstate", None) == "55P03", (
+                f"expected a lock timeout (55P03), got {error.value!r}"
+            )
+        finally:
+            blocked.rollback()
+            blocked.close()
+
+        # The blocked attempt added nothing and changed nothing.
+        rows = rows_for(engine, attempt_id)
+        assert len(rows) == 1
+        assert rows[0].status is RecordingStatus.PENDING
+    finally:
+        if holder_owns_lock:
+            holder.rollback()
+        holder.close()
+
+    # After release, re-initialization succeeds and still leaves exactly one row.
+    with Session(engine) as session:
+        result = initialize_source(
+            session, request_for(attempt_id, RecordingSource.WEBCAM)
+        )
+        session.commit()
+
+    assert result.created is False
+    rows = rows_for(engine, attempt_id)
+    assert len(rows) == 1
+    assert rows[0].status is RecordingStatus.PENDING
 
 
 def test_concurrent_identical_transitions_are_idempotent(engine, clean):
