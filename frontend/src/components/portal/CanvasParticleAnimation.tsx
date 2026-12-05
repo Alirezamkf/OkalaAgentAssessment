@@ -4,9 +4,19 @@ import { useEffect, useRef } from "react";
 import { comparisonWords } from "./comparison-content";
 import "@/styles/animation-lab/canvas-particles.css";
 
-type Particle = { x: number; y: number; vx: number; vy: number; radius: number };
+type Particle = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+};
 
-export default function CanvasParticleAnimation({ words = comparisonWords }: { words?: readonly string[] }) {
+export default function CanvasParticleAnimation({
+  words = comparisonWords,
+}: {
+  words?: readonly string[];
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -59,7 +69,11 @@ export default function CanvasParticleAnimation({ words = comparisonWords }: { w
             particle.y += (dy / distance) * 0.00055;
           }
         }
-        return { x: particle.x * width, y: particle.y * height, radius: particle.radius };
+        return {
+          x: particle.x * width,
+          y: particle.y * height,
+          radius: particle.radius,
+        };
       });
 
       for (let i = 0; i < points.length; i++) {
@@ -87,7 +101,8 @@ export default function CanvasParticleAnimation({ words = comparisonWords }: { w
         context.fill();
       }
       context.shadowBlur = 0;
-      if (animate && !media.matches) frame = window.requestAnimationFrame(() => draw(true));
+      if (animate && !media.matches)
+        frame = window.requestAnimationFrame(() => draw(true));
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -95,7 +110,10 @@ export default function CanvasParticleAnimation({ words = comparisonWords }: { w
       pointer.x = event.clientX - bounds.left;
       pointer.y = event.clientY - bounds.top;
     };
-    const onPointerLeave = () => { pointer.x = -1000; pointer.y = -1000; };
+    const onPointerLeave = () => {
+      pointer.x = -1000;
+      pointer.y = -1000;
+    };
     const onMotionChange = () => {
       window.cancelAnimationFrame(frame);
       draw(!media.matches);
@@ -120,7 +138,16 @@ export default function CanvasParticleAnimation({ words = comparisonWords }: { w
   return (
     <div className="canvas-particles" aria-hidden="true">
       <canvas className="canvas-particles__canvas" ref={canvasRef} />
-      <div className="canvas-particles__labels">{words.map((word, index) => <span className={`canvas-particles__word canvas-particles__word--${index + 1}`} key={word}>{word}</span>)}</div>
+      <div className="canvas-particles__labels">
+        {words.map((word, index) => (
+          <span
+            className={`canvas-particles__word canvas-particles__word--${index + 1}`}
+            key={word}
+          >
+            {word}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
