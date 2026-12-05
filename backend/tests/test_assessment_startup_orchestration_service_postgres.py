@@ -1049,11 +1049,12 @@ def _run_start_under_held_exam_lock(engine, holder, attempt_id):
             text("SELECT now() AT TIME ZONE 'UTC'")
         ).scalar_one()
 
-    # Step 3: the service finishes with the lock in hand. The worker's
-    # session never commits: ``start_assessment`` flushes and returns, and
-    # the caller of this helper owns the transaction, so this commits. This
-    # is exactly the caller contract the service documents, exercised for
-    # real rather than simulated.
+    # Step 3: the service finishes with the lock in hand. The service does
+    # not commit: ``start_assessment`` only flushes and returns. The
+    # caller owns the transaction, and here the caller is this helper's
+    # worker, which commits the activation in ``run`` on success (or rolls
+    # it back on failure). This is exactly the caller contract the service
+    # documents, exercised for real rather than simulated.
     worker.join(timeout=90)
     assert finished.is_set(), "the service never returned after the release"
     if "error" in captured:
