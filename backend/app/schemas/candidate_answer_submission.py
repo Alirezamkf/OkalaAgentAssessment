@@ -208,16 +208,20 @@ class CandidateAnswerSubmissionRequest(StrictModel):
     @field_validator("clear", mode="before")
     @classmethod
     def clear_must_be_a_real_boolean(cls, value: object) -> object:
-        """Refuse non-boolean truthy stand-ins for the clear operation.
+        """Admit only an explicitly supplied boolean ``True``.
 
-        Strings, numbers, and ``None`` are refused: only a real boolean is the
-        decision, the same rule the consent contract applies to ``accepted``.
+        The clear operation is an affirmative act, so the only acceptable value
+        a client can write is ``True``. An explicitly supplied ``False`` states
+        no operation and is refused, not defaulted: a body that writes ``false``
+        chose to say something, and what it said is invalid. Strings, numbers,
+        and ``None`` are refused for the same reason.
+
         An omitted ``clear`` never reaches a validator, so the ``False`` default
-        is not touched here.
+        that a selection request carries is untouched here.
         """
 
-        if isinstance(value, bool):
-            return value
+        if value is True:
+            return True
         raise ValueError("clear must be submitted as the boolean true")
 
 

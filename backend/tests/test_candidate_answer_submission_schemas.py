@@ -97,9 +97,11 @@ def test_a_null_selection_without_a_clear_is_malformed():
 def test_an_explicit_null_selection_is_refused_even_with_a_clear():
     """A written null is not a selection and not a clear: the body is refused.
 
-    ``{"selected_option_id": null, "clear": true}`` parses to the same model as
-    ``{"clear": true}`` if the distinction is lost, so the validation context's
-    field-set information is what refuses it: the client wrote the field, and a
+    ``{"selected_option_id": null, "clear": true}`` would parse to the same
+    model as ``{"clear": true}`` if the distinction were lost. A before-validator
+    on the field sees the client's raw input before any default is applied, and
+    only a value the client actually wrote reaches it, so a written null is
+    reliably told apart from an omitted field: the client wrote the field, and a
     clear request carries ``clear`` and nothing else.
     """
 
@@ -133,9 +135,11 @@ def test_an_omitted_selection_still_defaults_without_an_error():
     assert request.selected_option_id is None
 
 
-def test_a_false_clear_without_a_selection_is_malformed():
+def test_a_selection_carrying_an_explicit_false_clear_is_malformed():
+    """Writing ``clear: false`` alongside a selection states a contradiction."""
+
     with pytest.raises(ValidationError):
-        CandidateAnswerSubmissionRequest(clear=False)
+        CandidateAnswerSubmissionRequest(selected_option_id=SNAPSHOT_OPTION_ID, clear=False)
 
 
 def test_selecting_and_clearing_together_is_a_contradiction():
@@ -159,13 +163,52 @@ def test_invalid_selection_values_are_refused(value):
 
 @pytest.mark.parametrize(
     "value",
-    ["true", "True", 1, 0, 1.0, None, [True], {"op": "clear"}],
+    ["true", "True", 1, 0, 1.0, False, None, [True], {"op": "clear"}],
 )
 def test_invalid_clear_values_are_refused(value):
-    """Only a real boolean True (or an omitted field) is valid."""
+    """Only an explicitly supplied boolean True (or an omitted field) is valid.
+
+    An explicitly supplied ``False`` is refused like every other stand-in: it
+    states no operation, and a body that writes it chose to say something
+    invalid rather than nothing at all.
+    """
 
     with pytest.raises(ValidationError):
         CandidateAnswerSubmissionRequest(clear=value)
+
+
+def test_an_explicit_false_clear_with_a_selection_is_refused():
+    """The selection body does not license a written ``clear: false``."""
+
+    with pytest.raises(ValidationError):
+        CandidateAnswerSubmissionRequest.model_validate(
+            {"selected_option_id": SNAPSHOT_OPTION_ID, "clear": False}
+        )
+
+
+def test_an_explicit_false_clear_alone_is_refused():
+    """``clear: false`` by itself is a written refusal of the operation."""
+
+    with pytest.raises(ValidationError):
+        CandidateAnswerSubmissionRequest.model_validate({"clear": False})
+
+
+def test_a_selection_with_the_omitted_clear_defaults_is_accepted():
+    """The omitted field keeps its default and never trips the clear rule."""
+
+    request = CandidateAnswerSubmissionRequest.model_validate(
+        {"selected_option_id": SNAPSHOT_OPTION_ID}
+    )
+
+    assert request.selected_option_id == SNAPSHOT_OPTION_ID
+    assert request.clear is False
+
+
+def test_a_valid_explicit_clear_is_accepted():
+    request = CandidateAnswerSubmissionRequest.model_validate({"clear": True})
+
+    assert request.clear is True
+    assert request.selected_option_id is None
 
 
 def test_a_non_finite_selection_is_refused():
