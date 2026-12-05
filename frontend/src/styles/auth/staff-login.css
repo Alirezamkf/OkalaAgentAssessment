@@ -193,14 +193,14 @@
 
 .assessment-root .staff-login__mark {
   display: flex;
-  width: 4rem;
-  height: 4rem;
+  width: 6rem;
+  height: 6rem;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgb(187 0 37 / 0.15);
-  border-radius: 1rem;
-  background: var(--color-primary-light);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  /* border: 1px solid rgb(187 0 37 / 0.15);
+  border-radius: 1rem; */
+  background: transparent;
+  /* box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); */
 }
 
 .assessment-root .staff-login__mark-svg {
@@ -480,7 +480,9 @@
   border: 0;
   border-radius: 0.75rem;
   background: var(--color-primary);
-  box-shadow: 0 4px 6px -1px rgb(187 0 37 / 0.2), 0 2px 4px -2px rgb(187 0 37 / 0.2);
+  box-shadow:
+    0 4px 6px -1px rgb(187 0 37 / 0.2),
+    0 2px 4px -2px rgb(187 0 37 / 0.2);
   color: #ffffff;
   font-size: 0.90625rem;
   font-weight: 700;
