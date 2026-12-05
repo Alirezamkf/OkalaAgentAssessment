@@ -29,7 +29,7 @@ function hrefForSnapshot(snapshot: AppRouteSnapshot): string {
     case "hr-management":
       return "/hr/management";
     case "hr-exam":
-      if (snapshot.hrExamSection === "candidates") return "/hr/candidates";
+      if (snapshot.hrExamSection === "candidates") return "/hr/exams?section=candidates";
       if (snapshot.hrExamSection === "exam-report") {
         return `/hr/reports/${encodeURIComponent(snapshot.selectedExamReportId)}`;
       }
@@ -57,12 +57,6 @@ function parseRoute(
   }
   if (pathname === "/hr/management") {
     return { route: "hr-management", snapshot: { ...base, route: "hr-management" } };
-  }
-  if (pathname === "/hr/candidates") {
-    return {
-      route: "hr-exam",
-      snapshot: { ...base, route: "hr-exam", hrExamSection: "candidates" },
-    };
   }
   if (pathname === "/hr/exams") {
     const section = params.get("section");
@@ -127,7 +121,7 @@ function parseRoute(
 function landingForRole(role: string): string {
   if (role === "TechnicalOps") return "/developer/dashboard";
   if (role === "HRManagement" || role === "HRAdmin") return "/hr/dashboard";
-  return "/hr/candidates";
+  return "/hr/exams?section=candidates";
 }
 
 function deniedPath(pathname: string, route: PortalRoute, role: string | null): string | null {
