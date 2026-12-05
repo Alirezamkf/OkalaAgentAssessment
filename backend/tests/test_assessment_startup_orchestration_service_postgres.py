@@ -90,11 +90,15 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
+    ExamInvitationQuestion,
+    ExamQuestion,
+    ExamQuestionOption,
     ExamStatus,
     HRUser,
     InvitationStatus,
     RecordingMetadata,
 )
+from app.models.attempt_question_order import AttemptQuestionOrder
 from app.models.recording_metadata import RecordingStatus
 from app.schemas.assessment_startup_orchestration import (
     StartupOutcome,
@@ -313,6 +317,42 @@ def delete_issue120_rows(connection) -> None:
         ),
         {"pattern": PREFIX_PATTERN},
     )
+    # Issue #126: startup now persists a question order per attempt, so the
+    # cleanup must remove the order rows and the exam's question content too.
+    connection.execute(
+        text(
+            f"DELETE FROM attempt_question_orders WHERE attempt_id IN ({owned_attempts})"
+        ),
+        {"pattern": PREFIX_PATTERN},
+    )
+    connection.execute(
+        text(
+            "DELETE FROM exam_invitation_questions WHERE exam_invitation_id IN ("
+            "  SELECT i.id FROM exam_invitations i"
+            "  JOIN exams e ON e.id = i.exam_id"
+            "  WHERE e.name LIKE :pattern ESCAPE '!'"
+            ")"
+        ),
+        {"pattern": PREFIX_PATTERN},
+    )
+    connection.execute(
+        text(
+            "DELETE FROM exam_question_options WHERE exam_question_id IN ("
+            "  SELECT q.id FROM exam_questions q"
+            "  JOIN exams e ON e.id = q.exam_id"
+            "  WHERE e.name LIKE :pattern ESCAPE '!'"
+            ")"
+        ),
+        {"pattern": PREFIX_PATTERN},
+    )
+    connection.execute(
+        text(
+            "DELETE FROM exam_questions WHERE exam_id IN ("
+            "  SELECT id FROM exams WHERE name LIKE :pattern ESCAPE '!'"
+            ")"
+        ),
+        {"pattern": PREFIX_PATTERN},
+    )
     connection.execute(
         text(f"DELETE FROM assessment_attempts WHERE id IN ({owned_attempts})"),
         {"pattern": PREFIX_PATTERN},
@@ -370,6 +410,8 @@ def seed(
     attempt_status=AttemptStatus.NOT_STARTED,
     started_at=None,
     deadline_at=None,
+    current_question_position=None,
+    question_count=2,
     webcam=RecordingStatus.RECORDING,
     screen=RecordingStatus.RECORDING,
     verified=True,
@@ -385,6 +427,11 @@ def seed(
     because they must observe the service's own post-lock read: the validity
     window is wide around "now", so an eligible row stays eligible across the
     lock wait, and only the measured instants carry meaning.
+
+    ``question_count`` snapshot questions are created and selected for the
+    invitation, because startup persists the question order through Issue #123
+    before activating; ``current_question_position`` seeds the attempt's cursor
+    for resume and terminal-state tests.
     """
 
     suffix = generate_invitation_token()[:12]
@@ -449,9 +496,37 @@ def seed(
             status=attempt_status,
             started_at=started_at,
             deadline_at=deadline_at,
+            current_question_position=current_question_position,
         )
         session.add(attempt)
         session.flush()
+
+        if question_count > 0:
+            for index in range(question_count):
+                question = ExamQuestion(
+                    exam_id=exam.id,
+                    text=f"Question {index + 1}",
+                    score=10,
+                )
+                session.add(question)
+                session.flush()
+                for position in (1, 2, 3):
+                    session.add(
+                        ExamQuestionOption(
+                            exam_question_id=question.id,
+                            text=f"Option {position} of question {index + 1}",
+                            position=position,
+                            is_correct=position == 1,
+                        )
+                    )
+                session.add(
+                    ExamInvitationQuestion(
+                        exam_invitation_id=invitation.id,
+                        exam_question_id=question.id,
+                        exam_id=exam.id,
+                    )
+                )
+            session.flush()
 
         for source, status in (("webcam", webcam), ("screen", screen)):
             if status is None:
@@ -1442,3 +1517,161 @@ def test_prefix_pattern_escapes_the_literal_underscore():
     """``ISSUE120_`` must not match ``ISSUE1207...`` through the LIKE wildcard."""
 
     assert PREFIX_PATTERN == "ISSUE120!_%"
+
+
+# ---------------------------------------------------------------------------
+# Issue #126: the authoritative current question position, on a real server
+# ---------------------------------------------------------------------------
+
+
+def order_rows_on_server(engine, attempt_id):
+    """The persisted order in a fresh session: positions and question ids."""
+
+    with Session(engine) as session:
+        return [
+            (row.exam_question_id, row.position)
+            for row in session.execute(
+                text(
+                    "SELECT exam_question_id, position FROM attempt_question_orders "
+                    "WHERE attempt_id = :attempt_id ORDER BY position"
+                ),
+                {"attempt_id": attempt_id},
+            ).all()
+        ]
+
+
+def test_startup_persists_the_order_and_position_one(engine, clean):
+    """The committed row carries the order and ``current_question_position = 1``."""
+
+    seeded = seed(engine)
+    attempt_id = seeded["attempt_id"]
+
+    with Session(engine) as session:
+        result = start_assessment(session, attempt_id, now_fn=lambda: NOW)
+        assert result.outcome is StartupOutcome.STARTED
+        session.commit()
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert stored.current_question_position == 1
+
+    rows = order_rows_on_server(engine, attempt_id)
+    assert [position for _, position in rows] == [1, 2]
+    assert question_row(engine, rows[0][0]) is not None
+
+
+def question_row(engine, question_id):
+    with Session(engine) as session:
+        return session.get(ExamQuestion, question_id)
+
+
+def test_reentry_preserves_a_moved_position(engine, clean):
+    """A repeated startup resumes and never resets or reorders."""
+
+    seeded = seed(engine)
+    attempt_id = seeded["attempt_id"]
+
+    with Session(engine) as session:
+        start_assessment(session, attempt_id, now_fn=lambda: NOW)
+        session.commit()
+
+    with Session(engine) as session:
+        session.get(AssessmentAttempt, attempt_id).current_question_position = 2
+        session.commit()
+    before_order = order_rows_on_server(engine, attempt_id)
+
+    with Session(engine) as session:
+        result = start_assessment(session, attempt_id, now_fn=lambda: NOW + 7 * MINUTE)
+        assert result.outcome is StartupOutcome.RESUMED
+        session.commit()
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.current_question_position == 2
+    assert order_rows_on_server(engine, attempt_id) == before_order
+
+
+def test_a_running_attempt_without_a_position_fails_closed(engine, clean):
+    """In Progress with a NULL position is corrupt and is not silently repaired."""
+
+    seeded = seed(
+        engine,
+        attempt_status=AttemptStatus.IN_PROGRESS,
+        started_at=NOW - 5 * MINUTE,
+        deadline_at=NOW - 5 * MINUTE + timedelta(minutes=25),
+        current_question_position=None,
+    )
+    attempt_id = seeded["attempt_id"]
+
+    from app.services.assessment_startup_orchestration import (
+        InconsistentCurrentPositionError,
+    )
+
+    with Session(engine) as session:
+        with pytest.raises(InconsistentCurrentPositionError):
+            start_assessment(session, attempt_id, now_fn=lambda: NOW)
+            session.commit()
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.current_question_position is None
+    assert stored.status is AttemptStatus.IN_PROGRESS
+
+
+def test_the_position_column_constraint_still_holds(engine, clean):
+    """The check constraint rejects a non-positive position at the database."""
+
+    seeded = seed(engine)
+    attempt_id = seeded["attempt_id"]
+
+    from sqlalchemy.exc import IntegrityError
+
+    with Session(engine) as session:
+        with pytest.raises(IntegrityError):
+            session.execute(
+                text(
+                    "UPDATE assessment_attempts "
+                    "SET current_question_position = 0 WHERE id = :id"
+                ),
+                {"id": attempt_id},
+            )
+            session.commit()
+
+
+def test_concurrent_startups_still_produce_one_position(engine, clean):
+    """The serialized race leaves exactly one activation at position 1."""
+
+    seeded = seed(engine)
+    attempt_id = seeded["attempt_id"]
+    barrier = threading.Barrier(2)
+    results = []
+    errors = []
+
+    def worker(offset_seconds):
+        try:
+            with Session(engine) as session:
+                barrier.wait(timeout=10)
+                result = start_assessment(
+                    session,
+                    attempt_id,
+                    now_fn=lambda: NOW + timedelta(seconds=offset_seconds),
+                )
+                session.commit()
+                results.append(result)
+        except Exception as error:  # noqa: BLE001 - surfaced in the assertion
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=worker, args=(0,)),
+        threading.Thread(target=worker, args=(30,)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == []
+    outcomes = sorted(result.outcome.value for result in results)
+    assert outcomes == sorted(
+        [StartupOutcome.STARTED.value, StartupOutcome.RESUMED.value]
+    )
+    assert attempt_row(engine, attempt_id).current_question_position == 1
+    assert len(order_rows_on_server(engine, attempt_id)) == 2

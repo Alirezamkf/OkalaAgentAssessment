@@ -158,6 +158,18 @@ class InconsistentAttemptTimingError(StartupOrchestrationError):
     """
 
 
+class InconsistentCurrentPositionError(StartupOrchestrationError):
+    """An ``In Progress`` attempt has an invalid or missing current position.
+
+    Issue #126 makes ``current_question_position`` the authoritative cursor for
+    a running attempt. A row that is ``In Progress`` without a positive
+    position cannot have delivered its first question, so resuming it would
+    report a state the row does not have. Like a missing clock, this fails
+    closed instead of silently repairing the value: choosing a position here
+    would be a guess about what the candidate has already answered.
+    """
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -513,6 +525,12 @@ def start_assessment(
     )
 
     if outcome is StartupOutcome.STARTED:
+        # Issue #126: the complete persisted question order exists before the
+        # attempt activates. A failure here (empty selection, corrupt
+        # snapshot) propagates before any activation write, so the attempt
+        # stays Not Started with a NULL position and the caller's transaction
+        # decides what to do next.
+        _ensure_question_order(db, attempt=attempt)
         return _activate(
             db,
             attempt=attempt,
@@ -565,6 +583,33 @@ def start_assessment(
     )
 
 
+def _ensure_question_order(
+    db: Session,
+    *,
+    attempt: AssessmentAttempt,
+) -> None:
+    """Persist the attempt's question order through Issue #123's service.
+
+    Called only on the ``Started`` path, after the gates and before the
+    activation writes. The order must exist before the candidate has a current
+    position, because the position names a question *in that order*. The service
+    is idempotent: an order that already exists is returned unchanged, so a
+    crashed-and-retried activation cannot reshuffle a running attempt's order.
+
+    Its errors are the corrupt-row cases. They propagate unchanged, exactly like
+    ``SQLAlchemyError`` above: the caller owns the transaction and decides
+    whether to discard it. Nothing has been written yet on this path, so a
+    propagation leaves the attempt ``Not Started`` and position ``NULL``.
+    """
+
+    # Imported inside the function so the startup gate stays independent of the
+    # ordering module's import cost and failure mode: a start that will be
+    # refused never pays for it.
+    from app.services.attempt_question_ordering import ensure_question_order
+
+    ensure_question_order(db, attempt.id)
+
+
 def _activate(
     db: Session,
     *,
@@ -587,6 +632,12 @@ def _activate(
 
     attempt.started_at = started_at
     attempt.deadline_at = deadline_at
+    # Issue #126: the authoritative current question position is part of the
+    # activation. It is written in the same flush, so the row cannot be
+    # observed In Progress with a clock but no position. The value is always 1:
+    # the candidate begins at the first question of the attempt's persisted
+    # order, and only the ordering service (Issue #123) decides what sits there.
+    attempt.current_question_position = 1
     attempt.status = AttemptStatus.IN_PROGRESS
     db.flush()
 
@@ -622,6 +673,15 @@ def _resumed(attempt: AssessmentAttempt) -> StartupResult:
     if attempt.started_at is None or attempt.deadline_at is None:
         raise InconsistentAttemptTimingError(
             f"Assessment attempt {attempt.id} is In Progress without a complete clock"
+        )
+
+    # Issue #126: the position is part of the running row's integrity. A
+    # resumed attempt keeps its stored position untouched; a missing or
+    # non-positive value is corrupt, not a reason to reset to 1.
+    if attempt.current_question_position is None or attempt.current_question_position < 1:
+        raise InconsistentCurrentPositionError(
+            f"Assessment attempt {attempt.id} is In Progress without a valid "
+            f"current question position"
         )
 
     logger.info("assessment_startup_resumed attempt_id=%s", attempt.id)
