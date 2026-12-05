@@ -422,9 +422,13 @@ def _generate_order(
     ]
     db.add_all(entries)
     db.flush()
+    # Returned in position order, not selection order: the persisted-read path
+    # returns rows ordered by ``position``, and the public contract promises
+    # the same ordering on every call, so the first call must not differ from
+    # any repeated call. The persisted rows are untouched by this sort.
     return [
         QuestionOrderEntry(exam_question_id=entry.exam_question_id, position=entry.position)
-        for entry in entries
+        for entry in sorted(entries, key=lambda entry: entry.position)
     ]
 
 

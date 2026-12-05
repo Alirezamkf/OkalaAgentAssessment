@@ -625,7 +625,12 @@ def test_the_service_leaves_the_callers_transaction_usable(engine, clean):
 
 
 def test_a_generated_order_survives_the_callers_commit(engine, clean):
-    """The happy path: the caller commits and the order is persisted."""
+    """The happy path: the caller commits and the order is persisted.
+
+    Neither side of the repeated-call comparison is sorted: the contract is
+    that the first call and any repeated call return the same ordered list,
+    so both must be in position order already.
+    """
 
     seeded = seed(engine, question_count=4)
     attempt_id = seeded["attempt_id"]
@@ -634,18 +639,23 @@ def test_a_generated_order_survives_the_callers_commit(engine, clean):
         entries = ensure_question_order(session, attempt_id)
         session.commit()
 
+    # The first call's list is in position order and matches storage exactly.
+    positions = [entry.position for entry in entries]
+    assert positions == sorted(positions)
+
     stored = order_rows(engine, attempt_id)
     assert len(stored) == 4
     assert [row.position for row in stored] == [1, 2, 3, 4]
     assert sorted(row.exam_question_id for row in stored) == sorted(
         seeded["selected_question_ids"]
     )
+    assert [(entry.exam_question_id, entry.position) for entry in entries] == [
+        (row.exam_question_id, row.position) for row in stored
+    ]
 
-    # A repeated call returns the persisted order unchanged.
+    # A repeated call returns the persisted order unchanged, unsorted.
     with Session(engine) as session:
         again = ensure_question_order(session, attempt_id)
         session.commit()
 
-    assert sorted(
-        (entry.exam_question_id, entry.position) for entry in again
-    ) == sorted((row.exam_question_id, row.position) for row in stored)
+    assert again == entries

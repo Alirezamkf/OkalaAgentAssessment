@@ -373,23 +373,67 @@ def test_order_is_a_random_permutation_not_the_selection_order(db):
 
 
 def test_repeated_call_returns_the_exact_persisted_order(db):
-    """The second call reads the persisted rows and writes nothing."""
+    """The second call reads the persisted rows and writes nothing.
+
+    Neither side of the comparison is sorted: the contract is that the first
+    call and any repeated call return the *same ordered list*, so both must
+    already be in position order. Sorting either side here would hide exactly
+    the inconsistency this guards against.
+    """
 
     seeded = seed(db, question_count=4)
 
     first = ensure_question_order(db, seeded.attempt.id)
     db.commit()
-    before = [
-        (entry.exam_question_id, entry.position)
-        for entry in sorted(first, key=lambda entry: entry.position)
-    ]
 
     second = ensure_question_order(db, seeded.attempt.id)
     db.commit()
     after = order_rows(db, seeded.attempt.id)
 
-    assert [(entry.exam_question_id, entry.position) for entry in sorted(second, key=lambda e: e.position)] == before
-    assert [(row.exam_question_id, row.position) for row in after] == before
+    assert first == second
+    assert [
+        (entry.exam_question_id, entry.position) for entry in after
+    ] == [(entry.exam_question_id, entry.position) for entry in first]
+
+
+def test_first_call_returns_ascending_positions(db):
+    """The first call's returned list is already in position order.
+
+    This is the return-order regression: ``_generate_order`` previously
+    returned entries in selection order while the persisted-read path returned
+    them ordered by position, so the first call's list could differ from every
+    later call's even though the stored rows were identical. The public
+    contract promises position order on every call, and that promise must hold
+    on the generating call itself, not only on repeated ones.
+    """
+
+    seeded = seed(db, question_count=5)
+
+    first = ensure_question_order(db, seeded.attempt.id)
+    db.commit()
+
+    positions = [entry.position for entry in first]
+    assert positions == sorted(positions)
+    assert positions == [1, 2, 3, 4, 5]
+
+
+def test_first_call_equals_the_persisted_rows(db):
+    """The first call's list is exactly the stored order, row for row.
+
+    The persisted read is ordered by position, so comparing the first call's
+    unsorted output against it proves the returned list matches storage
+    directly. No sorting on either side.
+    """
+
+    seeded = seed(db, question_count=4)
+
+    first = ensure_question_order(db, seeded.attempt.id)
+    db.commit()
+    stored = order_rows(db, seeded.attempt.id)
+
+    assert [(entry.exam_question_id, entry.position) for entry in first] == [
+        (row.exam_question_id, row.position) for row in stored
+    ]
 
 
 def test_reentry_preserves_the_same_order(db):
@@ -399,10 +443,6 @@ def test_reentry_preserves_the_same_order(db):
 
     first = ensure_question_order(db, seeded.attempt.id)
     db.commit()
-    first_pairs = [
-        (entry.exam_question_id, entry.position)
-        for entry in sorted(first, key=lambda entry: entry.position)
-    ]
 
     # Simulate re-entry: the attempt has moved on, the order must not change.
     seeded.attempt.status = AttemptStatus.IN_PROGRESS
@@ -411,10 +451,7 @@ def test_reentry_preserves_the_same_order(db):
     again = ensure_question_order(db, seeded.attempt.id)
     db.commit()
 
-    assert [
-        (entry.exam_question_id, entry.position)
-        for entry in sorted(again, key=lambda entry: entry.position)
-    ] == first_pairs
+    assert again == first
 
 
 def test_repeated_call_writes_no_rows(db):
