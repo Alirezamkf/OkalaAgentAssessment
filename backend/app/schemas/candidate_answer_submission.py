@@ -69,14 +69,21 @@ contract distinguishes three shapes and keeps them apart:
 
 Why an explicit null is refused
 -------------------------------
-``selected_option_id: null`` alongside ``clear: false``, or as a stand-in for a
-clear, is not representable: the field accepts only a positive integer when it
-is present at all. A null would re-introduce the ambiguity the ``clear`` flag
-exists to remove, and a model-level cross-field rule over the whole body would
-echo that body in a FastAPI 422 response, the same reasoning the consent and
-start contracts document for their token handling. The shape is therefore
-enforced structurally, by the field types and the exclusivity validator, so no
-validator ever echoes the input.
+``selected_option_id: null`` alongside ``clear: true``, or as a stand-in for a
+clear, is not representable: a field the client wrote as ``null`` is refused,
+because writing null is not selecting an option and not clearing either. A
+before-validator on the field sees the client's raw input before any default is
+applied, so an omitted field (which never arrives at the validator) and an
+explicitly supplied null (which does) are told apart reliably. This closes the
+gap where ``{"selected_option_id": null, "clear": true}`` parsed as a valid
+clear: the body would have carried a field the client chose to write, and a
+clear request carries ``clear`` and nothing else.
+
+A model-level cross-field rule over the whole body would echo that body in a
+FastAPI 422 response, the same reasoning the consent and start contracts
+document for their token handling. The shape is therefore enforced structurally
+by the field validators and the exclusivity validator, so no validator ever
+echoes the input.
 
 Why the response confirms without revealing
 -------------------------------------------
@@ -97,9 +104,14 @@ makes nor previews.
 """
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.base import StrictModel
 
@@ -116,7 +128,7 @@ class CandidateAnswerSubmissionRequest(StrictModel):
     ``selected_option_id``
         The snapshot ``ExamQuestionOption`` identifier the candidate selected.
         It is the snapshot option's own id, never a question-bank identifier.
-        Present only in a selection request.
+        Present only in a selection request, and never as an explicit null.
 
     ``clear``
         The explicit clear operation, and the only value it can hold is ``True``.
@@ -130,12 +142,40 @@ class CandidateAnswerSubmissionRequest(StrictModel):
 
     selected_option_id: StrictPositiveInt | None = Field(
         default=None,
-        description="Selected snapshot option id. Omitted when clearing.",
+        description=(
+            "Selected snapshot option id. Omitted when clearing; an explicit "
+            "null is never a selection."
+        ),
     )
     clear: bool = Field(
         default=False,
         description="Explicitly clear the selection. Must be the boolean true.",
     )
+
+    @field_validator("selected_option_id", mode="before")
+    @classmethod
+    def explicit_null_is_not_a_selection(cls, value: object) -> object:
+        """Refuse ``selected_option_id: null`` when the client supplied it.
+
+        Pydantic maps an omitted field to the default and an explicitly
+        supplied ``null`` to ``None``, and the parsed value cannot tell the two
+        apart on its own. This validator runs before the field's type check, so
+        it sees the client's raw input: a null arriving there is a null the
+        client wrote, not the model's default filling in for an omission. A
+        written null is not a selection, so it is refused rather than silently
+        defaulted, which also refuses ``{"selected_option_id": null, "clear":
+        true}``: the clear body carries ``clear`` and nothing else.
+
+        An omitted field never reaches this validator with a value the client
+        wrote, so the default path is untouched.
+        """
+
+        if value is None:
+            raise ValueError(
+                "selected_option_id must be omitted or a positive integer; "
+                "a null is not a selection"
+            )
+        return value
 
     @model_validator(mode="after")
     def exactly_one_operation(self) -> "CandidateAnswerSubmissionRequest":
@@ -170,15 +210,14 @@ class CandidateAnswerSubmissionRequest(StrictModel):
     def clear_must_be_a_real_boolean(cls, value: object) -> object:
         """Refuse non-boolean truthy stand-ins for the clear operation.
 
-        ``1`` is accepted because Python's ``True == 1``; that is a property of
-        the language, not a second operation the contract offers. Strings,
-        numbers other than ``1``, and ``None`` are refused.
+        Strings, numbers, and ``None`` are refused: only a real boolean is the
+        decision, the same rule the consent contract applies to ``accepted``.
+        An omitted ``clear`` never reaches a validator, so the ``False`` default
+        is not touched here.
         """
 
         if isinstance(value, bool):
             return value
-        if value is None or value is False:
-            return False
         raise ValueError("clear must be submitted as the boolean true")
 
 

@@ -94,6 +94,45 @@ def test_a_null_selection_without_a_clear_is_malformed():
         CandidateAnswerSubmissionRequest(selected_option_id=None)
 
 
+def test_an_explicit_null_selection_is_refused_even_with_a_clear():
+    """A written null is not a selection and not a clear: the body is refused.
+
+    ``{"selected_option_id": null, "clear": true}`` parses to the same model as
+    ``{"clear": true}`` if the distinction is lost, so the validation context's
+    field-set information is what refuses it: the client wrote the field, and a
+    clear request carries ``clear`` and nothing else.
+    """
+
+    with pytest.raises(ValidationError):
+        CandidateAnswerSubmissionRequest(**{"selected_option_id": None, "clear": True})
+
+    # The same body through the model's own parsing path, which is what FastAPI
+    # feeds it: the field must be recognized as supplied-and-null.
+    with pytest.raises(ValidationError):
+        CandidateAnswerSubmissionRequest.model_validate(
+            {"selected_option_id": None, "clear": True}
+        )
+
+
+def test_an_explicit_null_selection_is_refused_with_other_bodies_too():
+    """The refusal does not depend on which other fields accompany the null."""
+
+    for extra in ({"clear": False}, {"attempt_id": 3}, {"is_correct": True}):
+        with pytest.raises(ValidationError):
+            CandidateAnswerSubmissionRequest.model_validate(
+                {"selected_option_id": None, **extra}
+            )
+
+
+def test_an_omitted_selection_still_defaults_without_an_error():
+    """The clear path is untouched: an omitted field never trips the null rule."""
+
+    request = CandidateAnswerSubmissionRequest(clear=True)
+
+    assert request.clear is True
+    assert request.selected_option_id is None
+
+
 def test_a_false_clear_without_a_selection_is_malformed():
     with pytest.raises(ValidationError):
         CandidateAnswerSubmissionRequest(clear=False)
@@ -123,7 +162,7 @@ def test_invalid_selection_values_are_refused(value):
     ["true", "True", 1, 0, 1.0, None, [True], {"op": "clear"}],
 )
 def test_invalid_clear_values_are_refused(value):
-    """Only a real boolean True (or the default False) is a clear operation."""
+    """Only a real boolean True (or an omitted field) is valid."""
 
     with pytest.raises(ValidationError):
         CandidateAnswerSubmissionRequest(clear=value)
