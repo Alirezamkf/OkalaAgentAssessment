@@ -346,8 +346,12 @@ is a constraint on future work, not a defect in this one.
    `status` are assigned in one flush. The database does not enforce the pairing
    (see the risk below), so this is a code invariant asserted directly in tests.
 3. **The server clock is authoritative.** `started_at` comes from an injectable
-   server clock; `deadline_at` is `derive_deadline(started_at, duration)`. No
-   request field can supply either.
+   server clock captured **after** the exam, invitation, and attempt rows are
+   locked and revalidated, and one instant drives the invitation window, the
+   identity lockout, `started_at`, and the deadline; `deadline_at` is
+   `derive_deadline(started_at, duration)`. No request field can supply either,
+   and the clock is never read separately per check, so a long lock wait cannot
+   make the eligibility decision and the stored clock disagree.
 4. **The duration stays in range.** Read from the locked exam row and validated
    by `StartupContext`; `ck_exams_duration_minutes_range` makes anything else
    unrepresentable.
@@ -423,11 +427,14 @@ fail-closed convention. The orchestration maps it to
 ### Transaction ownership
 
 The service does not own the transaction. It flushes and returns; the caller
-commits or rolls back, matching every other service in `app/services/`. A caller
-rollback discards the activation entirely, which is what makes "a failed startup
-leaves the attempt unchanged" true at the database level and not merely in the
-returned value. A `SQLAlchemyError` is rolled back and re-raised unchanged;
-domain errors pass through untouched.
+commits or rolls back, matching every other service in `app/services/`. The
+service never commits, never rolls back, and never begins: it contains no
+transaction control of its own, so it cannot discard the caller's unit of work.
+A caller rollback discards the activation entirely, which is what makes "a
+failed startup leaves the attempt unchanged" true at the database level and not
+merely in the returned value. A `SQLAlchemyError` is propagated to the caller
+unchanged; the caller owns the rollback of the failed transaction. Domain errors
+pass through untouched.
 
 ### Domain errors
 

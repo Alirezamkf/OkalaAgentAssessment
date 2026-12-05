@@ -62,11 +62,32 @@ concurrency remains a documented limitation.
 
 Transaction ownership
 ---------------------
-Like every other service in ``app/services/``, this module does not own the
-transaction. It flushes and returns; the caller commits or rolls back. A caller
-that rolls back discards the activation entirely, which is what makes "a failed
-startup leaves the attempt unchanged" true at the database level and not just in
-the returned value.
+This module does not own the transaction. It flushes and returns; the caller
+commits or rolls back. It contains no ``commit()``, no ``rollback()``, and no
+``begin()``, and a database error is propagated unchanged rather than discarded
+here. That matches the candidate-lifecycle services it sits between
+(``candidate_assessment_attempt_preparation``, ``recording_session``,
+``candidate_consent``, ``invitation_validation``), all of which state the same
+rule: the caller owns the transaction.
+
+Rolling back here would be worse than merely inconsistent. The activation is the
+last step of the caller's unit of work, so a service-level rollback would discard
+whatever the caller had already staged in that same transaction, and it would
+leave the caller unable to tell how much of its own work had been thrown away. A
+caller that rolls back discards the activation entirely, which is what makes "a
+failed startup leaves the attempt unchanged" true at the database level and not
+just in the returned value.
+
+The authoritative clock
+-----------------------
+The server instant is captured **after** all three rows are locked and
+revalidated, not on entry. A lock wait can be arbitrarily long, so a timestamp
+taken before it would be stale by the time the decision is made: an invitation
+could be judged usable at a time that has since passed its expiry, and
+``started_at`` would predate the lock by the length of the wait. One instant is
+captured after the locks and used for the invitation window, the identity
+lockout, ``started_at``, and the deadline, so the eligibility decision and the
+clock cannot disagree.
 """
 
 import logging
@@ -75,7 +96,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
@@ -372,18 +392,29 @@ def start_assessment(
 ) -> StartupResult:
     """Evaluate the startup gate for one attempt and activate it if it passes.
 
-    The caller owns the transaction: this function flushes but never commits, so
-    the route decides whether the activation is kept. A caller that rolls back
-    leaves the attempt exactly as it was.
+    The caller owns the transaction. This function flushes but never commits and
+    never rolls back: it has no ``commit()``, no ``rollback()``, and no
+    ``begin()``. The route decides whether the activation is kept, and the route
+    is also the only thing that may discard a failed unit of work. A caller
+    rollback leaves the attempt exactly as it was.
+
+    The authoritative server instant is captured *after* all three rows are
+    locked and revalidated, not before. A lock wait can be arbitrarily long, so a
+    timestamp taken on entry would be stale by the time the decision is made:
+    an invitation could be judged usable using a time that has since passed its
+    expiry, and ``started_at`` would predate the lock by the length of the wait.
+    One instant is captured after the locks and used for every check and for the
+    activation, so the eligibility decision and the clock cannot disagree.
 
     Args:
-        db: Caller-owned session. Not committed or rolled back here.
+        db: Caller-owned session. Flushed, never committed or rolled back.
         attempt_id: The prepared attempt from Issue #110. It is the only
             identifier accepted; the invitation, candidate, and exam are
             resolved from it, never supplied by the caller.
         now_fn: Injectable server-side UTC clock for deterministic tests. The
             default is the real server clock, and no client value is ever
-            accepted in its place (FR-17, DD-25).
+            accepted in its place (FR-17, DD-25). It is called exactly once, and
+            only after the locks are held.
 
     Returns:
         The approved ``StartupResult``. ``Started`` carries the new clock;
@@ -396,143 +427,142 @@ def start_assessment(
             do not describe one another.
         InconsistentAttemptTimingError: The attempt is ``In Progress`` but is
             missing its start or its deadline.
-        SQLAlchemyError: A database failure, after the session is rolled back.
-            The original exception is re-raised unchanged.
+        SQLAlchemyError: A database failure, propagated unchanged. The session is
+            left in its failed state and the caller must roll it back; this
+            service does not, because the transaction is not its to discard.
     """
 
+    # Step 1: resolve the identifiers without locking. No decision is made from
+    # this read; it only says which rows to lock.
+    location = _locate_attempt(db, attempt_id)
+
+    # Steps 2-4: the approved lock order, exam then invitation then attempt.
+    exam = _lock_exam(db, location.exam_id)
+    invitation = _lock_invitation(db, location.exam_invitation_id)
+    attempt = _lock_attempt(db, attempt_id)
+
+    # Step 5: the locked rows must still describe one attempt.
+    _assert_consistent(
+        exam=exam,
+        invitation=invitation,
+        attempt=attempt,
+        location=location,
+    )
+
+    # Step 6: the authoritative server instant, captured once, now that every
+    # row is locked and revalidated. Every later check and the activation use
+    # this single value, so a lock wait cannot make the decision and the clock
+    # disagree. It is deliberately not captured on entry: a timestamp taken
+    # before a long lock wait would judge the invitation at a time that has
+    # already passed and would backdate ``started_at`` by the length of the wait.
     now = _as_utc((now_fn or _utc_now)())
 
-    try:
-        # Step 1: resolve the identifiers without locking. No decision is made
-        # from this read; it only says which rows to lock.
-        location = _locate_attempt(db, attempt_id)
+    # Step 7: the prerequisites. The exam's own status is read from the
+    # locked row, and the duration used for the deadline is read from the
+    # same locked row below, so an update cannot slip between them.
+    exam_published = exam.status is ExamStatus.PUBLISHED
 
-        # Steps 2-4: the approved lock order, exam then invitation then attempt.
-        exam = _lock_exam(db, location.exam_id)
-        invitation = _lock_invitation(db, location.exam_invitation_id)
-        attempt = _lock_attempt(db, attempt_id)
-
-        # Step 5: the locked rows must still describe one attempt.
-        _assert_consistent(
-            exam=exam,
+    # The invitation rules are only meaningful for a start. An In Progress
+    # attempt short-circuits to Resumed in the approved contract before any
+    # prerequisite is consulted, and a terminal attempt is Not Startable, so
+    # neither path may be re-gated here.
+    if attempt.status is AttemptStatus.NOT_STARTED:
+        invitation_usable = _invitation_usable(
             invitation=invitation,
+            exam=exam,
             attempt=attempt,
-            location=location,
+            now=now,
+        )
+        identity_verified = invitation.identity_verified_at is not None
+        consent_accepted = _has_consent(db, invitation.id)
+    else:
+        # Not consulted on these paths: ``derive_startup_outcome``
+        # short-circuits ``In Progress`` to ``RESUMED`` and every other status
+        # to ``NOT_STARTABLE`` before it reads a single prerequisite, so the
+        # value below cannot change the outcome. It is set to ``True`` as an
+        # explicit non-assertion rather than by evaluating the invitation
+        # rules, because those rules answer "may a new start begin?" and
+        # would report ``IN_PROGRESS`` or ``TERMINAL_ATTEMPT`` for these rows
+        # — neither of which is a usability verdict. Re-gating a resumed or
+        # terminal attempt here would contradict section 5.3.
+        invitation_usable = True
+        identity_verified = invitation.identity_verified_at is not None
+        consent_accepted = _has_consent(db, invitation.id)
+
+    context = StartupContext(
+        exam_id=exam.id,
+        exam_duration_minutes=exam.duration_minutes,
+        exam_published=exam_published,
+        invitation_usable=invitation_usable,
+        identity_verified=identity_verified,
+        consent_accepted=consent_accepted,
+    )
+
+    # Steps 8-9: readiness from persisted rows, read under the attempt lock.
+    readiness = _read_source_readiness(db, attempt.id)
+    startup_input = StartupInput(
+        attempt_id=attempt.id,
+        webcam_readiness=readiness["webcam"],
+        screen_readiness=readiness["screen"],
+    )
+
+    outcome = derive_startup_outcome(
+        startup_input,
+        context,
+        attempt_status=attempt.status,
+    )
+
+    if outcome is StartupOutcome.STARTED:
+        return _activate(
+            db,
+            attempt=attempt,
+            exam=exam,
+            started_at=now,
         )
 
-        # Step 6: the prerequisites. The exam's own status is read from the
-        # locked row, and the duration used for the deadline is read from the
-        # same locked row below, so an update cannot slip between them.
-        exam_published = exam.status is ExamStatus.PUBLISHED
+    if outcome is StartupOutcome.RESUMED:
+        return _resumed(attempt)
 
-        # The invitation rules are only meaningful for a start. An In Progress
-        # attempt short-circuits to Resumed in the approved contract before any
-        # prerequisite is consulted, and a terminal attempt is Not Startable, so
-        # neither path may be re-gated here.
-        if attempt.status is AttemptStatus.NOT_STARTED:
-            invitation_usable = _invitation_usable(
-                invitation=invitation,
-                exam=exam,
-                attempt=attempt,
-                now=now,
-            )
-            identity_verified = invitation.identity_verified_at is not None
-            consent_accepted = _has_consent(db, invitation.id)
-        else:
-            # Not consulted on these paths: ``derive_startup_outcome``
-            # short-circuits ``In Progress`` to ``RESUMED`` and every other status
-            # to ``NOT_STARTABLE`` before it reads a single prerequisite, so the
-            # value below cannot change the outcome. It is set to ``True`` as an
-            # explicit non-assertion rather than by evaluating the invitation
-            # rules, because those rules answer "may a new start begin?" and
-            # would report ``IN_PROGRESS`` or ``TERMINAL_ATTEMPT`` for these rows
-            # — neither of which is a usability verdict. Re-gating a resumed or
-            # terminal attempt here would contradict section 5.3.
-            invitation_usable = True
-            identity_verified = invitation.identity_verified_at is not None
-            consent_accepted = _has_consent(db, invitation.id)
-
-        context = StartupContext(
-            exam_id=exam.id,
-            exam_duration_minutes=exam.duration_minutes,
-            exam_published=exam_published,
-            invitation_usable=invitation_usable,
-            identity_verified=identity_verified,
-            consent_accepted=consent_accepted,
-        )
-
-        # Steps 7-8: readiness from persisted rows, read under the attempt lock.
-        readiness = _read_source_readiness(db, attempt.id)
-        startup_input = StartupInput(
-            attempt_id=attempt.id,
-            webcam_readiness=readiness["webcam"],
-            screen_readiness=readiness["screen"],
-        )
-
-        outcome = derive_startup_outcome(
-            startup_input,
-            context,
-            attempt_status=attempt.status,
-        )
-
-        if outcome is StartupOutcome.STARTED:
-            return _activate(
-                db,
-                attempt=attempt,
-                exam=exam,
-                started_at=now,
-            )
-
-        if outcome is StartupOutcome.RESUMED:
-            return _resumed(attempt)
-
-        if outcome is StartupOutcome.NOT_STARTABLE:
-            logger.info(
-                "assessment_startup_rejected attempt_id=%s reason=not_startable status=%s",
-                attempt.id,
-                attempt.status.value,
-            )
-            return StartupResult(
-                outcome=outcome,
-                attempt_id=attempt.id,
-                status=attempt.status,
-            )
-
-        if outcome is StartupOutcome.PREREQUISITE_NOT_MET:
-            prerequisite = derive_startup_prerequisite(context)
-            logger.info(
-                "assessment_startup_rejected attempt_id=%s reason=prerequisite prerequisite=%s",
-                attempt.id,
-                prerequisite.value if prerequisite is not None else "unknown",
-            )
-            return StartupResult(
-                outcome=outcome,
-                attempt_id=attempt.id,
-                status=attempt.status,
-                prerequisite=prerequisite,
-            )
-
-        # The three recording outcomes. The attempt is untouched: no clock, no
-        # status change, and no source is stopped, failed, or deleted.
+    if outcome is StartupOutcome.NOT_STARTABLE:
         logger.info(
-            "assessment_startup_rejected attempt_id=%s reason=%s sources=%s",
+            "assessment_startup_rejected attempt_id=%s reason=not_startable status=%s",
             attempt.id,
-            outcome.value,
-            ",".join(startup_input.not_ready_sources),
+            attempt.status.value,
         )
         return StartupResult(
             outcome=outcome,
             attempt_id=attempt.id,
             status=attempt.status,
-            not_ready_sources=startup_input.not_ready_sources,
         )
 
-    except SQLAlchemyError:
-        # A database failure leaves the session in a failed transaction, so it
-        # needs the rollback-and-re-raise treatment every service here uses.
-        # Domain errors are not ``SQLAlchemyError`` and pass through untouched.
-        db.rollback()
-        raise
+    if outcome is StartupOutcome.PREREQUISITE_NOT_MET:
+        prerequisite = derive_startup_prerequisite(context)
+        logger.info(
+            "assessment_startup_rejected attempt_id=%s reason=prerequisite prerequisite=%s",
+            attempt.id,
+            prerequisite.value if prerequisite is not None else "unknown",
+        )
+        return StartupResult(
+            outcome=outcome,
+            attempt_id=attempt.id,
+            status=attempt.status,
+            prerequisite=prerequisite,
+        )
+
+    # The three recording outcomes. The attempt is untouched: no clock, no
+    # status change, and no source is stopped, failed, or deleted.
+    logger.info(
+        "assessment_startup_rejected attempt_id=%s reason=%s sources=%s",
+        attempt.id,
+        outcome.value,
+        ",".join(startup_input.not_ready_sources),
+    )
+    return StartupResult(
+        outcome=outcome,
+        attempt_id=attempt.id,
+        status=attempt.status,
+        not_ready_sources=startup_input.not_ready_sources,
+    )
 
 
 def _activate(

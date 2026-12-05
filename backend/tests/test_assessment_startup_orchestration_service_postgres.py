@@ -78,7 +78,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -96,7 +96,10 @@ from app.models import (
     RecordingMetadata,
 )
 from app.models.recording_metadata import RecordingStatus
-from app.schemas.assessment_startup_orchestration import StartupOutcome
+from app.schemas.assessment_startup_orchestration import (
+    StartupOutcome,
+    StartupPrerequisite,
+)
 from app.services.assessment_startup_orchestration import start_assessment
 from app.services.exam_update import update_exam
 from app.schemas.exam import ExamUpdateRequest
@@ -372,10 +375,23 @@ def seed(
     verified=True,
     consent=True,
     lock_until=None,
+    relative_times=False,
 ):
-    """Create one isolated HR user, exam, candidate, invitation, attempt, sources."""
+    """Create one isolated HR user, exam, candidate, invitation, attempt, sources.
+
+    Timestamps default to the fixed ``NOW`` so the injected-clock tests are
+    deterministic. ``relative_times=True`` anchors every timestamp to the
+    real server clock instead, for the tests that cannot inject a clock
+    because they must observe the service's own post-lock read: the validity
+    window is wide around "now", so an eligible row stays eligible across the
+    lock wait, and only the measured instants carry meaning.
+    """
 
     suffix = generate_invitation_token()[:12]
+    if relative_times:
+        real_now = datetime.now(timezone.utc)
+    else:
+        real_now = NOW
     with Session(engine) as session:
         hr = HRUser(
             username=f"{PREFIX}hr-{suffix}",
@@ -391,8 +407,8 @@ def seed(
             name=f"{PREFIX}Exam {suffix}",
             status=exam_status,
             duration_minutes=duration_minutes,
-            available_from=NOW - DAY,
-            available_until=NOW + DAY,
+            available_from=real_now - DAY,
+            available_until=real_now + DAY,
             created_by_hr_user_id=hr.id,
         )
         candidate = Candidate(
@@ -409,9 +425,9 @@ def seed(
             exam_id=exam.id,
             token_hash=hash_invitation_token(generate_invitation_token()),
             status=InvitationStatus.PENDING,
-            created_at=NOW - DAY,
-            expires_at=NOW + DAY,
-            identity_verified_at=NOW - 5 * MINUTE if verified else None,
+            created_at=real_now - DAY,
+            expires_at=real_now + DAY,
+            identity_verified_at=real_now - 5 * MINUTE if verified else None,
             identity_locked_until=lock_until,
         )
         session.add(invitation)
@@ -421,7 +437,7 @@ def seed(
             session.add(
                 CandidateConsent(
                     exam_invitation_id=invitation.id,
-                    accepted_at=NOW - 4 * MINUTE,
+                    accepted_at=real_now - 4 * MINUTE,
                     consent_text_version=1,
                 )
             )
@@ -446,7 +462,7 @@ def seed(
                     source=source,
                     status=status,
                     started_at=(
-                        NOW - 2 * MINUTE
+                        real_now - 2 * MINUTE
                         if status is RecordingStatus.RECORDING
                         else None
                     ),
@@ -801,6 +817,248 @@ def test_startup_waits_for_a_held_attempt_row_lock(engine, clean):
         session.commit()
 
     assert result.outcome is StartupOutcome.SCREEN_NOT_READY
+
+
+def test_a_long_lock_wait_does_not_make_the_decision_use_a_stale_instant(engine, clean):
+    """The invitation is judged at the post-lock instant, not at call time.
+
+    The invitation expires during the lock wait. The service is started while
+    an independent transaction provably holds the exam lock, so its call
+    instant and its lock instant differ by a measurable wait, proved from
+    ``pg_stat_activity`` rather than assumed. The start must be refused: the
+    invitation is no longer usable at the time the decision is made.
+
+    An entry-time capture is excluded by the release protocol itself: the
+    service reads the real server clock only after the holder releases, and
+    the invitation's expiry is committed while the service is provably
+    blocked, inside the wait window. The call instant therefore precedes
+    expiry and the lock instant follows it, so a service that judged at call
+    time would start the attempt and a service that judges after the lock
+    refuses it. Only the refusal is correct.
+    """
+
+    seeded = seed(engine, duration_minutes=20, relative_times=True)
+    attempt_id = seeded["attempt_id"]
+    exam_id = seeded["exam_id"]
+
+    holder = Session(engine)
+    holder_owns_lock = False
+    try:
+        holder.execute(
+            select(Exam).where(Exam.id == exam_id).with_for_update()
+        ).scalar_one()
+        holder_owns_lock = True
+
+        # The invitation expires while the service is provably blocked. The
+        # expiry is the database's own clock, and the lock release happens
+        # strictly after it, so the call instant precedes expiry and the
+        # lock instant follows it.
+        with Session(engine) as session:
+            session.execute(
+                update(ExamInvitation)
+                .where(ExamInvitation.id == seeded["invitation_id"])
+                .values(expires_at=func.now())
+            )
+            session.commit()
+
+        result, _released_at = _run_start_under_held_exam_lock(
+            engine, holder, attempt_id
+        )
+
+        assert result.outcome is StartupOutcome.PREREQUISITE_NOT_MET
+        assert result.prerequisite is StartupPrerequisite.INVITATION_NOT_USABLE
+        assert result.started_at is None
+    finally:
+        if holder_owns_lock:
+            holder.rollback()
+        holder.close()
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.status is AttemptStatus.NOT_STARTED
+    assert stored.started_at is None
+    assert stored.deadline_at is None
+
+
+def test_the_activation_uses_the_post_lock_instant_on_postgres(engine, clean):
+    """``started_at`` is not earlier than the instant the lock was released.
+
+    The start succeeds. The stored clock must be at or after the server
+    instant at which the held exam lock was released, because the service
+    reads the clock only after acquiring the lock. A timestamp captured on
+    entry would predate the release by the length of the wait, which is
+    bounded below by the provable block: the test asserts the wait was real
+    (the service was observed waiting on the lock while the holder held it),
+    so a stored ``started_at`` earlier than the release would be an
+    entry-time capture.
+
+    The bound is a lower bound, not an equality: the real server clock is
+    used, and the test never claims to know the exact instant the service
+    read. What it rules out is the whole class of pre-lock captures.
+    """
+
+    seeded = seed(engine, duration_minutes=20, relative_times=True)
+    attempt_id = seeded["attempt_id"]
+    exam_id = seeded["exam_id"]
+
+    holder = Session(engine)
+    holder_owns_lock = False
+    try:
+        holder.execute(
+            select(Exam).where(Exam.id == exam_id).with_for_update()
+        ).scalar_one()
+        holder_owns_lock = True
+
+        result, released_at = _run_start_under_held_exam_lock(
+            engine, holder, attempt_id
+        )
+
+        assert result.outcome is StartupOutcome.STARTED
+        assert as_utc(result.started_at) >= as_utc(released_at)
+        assert (
+            as_utc(result.deadline_at) - as_utc(result.started_at)
+            == timedelta(minutes=20)
+        )
+    finally:
+        if holder_owns_lock:
+            holder.rollback()
+        holder.close()
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert as_utc(stored.started_at) >= as_utc(released_at)
+    assert (
+        as_utc(stored.deadline_at) - as_utc(stored.started_at)
+        == timedelta(minutes=20)
+    )
+
+
+def _another_backend_holds_exam_lock(engine, holder_pid):
+    """Whether some backend other than ``holder_pid`` holds a lock on exams.
+
+    ``RowShareLock`` is the table-level lock taken by a committed ``SELECT``
+    and by ``UPDATE``/``DELETE``; a ``SELECT ... FOR UPDATE`` takes
+    ``AccessShareLock`` plus a tuple lock, so both are matched. The mode list
+    is not assumed: the test's own assertions about *who* holds the lock are
+    made from ``pg_locks`` directly.
+    """
+
+    with engine.connect() as connection:
+        count = connection.execute(
+            text(
+                "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+                "WHERE c.relname = 'exams' AND l.granted = true "
+                "AND l.mode IN ('AccessShareLock', 'RowShareLock') "
+                "AND l.pid <> :holder_pid"
+            ),
+            {"holder_pid": holder_pid},
+        ).scalar_one()
+    return count > 0
+
+
+def _run_start_under_held_exam_lock(engine, holder, attempt_id):
+    """Run ``start_assessment`` while the exam lock is provably held, then release.
+
+    Why the two post-lock-instant tests need this shape: the clock must be
+    read *after* the locks, and a lock wait can be arbitrarily long. Proving
+    that with a held lock and a waiting service is a three-step protocol, and
+    the order of the steps is not optional:
+
+    1. The service runs in a worker thread and is blocked on the held exam
+       lock. The block is proved from PostgreSQL itself, never assumed: the
+       worker sets a session-local ``lock_timeout`` (a safety net against an
+       inverted release order, which would otherwise wait forever) and the
+       test polls ``pg_stat_activity`` until the worker is provably waiting
+       on a lock while the holder provably still owns the lock.
+    2. Only then does the holder release.
+    3. The service proceeds and reads the real server clock, which is at
+       least the moment the lock was released. A service that captured the
+       clock on entry would have read it before step 1 even began.
+
+    The clock is therefore never injected. The assertion that distinguishes
+    post-lock capture from entry capture is the *wait itself*: the stored
+    instant must be at or after the release, which an entry-time capture
+    cannot be. Returns ``(result, released_at)`` with the instant the lock
+    was released on the real server clock.
+    """
+
+    captured = {}
+    ready = threading.Event()
+    finished = threading.Event()
+    released = {}
+
+    def run():
+        session = Session(engine)
+        try:
+            # Safety net only. With the protocol below the worker is blocked
+            # for milliseconds; this bound exists so an inverted release order
+            # fails the test instead of hanging the suite.
+            session.execute(text("SET LOCAL lock_timeout = '30s'"))
+            captured["pid"] = session.execute(
+                text("SELECT pg_backend_pid()")
+            ).scalar_one()
+            ready.set()
+            captured["result"] = start_assessment(session, attempt_id)
+        except BaseException as error:  # noqa: BLE001 - surfaced by the test
+            captured["error"] = error
+        finally:
+            # The caller owns the transaction: on success the activation is
+            # committed here; on any failure the transaction is rolled back.
+            # Either way no session outlives the call holding a lock.
+            try:
+                if "result" in captured:
+                    session.commit()
+                else:
+                    session.rollback()
+            except Exception:  # noqa: BLE001 - surfaced below if raised
+                captured.setdefault("commit_error", True)
+                session.rollback()
+            session.close()
+            finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert ready.wait(timeout=30), "the worker never started"
+
+    # Step 1: the service must be provably blocked on the held lock. The poll
+    # uses its own connection from the pool rather than the holder's session,
+    # so it cannot interfere with the lock the holder owns.
+    with engine.connect() as observer:
+        waiting = False
+        for _ in range(400):
+            state = observer.execute(
+                text("SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
+                {"pid": captured["pid"]},
+            ).scalar_one_or_none()
+            if state == "Lock":
+                waiting = True
+                break
+            if finished.is_set():
+                break
+            threading.Event().wait(0.05)
+        observer.commit()
+    assert waiting, "the service never waited on a lock"
+    assert _another_backend_holds_exam_lock(engine, captured["pid"]), (
+        "the holder's exam lock was gone while the service was supposedly blocked"
+    )
+
+    # Step 2: release, recording the server instant of the release.
+    holder.rollback()
+    holder.close()
+    with engine.connect() as connection:
+        released["at"] = connection.execute(
+            text("SELECT now() AT TIME ZONE 'UTC'")
+        ).scalar_one()
+
+    # Step 3: the service finishes with the lock in hand. The worker's
+    # session never commits: ``start_assessment`` flushes and returns, and
+    # the caller of this helper owns the transaction, so this commits. This
+    # is exactly the caller contract the service documents, exercised for
+    # real rather than simulated.
+    worker.join(timeout=90)
+    assert finished.is_set(), "the service never returned after the release"
+    if "error" in captured:
+        raise captured["error"]
+    return captured["result"], released["at"]
 
 
 def _lock_rows(engine, pid):

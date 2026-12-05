@@ -17,12 +17,14 @@ It never initializes capture, never stops or fails a source, and never writes an
 absence is the requirement, not an oversight.
 """
 
+import traceback
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.sqlite import INTEGER
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -50,9 +52,11 @@ from app.schemas.assessment_startup_orchestration import (
 )
 from app.services.assessment_startup_orchestration import (
     AttemptNotFoundError,
+    InconsistentAttemptRelationshipError,
     InconsistentAttemptTimingError,
     start_assessment,
 )
+from app.services import assessment_startup_orchestration as orch
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
 
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
@@ -931,6 +935,310 @@ def test_the_service_never_returns_a_microphone_source(db):
     result = start(db, seeded.attempt)
 
     assert "microphone" not in result.not_ready_sources
+
+
+# ---------------------------------------------------------------------------
+# 6. The authoritative clock is captured after the locks, not on entry
+# ---------------------------------------------------------------------------
+
+
+def test_the_clock_is_read_exactly_once(db):
+    """One instant drives every check and the activation.
+
+    Reading the clock separately per check would let the invitation window and
+    ``started_at`` be judged at different moments, which is the defect this
+    section exists to prevent.
+    """
+
+    seeded = seed(db)
+    calls = []
+
+    def clock():
+        calls.append(NOW)
+        return NOW
+
+    result = start_assessment(db, seeded.attempt.id, now_fn=clock)
+
+    assert result.outcome is StartupOutcome.STARTED
+    assert len(calls) == 1
+
+
+def test_the_clock_is_not_read_before_the_locks_are_acquired(db):
+    """The clock must not be consulted on entry.
+
+    The attempt does not exist, so the service fails during the unlocked
+    identifier lookup, before any lock is taken. A clock read on entry would
+    already have happened; a clock read after the locks cannot have happened at
+    all. This is the SQLite proxy for the PostgreSQL lock-wait test, which proves
+    the same ordering with a real held lock.
+    """
+
+    calls = []
+
+    def clock():
+        calls.append(NOW)
+        return NOW
+
+    with pytest.raises(AttemptNotFoundError):
+        start_assessment(db, 999_999, now_fn=clock)
+
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    ["_locate_attempt", "_lock_exam", "_lock_invitation", "_lock_attempt", "_assert_consistent"],
+)
+def test_the_clock_is_not_read_before_the_locks_and_revalidation(db, monkeypatch, step):
+    """The clock is captured after every lock and after the revalidation.
+
+    Each step is made to fail in turn. If the clock were captured on entry it
+    would already have been read before any of them ran, so a failed step would
+    still show one call. Zero calls proves the capture sits after all of them,
+    which is the ordering the correction requires.
+    """
+
+    seeded = seed(db)
+
+    def fail(*args, **kwargs):
+        raise InconsistentAttemptRelationshipError(f"{step} refused")
+
+    monkeypatch.setattr(orch, step, fail)
+
+    calls = []
+
+    def clock():
+        calls.append(NOW)
+        return NOW
+
+    with pytest.raises(InconsistentAttemptRelationshipError):
+        orch.start_assessment(db, seeded.attempt.id, now_fn=clock)
+
+    assert calls == []
+
+
+def test_the_eligibility_decision_uses_the_post_lock_instant(db):
+    """An invitation that expires during the lock wait is refused.
+
+    The invitation expires one minute after ``NOW``. A clock captured on entry
+    would report ``NOW`` and start the attempt; the post-lock instant is later,
+    so the same call must refuse. The two clocks differ only in when they are
+    read, so the outcome isolates the ordering.
+    """
+
+    seeded = seed(db, expires_at=NOW + MINUTE)
+
+    late = NOW + 5 * MINUTE
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: late)
+
+    assert result.outcome is StartupOutcome.PREREQUISITE_NOT_MET
+    assert result.prerequisite is StartupPrerequisite.INVITATION_NOT_USABLE
+    assert_untouched(db, seeded.attempt.id)
+
+
+def test_the_identity_lockout_is_evaluated_at_the_post_lock_instant(db):
+    """A lockout that begins during the lock wait blocks the start.
+
+    At ``NOW`` the invitation is not locked; at the later instant it is. The
+    start must be refused, which only happens if the lockout is evaluated with
+    the post-lock clock.
+    """
+
+    seeded = seed(db, lock_until=NOW + 10 * MINUTE)
+
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW + MINUTE)
+
+    assert result.outcome is StartupOutcome.PREREQUISITE_NOT_MET
+    assert result.prerequisite is StartupPrerequisite.INVITATION_NOT_USABLE
+    assert_untouched(db, seeded.attempt.id)
+
+
+def test_the_activation_clock_is_the_post_lock_instant(db):
+    """``started_at`` and the deadline both come from the post-lock instant.
+
+    A timestamp captured on entry would backdate the attempt by the length of the
+    lock wait, so the candidate would silently lose that time from a 20 to 25
+    minute exam.
+    """
+
+    seeded = seed(db, duration_minutes=25)
+
+    late = NOW + 7 * MINUTE
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: late)
+    db.commit()
+
+    assert result.outcome is StartupOutcome.STARTED
+    assert as_utc(result.started_at) == late
+    assert as_utc(result.deadline_at) == late + timedelta(minutes=25)
+
+    stored = reload_attempt(db, seeded.attempt.id)
+    assert as_utc(stored.started_at) == late
+    assert as_utc(stored.deadline_at) == late + timedelta(minutes=25)
+
+
+def test_the_decision_and_the_activation_share_one_instant(db):
+    """The instant that judged the invitation is the instant that is stored.
+
+    The invitation expires exactly at the instant the clock returns, so the
+    decision is the boundary case: ``now >= expires_at`` refuses. The refusal and
+    the absence of a clock prove the same value was used for both, because a
+    second, later read would have refused while a second, earlier read would have
+    started.
+    """
+
+    boundary = NOW + 3 * MINUTE
+    seeded = seed(db, expires_at=boundary)
+
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: boundary)
+
+    assert result.outcome is StartupOutcome.PREREQUISITE_NOT_MET
+    assert result.started_at is None
+    assert_untouched(db, seeded.attempt.id)
+
+
+# ---------------------------------------------------------------------------
+# 7. The service never commits and never rolls back the caller's transaction
+# ---------------------------------------------------------------------------
+
+
+def _fail_flush_only_from(db, monkeypatch, function_name, error):
+    """Make ``db.flush`` raise only when called from ``function_name``.
+
+    SQLAlchemy autoflushes before every query, so a blanket failing flush breaks
+    the reads that run before the activation and the failure never reaches the
+    activation at all. Targeting the caller keeps the failure where the
+    requirement is: the activation's own flush, with the row already staged.
+    """
+
+    real_flush = db.flush
+
+    def selective_flush(*args, **kwargs):
+        callers = [frame.name for frame in traceback.extract_stack()[:-1]]
+        if function_name in callers:
+            raise error
+        return real_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db, "flush", selective_flush)
+
+
+def test_the_service_never_calls_commit_or_rollback(db, monkeypatch):
+    """The service has no transaction control of its own.
+
+    Both are patched to fail loudly. The activation still succeeds, which proves
+    neither was called on the success path.
+    """
+
+    seeded = seed(db)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the service must not control the transaction")
+
+    monkeypatch.setattr(db, "commit", forbidden)
+    monkeypatch.setattr(db, "rollback", forbidden)
+
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW)
+
+    assert result.outcome is StartupOutcome.STARTED
+
+
+def test_the_service_does_not_roll_back_on_a_database_failure(db, monkeypatch):
+    """A database error propagates and the session is left to the caller.
+
+    The activation's flush raises a real ``SQLAlchemyError``. The service must not
+    swallow it and must not discard the caller's unit of work; the caller sees the
+    error and decides. A service-level rollback would fail this test loudly.
+    """
+
+    seeded = seed(db)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the service must not roll back the caller's transaction")
+
+    monkeypatch.setattr(db, "rollback", forbidden)
+    _fail_flush_only_from(
+        db,
+        monkeypatch,
+        "_activate",
+        OperationalError("UPDATE assessment_attempts", {}, Exception("boom")),
+    )
+
+    with pytest.raises(OperationalError):
+        start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW)
+
+
+def test_a_database_failure_propagates_unchanged(db, monkeypatch):
+    """The original exception reaches the caller; it is not wrapped or replaced."""
+
+    seeded = seed(db)
+
+    original = OperationalError("UPDATE assessment_attempts", {}, Exception("boom"))
+    _fail_flush_only_from(db, monkeypatch, "_activate", original)
+
+    with pytest.raises(OperationalError) as error:
+        start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW)
+
+    assert error.value is original
+
+
+def test_the_caller_can_roll_back_a_failed_activation(db, monkeypatch):
+    """After a database failure the caller rolls back and nothing is persisted.
+
+    The activation really ran and staged the status and both timestamps before
+    its flush failed, so this is not a vacuous case: the caller's rollback is what
+    discards a genuinely staged activation.
+    """
+
+    seeded = seed(db)
+
+    _fail_flush_only_from(
+        db,
+        monkeypatch,
+        "_activate",
+        OperationalError("UPDATE assessment_attempts", {}, Exception("boom")),
+    )
+
+    with pytest.raises(OperationalError):
+        start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW)
+
+    monkeypatch.undo()
+    db.rollback()
+
+    assert_untouched(db, seeded.attempt.id)
+
+
+def test_no_status_or_timestamp_subset_can_be_committed(db):
+    """A committed row is either fully activated or fully untouched.
+
+    There is no intermediate state where the status moved without the clock, or
+    one timestamp landed without the other.
+    """
+
+    seeded = seed(db)
+
+    result = start_assessment(db, seeded.attempt.id, now_fn=lambda: NOW)
+    assert result.outcome is StartupOutcome.STARTED
+    db.commit()
+
+    stored = reload_attempt(db, seeded.attempt.id)
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert stored.started_at is not None
+    assert stored.deadline_at is not None
+
+    # Every refusal leaves all three fields unset, committed.
+    for kwargs in (
+        {"screen": RecordingStatus.PENDING},
+        {"consent": False},
+        {"exam_status": ExamStatus.CREATED},
+    ):
+        other = seed(db, **kwargs)
+        refused = start(db, other.attempt, at=NOW)
+        assert refused.outcome.is_success is False
+        db.commit()
+
+        untouched = reload_attempt(db, other.attempt.id)
+        assert untouched.status is AttemptStatus.NOT_STARTED
+        assert untouched.started_at is None
+        assert untouched.deadline_at is None
 
 
 # __END__
