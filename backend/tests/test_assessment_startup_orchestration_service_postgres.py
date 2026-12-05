@@ -412,6 +412,7 @@ def seed(
     deadline_at=None,
     current_question_position=None,
     question_count=2,
+    seed_order=False,
     webcam=RecordingStatus.RECORDING,
     screen=RecordingStatus.RECORDING,
     verified=True,
@@ -432,6 +433,14 @@ def seed(
     invitation, because startup persists the question order through Issue #123
     before activating; ``current_question_position`` seeds the attempt's cursor
     for resume and terminal-state tests.
+
+    ``seed_order=True`` persists the question order through the Issue #123
+    service immediately, for resume fixtures: a running attempt's position must
+    name a real row of its own order.
+
+    On PostgreSQL the position check constraint is the real one and rejects a
+    non-positive value at the database, which is the property the tests below
+    assert directly; they do not need a corrupt row written past it.
     """
 
     suffix = generate_invitation_token()[:12]
@@ -526,6 +535,12 @@ def seed(
                         exam_id=exam.id,
                     )
                 )
+            session.flush()
+
+        if seed_order:
+            from app.services.attempt_question_ordering import ensure_question_order
+
+            ensure_question_order(session, attempt.id)
             session.flush()
 
         for source, status in (("webcam", webcam), ("screen", screen)):
@@ -1675,3 +1690,148 @@ def test_concurrent_startups_still_produce_one_position(engine, clean):
     )
     assert attempt_row(engine, attempt_id).current_question_position == 1
     assert len(order_rows_on_server(engine, attempt_id)) == 2
+
+
+def running_on_server(engine, position, *, question_count=3, with_order=True):
+    """Seed a running attempt at ``position`` and return it.
+
+    ``seed_order`` persists the question order, which is what a real running
+    attempt has. The position check constraint on PostgreSQL is the real one, so
+    a non-positive value cannot be seeded here: the tests that need one assert
+    the constraint itself refuses it.
+    """
+
+    started = NOW - 5 * MINUTE
+    return seed(
+        engine,
+        attempt_status=AttemptStatus.IN_PROGRESS,
+        started_at=started,
+        deadline_at=started + timedelta(minutes=25),
+        current_question_position=position,
+        question_count=question_count,
+        seed_order=with_order,
+    )
+
+
+def attempt_state_on_server(engine, attempt_id):
+    """The persisted state a resume must not disturb."""
+
+    with Session(engine) as session:
+        stored = session.get(AssessmentAttempt, attempt_id)
+        return (
+            stored.status,
+            stored.started_at,
+            stored.deadline_at,
+            stored.current_question_position,
+        )
+
+
+def test_a_valid_persisted_position_resumes_on_the_server(engine, clean):
+    """A position backed by a real order row resumes; nothing else moves."""
+
+    seeded = running_on_server(engine, 2)
+    attempt_id = seeded["attempt_id"]
+    order_before = order_rows_on_server(engine, attempt_id)
+    state_before = attempt_state_on_server(engine, attempt_id)
+
+    with Session(engine) as session:
+        result = start_assessment(session, attempt_id, now_fn=lambda: NOW + 3 * MINUTE)
+        assert result.outcome is StartupOutcome.RESUMED
+        session.commit()
+
+    assert attempt_state_on_server(engine, attempt_id) == state_before
+    assert order_rows_on_server(engine, attempt_id) == order_before
+
+
+def test_a_position_past_the_last_order_row_is_rejected(engine, clean):
+    """Three rows with the cursor at 5: no question behind it, no resume."""
+
+    seeded = running_on_server(engine, 5)
+    attempt_id = seeded["attempt_id"]
+    assert len(order_rows_on_server(engine, attempt_id)) == 3
+    order_before = order_rows_on_server(engine, attempt_id)
+    state_before = attempt_state_on_server(engine, attempt_id)
+
+    from app.services.assessment_startup_orchestration import (
+        InconsistentCurrentPositionError,
+    )
+
+    with Session(engine) as session:
+        with pytest.raises(InconsistentCurrentPositionError):
+            start_assessment(session, attempt_id, now_fn=lambda: NOW)
+
+    assert attempt_state_on_server(engine, attempt_id) == state_before
+    assert order_rows_on_server(engine, attempt_id) == order_before
+
+
+def test_a_gapped_position_with_no_exact_row_is_rejected(engine, clean):
+    """A cursor inside the row count but without its own row fails closed."""
+
+    seeded = running_on_server(engine, 3)
+    attempt_id = seeded["attempt_id"]
+
+    # Move the last row out of position 3, leaving a gap exactly where the
+    # cursor sits. Three rows remain, so a count-based check would accept it.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE attempt_question_orders SET position = 4 "
+                "WHERE attempt_id = :attempt_id AND position = 3"
+            ),
+            {"attempt_id": attempt_id},
+        )
+
+    remaining = order_rows_on_server(engine, attempt_id)
+    assert [position for _, position in remaining] == [1, 2, 4]
+    state_before = attempt_state_on_server(engine, attempt_id)
+
+    from app.services.assessment_startup_orchestration import (
+        InconsistentCurrentPositionError,
+    )
+
+    with Session(engine) as session:
+        with pytest.raises(InconsistentCurrentPositionError):
+            start_assessment(session, attempt_id, now_fn=lambda: NOW)
+
+    assert attempt_state_on_server(engine, attempt_id) == state_before
+    assert order_rows_on_server(engine, attempt_id) == remaining
+
+
+def test_a_running_attempt_without_an_order_fails_closed(engine, clean):
+    """Position 1 with no order rows at all is not resumable."""
+
+    seeded = running_on_server(engine, 1, with_order=False)
+    attempt_id = seeded["attempt_id"]
+
+    from app.services.assessment_startup_orchestration import (
+        InconsistentCurrentPositionError,
+    )
+
+    with Session(engine) as session:
+        with pytest.raises(InconsistentCurrentPositionError):
+            start_assessment(session, attempt_id, now_fn=lambda: NOW)
+
+    stored = attempt_row(engine, attempt_id)
+    assert stored.current_question_position == 1
+    assert order_rows_on_server(engine, attempt_id) == []
+
+
+def test_an_invalid_position_is_refused_by_the_database_itself(engine, clean):
+    """The real check constraint rejects 0 and -1; the service never sees them."""
+
+    seeded = seed(engine, attempt_status=AttemptStatus.IN_PROGRESS)
+    attempt_id = seeded["attempt_id"]
+
+    from sqlalchemy.exc import IntegrityError
+
+    for bad in (0, -1):
+        with Session(engine) as session:
+            with pytest.raises(IntegrityError):
+                session.execute(
+                    text(
+                        "UPDATE assessment_attempts "
+                        "SET current_question_position = :position WHERE id = :id"
+                    ),
+                    {"position": bad, "id": attempt_id},
+                )
+                session.commit()

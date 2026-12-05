@@ -129,12 +129,31 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    # The Issue #126 resume-integrity tests below need a row whose stored
+    # position is NULL or non-positive: that is exactly what the service must
+    # refuse. The real schema forbids both, so the position check is set aside
+    # for this suite's duration, the way the JSONB default and the partial
+    # unique index already are in ``_create_schema``. Every other constraint on
+    # the table still applies, and the PostgreSQL suite proves the real schema
+    # rejects these values at the database.
+    position_check = next(
+        (
+            constraint
+            for constraint in AssessmentAttempt.__table__.constraints
+            if constraint.name == "ck_assessment_attempts_current_position_positive"
+        ),
+        None,
+    )
+    if position_check is not None:
+        AssessmentAttempt.__table__.constraints.discard(position_check)
     _create_schema(engine)
     # ``expire_on_commit=False`` keeps the returned rows readable after the
     # caller commits, which is how the routes use the service.
     with Session(engine, expire_on_commit=False) as session:
         yield session
     engine.dispose()
+    if position_check is not None:
+        AssessmentAttempt.__table__.constraints.add(position_check)
 
 
 class Seeded:
@@ -163,6 +182,7 @@ def seed(
     deadline_at=None,
     current_question_position=None,
     question_count=None,
+    seed_order=False,
     webcam=RecordingStatus.RECORDING,
     screen=RecordingStatus.RECORDING,
 ):
@@ -177,7 +197,10 @@ def seed(
     question order through Issue #123 before activating, so every fixture needs
     a non-empty selection. Pass ``question_count=0`` explicitly for the
     empty-selection cases. ``current_question_position`` seeds the attempt's
-    cursor for resume and terminal-state tests.
+    cursor for resume and terminal-state tests. ``seed_order=True`` persists the
+    question order through the Issue #123 service immediately, for resume
+    fixtures: a running attempt's position must name a real row of its order,
+    so a resumed fixture needs both.
     """
 
     if question_count is None:
@@ -270,6 +293,12 @@ def seed(
                     exam_id=exam.id,
                 )
             )
+        db.flush()
+
+    if seed_order:
+        from app.services.attempt_question_ordering import ensure_question_order
+
+        ensure_question_order(db, attempt.id)
         db.flush()
 
     for source, status in (("webcam", webcam), ("screen", screen)):
@@ -798,6 +827,7 @@ def test_resumed_returns_the_persisted_clock_unchanged(db):
         started_at=started,
         deadline_at=deadline,
         current_question_position=1,
+        seed_order=True,
     )
 
     result = start(db, seeded.attempt, at=NOW)
@@ -824,6 +854,7 @@ def test_resumed_does_not_re_gate_on_recording_readiness(db):
         started_at=started,
         deadline_at=started + timedelta(minutes=25),
         current_question_position=1,
+        seed_order=True,
         webcam=RecordingStatus.FAILED,
         screen=RecordingStatus.INTERRUPTED,
     )
@@ -844,6 +875,7 @@ def test_resumed_does_not_re_gate_on_prerequisites(db):
         started_at=started,
         deadline_at=started + timedelta(minutes=25),
         current_question_position=1,
+        seed_order=True,
         lock_until=NOW + 10 * MINUTE,
         consent=False,
         verified=False,
@@ -1487,6 +1519,188 @@ def test_the_caller_can_roll_back_a_partially_initialized_startup(db, monkeypatc
     assert stored.status is AttemptStatus.NOT_STARTED
     assert stored.current_question_position is None
     assert order_rows_for(db, seeded.attempt.id) == []
+
+
+def running_with_position(db, position, *, question_count=3, with_order=True):
+    """Seed a running attempt at ``position`` and return it.
+
+    ``with_order`` persists the question order through the Issue #123 service,
+    which is what a real running attempt looks like. The gap tests below need
+    the order present but the position pointing at a row that does not exist.
+
+    The attempt row is created first, then the position is assigned directly on
+    the committed row, so even a non-positive value reaches the database the way
+    a corrupt row would arrive. The check constraint that normally forbids this
+    is what makes the row corrupt in the first place.
+    """
+
+    seeded = seed(
+        db,
+        attempt_status=AttemptStatus.IN_PROGRESS,
+        started_at=NOW - 5 * MINUTE,
+        deadline_at=NOW - 5 * MINUTE + timedelta(minutes=25),
+        question_count=question_count,
+        seed_order=with_order,
+    )
+
+    if position is not None:
+        db.commit()
+        connection = db.connection().connection.dbapi_connection
+        cursor = connection.cursor()
+        cursor.execute(
+            "UPDATE assessment_attempts SET current_question_position = :position "
+            "WHERE id = :attempt_id",
+            {"position": position, "attempt_id": seeded.attempt.id},
+        )
+        connection.commit()
+        cursor.close()
+
+    return seeded
+
+
+def test_a_position_matching_an_order_row_resumes(db):
+    """A valid position with a matching row resumes with nothing changed."""
+
+    seeded = running_with_position(db, 2)
+    attempt_id = seeded.attempt.id
+    order_before = order_rows_for(db, attempt_id)
+
+    result = start(db, seeded.attempt, at=NOW + 3 * MINUTE)
+
+    assert result.outcome is StartupOutcome.RESUMED
+    stored = reload_attempt(db, attempt_id)
+    assert stored.current_question_position == 2
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert as_utc(stored.started_at) == NOW - 5 * MINUTE
+    assert as_utc(stored.deadline_at) == NOW - 5 * MINUTE + timedelta(minutes=25)
+    assert order_rows_for(db, attempt_id) == order_before
+
+
+@pytest.mark.parametrize("position", [0, -1, -3])
+def test_a_non_positive_position_is_rejected_without_modification(db, position):
+    """A corrupt cursor fails closed and is not reset, clamped, or repaired."""
+
+    seeded = running_with_position(db, position)
+    attempt_id = seeded.attempt.id
+
+    with pytest.raises(InconsistentCurrentPositionError):
+        start(db, seeded.attempt, at=NOW)
+
+    stored = reload_attempt(db, attempt_id)
+    assert stored.current_question_position == position
+    assert stored.status is AttemptStatus.IN_PROGRESS
+    assert as_utc(stored.started_at) == NOW - 5 * MINUTE
+    assert as_utc(stored.deadline_at) == NOW - 5 * MINUTE + timedelta(minutes=25)
+
+
+def test_a_position_beyond_the_last_order_row_is_rejected(db):
+    """Three persisted rows: position 5 has no question and refuses resume."""
+
+    seeded = running_with_position(db, 5)
+    attempt_id = seeded.attempt.id
+
+    assert len(order_rows_for(db, attempt_id)) == 3
+
+    with pytest.raises(InconsistentCurrentPositionError):
+        start(db, seeded.attempt, at=NOW)
+
+    stored = reload_attempt(db, attempt_id)
+    assert stored.current_question_position == 5
+
+
+def test_a_position_without_an_exact_order_row_is_rejected(db):
+    """A gap inside the apparent count is caught by the exact-row check.
+
+    Three questions produce three order rows and the cursor sits at position 3.
+    The row at position 3 is then removed while position 2 is rewritten to 4, so
+    the remaining rows are positions 1, 2 and 4: three rows, a count that looks
+    complete, and a cursor at 3 with no row behind it. A count-based check would
+    accept position 3; the exact ``(attempt_id, position)`` lookup refuses it.
+    """
+
+    seeded = running_with_position(db, 3)
+    attempt_id = seeded.attempt.id
+
+    # Move the last row out of position 3, leaving a gap at 3.
+    connection = db.connection().connection.dbapi_connection
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=OFF")
+    cursor.execute(
+        "UPDATE attempt_question_orders SET position = 4 "
+        "WHERE attempt_id = :attempt_id AND position = 3",
+        {"attempt_id": attempt_id},
+    )
+    connection.commit()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    connection.commit()
+    cursor.close()
+
+    remaining = order_rows_for(db, attempt_id)
+    assert [position for _, position in remaining] == [1, 2, 4]
+
+    with pytest.raises(InconsistentCurrentPositionError):
+        start(db, seeded.attempt, at=NOW)
+
+    stored = reload_attempt(db, attempt_id)
+    assert stored.current_question_position == 3
+    assert order_rows_for(db, attempt_id) == remaining
+
+
+def test_a_running_attempt_without_an_order_fails_closed(db):
+    """Position 1 with no order rows at all is not resumable."""
+
+    seeded = running_with_position(db, 1, with_order=False)
+
+    with pytest.raises(InconsistentCurrentPositionError):
+        start(db, seeded.attempt, at=NOW)
+
+    stored = reload_attempt(db, seeded.attempt.id)
+    assert stored.current_question_position == 1
+    assert order_rows_for(db, stored.id) == []
+
+
+def test_the_failed_resume_writes_nothing(db):
+    """The refusal path is read-only: no flush, no order, no timestamp movement."""
+
+    seeded = running_with_position(db, 4)
+    attempt_id = seeded.attempt.id
+    order_before = order_rows_for(db, attempt_id)
+    state_before = (
+        reload_attempt(db, attempt_id).status,
+        as_utc(reload_attempt(db, attempt_id).started_at),
+        as_utc(reload_attempt(db, attempt_id).deadline_at),
+        reload_attempt(db, attempt_id).current_question_position,
+    )
+
+    with pytest.raises(InconsistentCurrentPositionError):
+        start(db, seeded.attempt, at=NOW)
+
+    db.rollback()
+
+    stored = reload_attempt(db, attempt_id)
+    assert (
+        stored.status,
+        as_utc(stored.started_at),
+        as_utc(stored.deadline_at),
+        stored.current_question_position,
+    ) == state_before
+    assert order_rows_for(db, attempt_id) == order_before
+
+
+def test_a_valid_resume_leaves_the_caller_transaction_to_the_caller(db):
+    """The resume read commits nothing and rolls nothing back of its own."""
+
+    seeded = running_with_position(db, 2)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the service must not control the transaction")
+
+    db.commit = forbidden
+    db.rollback = forbidden
+
+    result = start(db, seeded.attempt, at=NOW)
+
+    assert result.outcome is StartupOutcome.RESUMED
 
 
 # __END__

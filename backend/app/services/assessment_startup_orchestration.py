@@ -99,6 +99,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
+from app.models.attempt_question_order import AttemptQuestionOrder
 from app.models.candidate_consent import CandidateConsent
 from app.models.exam import Exam, ExamStatus
 from app.models.exam_invitation import ExamInvitation
@@ -539,7 +540,7 @@ def start_assessment(
         )
 
     if outcome is StartupOutcome.RESUMED:
-        return _resumed(attempt)
+        return _resumed(db, attempt)
 
     if outcome is StartupOutcome.NOT_STARTABLE:
         logger.info(
@@ -658,7 +659,28 @@ def _activate(
     )
 
 
-def _resumed(attempt: AssessmentAttempt) -> StartupResult:
+def _position_has_a_persisted_question(db: Session, attempt: AssessmentAttempt) -> bool:
+    """True when the attempt's own order has a row at the stored position.
+
+    The position is only meaningful against the persisted order: it names a
+    question *in that order*. A position past the last row (or sitting in a
+    gap, if the rows were ever corrupted between the unique constraints) has no
+    question behind it, so the running row is inconsistent.
+
+    The exact ``(attempt_id, position)`` row is checked rather than a count,
+    because a count would not notice a gap. The read is scoped to this attempt
+    through the attempt's own foreign key, never to template or bank data.
+    """
+
+    return db.execute(
+        select(AttemptQuestionOrder.id).where(
+            AttemptQuestionOrder.attempt_id == attempt.id,
+            AttemptQuestionOrder.position == attempt.current_question_position,
+        )
+    ).first() is not None
+
+
+def _resumed(db: Session, attempt: AssessmentAttempt) -> StartupResult:
     """Return the existing clock unchanged for an already running attempt.
 
     Nothing is written. Re-entry never resets the remaining time (section 5.3),
@@ -668,6 +690,13 @@ def _resumed(attempt: AssessmentAttempt) -> StartupResult:
     A running attempt missing either timestamp is corrupt, not resumable. It
     fails closed rather than returning a ``Resumed`` result that claims a clock
     the row does not have.
+
+    The same rule applies to the current question position (Issue #126): it
+    must be present, positive, and backed by an exact row of the attempt's
+    persisted question order. A position with no question behind it cannot
+    deliver the candidate's current question, so the attempt fails closed
+    rather than being resumed into an invalid candidate state. Nothing is reset,
+    clamped, or repaired here.
     """
 
     if attempt.started_at is None or attempt.deadline_at is None:
@@ -682,6 +711,13 @@ def _resumed(attempt: AssessmentAttempt) -> StartupResult:
         raise InconsistentCurrentPositionError(
             f"Assessment attempt {attempt.id} is In Progress without a valid "
             f"current question position"
+        )
+
+    # The position must name a real question of the attempt's persisted order.
+    if not _position_has_a_persisted_question(db, attempt):
+        raise InconsistentCurrentPositionError(
+            f"Assessment attempt {attempt.id} has current question position "
+            f"{attempt.current_question_position} with no persisted question-order row"
         )
 
     logger.info("assessment_startup_resumed attempt_id=%s", attempt.id)
