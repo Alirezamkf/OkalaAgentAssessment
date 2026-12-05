@@ -23,7 +23,7 @@ type ParsedRoute = {
 function hrefForSnapshot(snapshot: AppRouteSnapshot): string {
   switch (snapshot.route) {
     case "login":
-      return "/portal/login";
+      return "/login";
     case "portal-home":
       return "/hr/dashboard";
     case "hr-management":
@@ -49,7 +49,7 @@ function parseRoute(
   const params = new URLSearchParams(search);
   const base = { ...current };
 
-  if (pathname === "/portal/login") {
+  if (pathname === "/login") {
     return { route: "login", snapshot: { ...base, route: "login" } };
   }
   if (pathname === "/hr/dashboard") {
@@ -126,7 +126,7 @@ function landingForRole(role: string): string {
 
 function deniedPath(pathname: string, route: PortalRoute, role: string | null): string | null {
   if (!pathname.startsWith("/hr/") && !pathname.startsWith("/developer/")) return null;
-  if (!role || route === "login") return "/portal/login";
+  if (!role || route === "login") return "/login";
 
   if (pathname.startsWith("/developer/")) {
     return role === "TechnicalOps" ? null : landingForRole(role);
