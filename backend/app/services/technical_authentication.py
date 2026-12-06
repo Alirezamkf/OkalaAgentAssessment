@@ -1,4 +1,4 @@
-"""Technical Team authentication and administrative provisioning (Issue #250).
+﻿"""Technical Team authentication and administrative provisioning (Issue #250).
 
 Credentials are checked against the separate ``technical_users`` store. A
 username that also exists in ``users`` is a collision: it is resolved
@@ -23,7 +23,7 @@ from app.schemas.staff_auth import (
     StaffLoginRequest,
     TechnicalSupportStaffIdentity,
 )
-from app.services.hr_session import HRAuthenticationError
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.staff_username import (
     StaffUsernameConflictError,
     reserve_staff_username,

@@ -1,4 +1,4 @@
-"""Focused Technical Team session tests (Issue #250)."""
+﻿"""Focused Technical Team session tests (Issue #250)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -50,10 +50,10 @@ def db():
             "revoked_at DATETIME)"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -136,15 +136,15 @@ def test_revoked_token_is_rejected(db: Session) -> None:
         validate_session(db, issued.raw_token)
 
 
-def test_hr_session_token_cannot_resolve_as_technical(db: Session) -> None:
-    """A token whose digest exists only in hr_sessions must not authenticate."""
+def test_user_session_token_cannot_resolve_as_technical(db: Session) -> None:
+    """A token whose digest exists only in user_sessions must not authenticate."""
 
     hr_token = "an-hr-only-opaque-token"
     now = datetime.now(timezone.utc)
     db.execute(
         text(
-            "INSERT INTO hr_sessions "
-            "(token_digest, hr_user_id, issued_at, expires_at, revoked_at) "
+            "INSERT INTO user_sessions "
+            "(token_digest, user_id, issued_at, expires_at, revoked_at) "
             "VALUES (:digest, 1, :now, :later, NULL)"
         ),
         {

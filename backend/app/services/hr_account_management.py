@@ -1,4 +1,4 @@
-"""HR account creation and HRAdmin grant/revoke (Issue #245).
+﻿"""HR account creation and HRAdmin grant/revoke (Issue #245).
 
 Authorization is decided only from the authenticated identity and its persisted
 role, never from the request. The approved matrix is:
@@ -30,7 +30,7 @@ from app.services.hr_role_resolution import (
     assign_hr_role,
     resolve_hr_role_for_user,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 from app.services.staff_username import (
     StaffUsernameConflictError,
     reserve_staff_username,

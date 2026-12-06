@@ -1,4 +1,4 @@
-"""Shared staff login orchestration for HR and Technical Support (Issue #83).
+﻿"""Shared staff login orchestration for HR and Technical Support (Issue #83).
 
 This service resolves which local account store owns a submitted username from
 trusted database state, then delegates credential verification and session
@@ -27,7 +27,7 @@ from app.services.hr_role_resolution import (
     HRRoleResolutionError,
     resolve_hr_role_for_user,
 )
-from app.services.hr_session import HRAuthenticationError
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.technical_authentication import authenticate_technical
 
 

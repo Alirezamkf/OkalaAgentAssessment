@@ -1,4 +1,4 @@
-"""Configure the Alembic environment for database migrations.
+﻿"""Configure the Alembic environment for database migrations.
 
 Alembic manages schema changes as versioned migrations. This file obtains the
 URL from the application settings and exposes the shared model metadata for
@@ -27,7 +27,7 @@ from app.models import (  # noqa: F401 - Register model tables in metadata
     ExamTemplateQuestion,
     ExamTemplateQuestionOption,
     HRUser,
-    HRSession,
+    UserSession,
     RecordingMetadata,
     StaffUsernameReservation,
     TechnicalSession,

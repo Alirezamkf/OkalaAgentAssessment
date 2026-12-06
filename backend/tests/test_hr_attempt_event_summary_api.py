@@ -1,4 +1,4 @@
-"""API tests for the Issue #37 HR attempt event summary endpoint.
+﻿"""API tests for the Issue #37 HR attempt event summary endpoint.
 
 The endpoint is exercised through a real ``TestClient`` over the production
 router, with only the database session and the Agent Service client replaced by
@@ -47,7 +47,7 @@ from app.integrations.agents.contracts import (  # noqa: E402
 )
 from app.models.hr_user import HRUser  # noqa: E402
 from app.models.technical_user import TechnicalUser  # noqa: E402
-from app.services.hr_session import issue_session  # noqa: E402
+from app.services.user_session import issue_session  # noqa: E402
 from app.services.technical_session import (  # noqa: E402
     issue_session as issue_technical_session,
 )
@@ -342,7 +342,7 @@ def test_missing_or_malformed_credentials_are_401(db, client_factory, headers):
 def test_revoked_session_is_401(db, client_factory):
     token = hr_token(db)
     attempt_id = seed_two_events(db)
-    db.execute(text("UPDATE hr_sessions SET revoked_at = '2026-11-30 09:00:00'"))
+    db.execute(text("UPDATE user_sessions SET revoked_at = '2026-11-30 09:00:00'"))
     db.commit()
     client = client_factory(_ForbiddenClient())
 
@@ -354,7 +354,7 @@ def test_revoked_session_is_401(db, client_factory):
 def test_expired_session_is_401(db, client_factory):
     token = hr_token(db)
     attempt_id = seed_two_events(db)
-    db.execute(text("UPDATE hr_sessions SET expires_at = '2020-01-01 00:00:00'"))
+    db.execute(text("UPDATE user_sessions SET expires_at = '2020-01-01 00:00:00'"))
     db.commit()
     client = client_factory(_ForbiddenClient())
 

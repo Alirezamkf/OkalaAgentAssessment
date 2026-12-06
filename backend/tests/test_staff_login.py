@@ -1,4 +1,4 @@
-"""Focused shared staff login tests (Issue #83).
+﻿"""Focused shared staff login tests (Issue #83).
 
 These exercise the real application route with an isolated SQLite database and
 the existing #82/#250 services. They cover identity resolution, collisions,
@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password
 from app.database.connection import get_db
 from app.main import app
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.models.technical_session import TechnicalSession
@@ -51,9 +51,9 @@ def db():
             "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
+            "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
         connection.exec_driver_sql(
@@ -137,7 +137,7 @@ def payload(
 
 def session_counts(db: Session) -> tuple[int, int]:
     return (
-        len(list(db.scalars(select(HRSession)))),
+        len(list(db.scalars(select(UserSession)))),
         len(list(db.scalars(select(TechnicalSession)))),
     )
 
@@ -424,4 +424,4 @@ def test_service_delegates_to_existing_services(client, db) -> None:
     response = authenticate_staff(db, StaffLoginRequest(**payload()))
 
     assert response.identity.hr_role is HRRole.HR_MANAGEMENT
-    assert db.scalar(text("SELECT COUNT(*) FROM hr_sessions")) == 1
+    assert db.scalar(text("SELECT COUNT(*) FROM user_sessions")) == 1

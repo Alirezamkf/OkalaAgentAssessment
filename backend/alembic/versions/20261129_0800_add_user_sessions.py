@@ -1,12 +1,11 @@
-"""Add persistent opaque HR login sessions (Issue #82).
+"""Add persistent opaque user login sessions.
 
 Revision ID: 20261129_0800
 Revises: 20261120_0710
 Create Date: 2026-11-29 08:00:00
 
-Sessions store only the SHA-256 digest of an opaque bearer token. This table is
-independent of the users account table and of candidate invitation
-tokens. No existing data is altered.
+Sessions store only the SHA-256 digest of an opaque bearer token and reference
+the general users table. No existing data is altered.
 """
 
 from alembic import op
@@ -21,28 +20,28 @@ depends_on = None
 
 def upgrade() -> None:
     op.create_table(
-        "hr_sessions",
+        "user_sessions",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
         sa.Column("token_digest", sa.String(length=64), nullable=False),
-        sa.Column("hr_user_id", sa.BigInteger(), nullable=False),
+        sa.Column("user_id", sa.BigInteger(), nullable=False),
         sa.Column("issued_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
-            ["hr_user_id"],
+            ["user_id"],
             ["users.id"],
-            name="fk_hr_sessions_hr_user_id_users",
+            name="fk_user_sessions_user_id_users",
             ondelete="CASCADE",
         ),
         sa.UniqueConstraint(
-            "token_digest", name="uq_hr_sessions_token_digest"
+            "token_digest", name="uq_user_sessions_token_digest"
         ),
     )
     op.create_index(
-        "ix_hr_sessions_hr_user_id", "hr_sessions", ["hr_user_id"], unique=False
+        "ix_user_sessions_user_id", "user_sessions", ["user_id"], unique=False
     )
 
 
 def downgrade() -> None:
-    op.drop_index("ix_hr_sessions_hr_user_id", table_name="hr_sessions")
-    op.drop_table("hr_sessions")
+    op.drop_index("ix_user_sessions_user_id", table_name="user_sessions")
+    op.drop_table("user_sessions")

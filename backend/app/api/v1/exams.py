@@ -1,4 +1,4 @@
-"""Exam configuration, lifecycle, and candidate-invitation endpoints.
+﻿"""Exam configuration, lifecycle, and candidate-invitation endpoints.
 
 This module exposes exam creation, exam configuration updates, exam publication,
 and candidate registration to HR. Every handler is deliberately thin: it
@@ -106,7 +106,7 @@ from app.services.exam_update import (
     ExamUpdateWindowError,
     update_exam,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 from app.services.invitation_token import InvitationTokenUnavailableError
 
 router = APIRouter(prefix="/api/v1", tags=["exams"])

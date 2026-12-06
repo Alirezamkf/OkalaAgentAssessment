@@ -1,4 +1,4 @@
-"""API tests for the Issue #71 template question creation endpoint.
+﻿"""API tests for the Issue #71 template question creation endpoint.
 
 These tests drive the real FastAPI application through ``TestClient`` over an
 in-memory SQLite database, following the established API test pattern: the schema
@@ -49,7 +49,7 @@ from app.services.exam_template_question_creation import (  # noqa: E402
     ExamTemplateQuestionPositionConflictError,
     ExamTemplateQuestionValidationError,
 )
-from app.services.hr_session import issue_session  # noqa: E402
+from app.services.user_session import issue_session  # noqa: E402
 from app.services.technical_session import (  # noqa: E402
     issue_session as issue_technical_session,
 )
@@ -63,9 +63,9 @@ DDL = [
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
     "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE hr_sessions ("
+    "CREATE TABLE user_sessions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
+    "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
     "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
     "CREATE TABLE technical_users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "

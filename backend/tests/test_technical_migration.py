@@ -1,4 +1,4 @@
-"""Verify the Technical Team migration on an isolated SQLite database (#250)."""
+﻿"""Verify the Technical Team migration on an isolated SQLite database (#250)."""
 
 import importlib.util
 from pathlib import Path
@@ -32,10 +32,10 @@ def migration_db(tmp_path):
             "role VARCHAR(32), profile_image_reference VARCHAR(500))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -117,7 +117,7 @@ def test_upgrade_creates_only_technical_tables(migration_db):
         "profile_image_reference",
     ]
     assert "hr_user_roles" not in inspector.get_table_names()
-    assert "hr_sessions" in inspector.get_table_names()
+    assert "user_sessions" in inspector.get_table_names()
 
 
 def test_downgrade_removes_only_technical_tables(migration_db):
@@ -132,7 +132,7 @@ def test_downgrade_removes_only_technical_tables(migration_db):
     assert "technical_sessions" not in inspector.get_table_names()
     assert "users" in inspector.get_table_names()
     assert "hr_user_roles" not in inspector.get_table_names()
-    assert "hr_sessions" in inspector.get_table_names()
+    assert "user_sessions" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(
             text("SELECT username FROM users")

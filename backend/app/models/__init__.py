@@ -1,4 +1,4 @@
-"""Backend ORM models and their registration in the shared metadata."""
+﻿"""Backend ORM models and their registration in the shared metadata."""
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus, HRDecision
 from app.models.assessment_retention_processing import AssessmentRetentionProcessing, RetentionProcessingStatus
@@ -16,7 +16,7 @@ from app.models.exam_template import ExamTemplate
 from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.exam_template_question_option import ExamTemplateQuestionOption
 from app.domain.hr_roles import HRRole
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.models.recording_metadata import RecordingMetadata
 from app.models.staff_username_reservation import StaffUsernameReservation
@@ -43,7 +43,7 @@ __all__ = [
     "ExamQuestionOption",
     "HRUser",
     "HRRole",
-    "HRSession",
+    "UserSession",
     "ExamTemplate",
     "ExamTemplateQuestion",
     "ExamTemplateQuestionOption",

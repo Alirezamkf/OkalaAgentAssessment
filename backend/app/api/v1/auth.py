@@ -1,11 +1,11 @@
-"""Shared staff login endpoint for HR and Technical Support (Issue #83)."""
+﻿"""Shared staff login endpoint for HR and Technical Support (Issue #83)."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.schemas.staff_auth import StaffAuthenticationResponse, StaffLoginRequest
-from app.services.hr_session import HRAuthenticationError
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.staff_login import authenticate_staff
 
 

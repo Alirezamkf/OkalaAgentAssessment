@@ -1,4 +1,4 @@
-"""Issue, validate, and revoke opaque HR login sessions (Issue #82).
+﻿"""Issue, validate, and revoke opaque HR login sessions (Issue #82).
 
 The raw token is returned only to the caller that issues it. The database holds
 only its SHA-256 digest. Validation fails closed for every unusable session and
@@ -14,13 +14,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import (
-    load_hr_session_lifetime_seconds,
-)
+from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.hr_role_resolution import (
     HRRoleResolutionError,
     resolve_hr_role_for_user,
@@ -33,19 +32,12 @@ MAX_TOKEN_LENGTH = 512
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-class HRAuthenticationError(Exception):
-    """Generic authentication failure with a fixed, non-revealing message."""
-
-    def __init__(self) -> None:
-        super().__init__("Invalid authentication credentials")
-
-
 @dataclass(frozen=True)
 class IssuedSession:
     """Raw token for the response plus the persisted session record."""
 
     raw_token: str
-    session: HRSession
+    session: UserSession
 
 
 @dataclass(frozen=True)
@@ -54,7 +46,7 @@ class AuthenticatedHR:
 
     hr_user: HRUser
     role: HRRole
-    session: HRSession
+    session: UserSession
 
 
 def _utc_now() -> datetime:
@@ -81,7 +73,7 @@ def is_well_formed_token(token: object) -> bool:
 
 def issue_session(
     db: Session,
-    hr_user_id: int,
+    user_id: int,
     *,
     lifetime_seconds: int | None = None,
 ) -> IssuedSession:
@@ -101,9 +93,9 @@ def issue_session(
 
     raw_token = generate_session_token()
     issued_at = _utc_now()
-    session = HRSession(
+    session = UserSession(
         token_digest=token_digest(raw_token),
-        hr_user_id=hr_user_id,
+        user_id=user_id,
         issued_at=issued_at,
         expires_at=issued_at + timedelta(seconds=lifetime),
         revoked_at=None,
@@ -120,7 +112,7 @@ def validate_session(db: Session, token: object) -> AuthenticatedHR:
         raise HRAuthenticationError()
 
     digest = token_digest(token)
-    session = db.scalar(select(HRSession).where(HRSession.token_digest == digest))
+    session = db.scalar(select(UserSession).where(UserSession.token_digest == digest))
     if session is None or not hmac.compare_digest(session.token_digest, digest):
         raise HRAuthenticationError()
 
@@ -133,7 +125,7 @@ def validate_session(db: Session, token: object) -> AuthenticatedHR:
     if expires_at <= now:
         raise HRAuthenticationError()
 
-    hr_user = db.get(HRUser, session.hr_user_id)
+    hr_user = db.get(HRUser, session.user_id)
     if hr_user is None:
         raise HRAuthenticationError()
 
@@ -154,9 +146,11 @@ def revoke_session(db: Session, token: object) -> None:
     if not is_well_formed_token(token):
         return
     digest = token_digest(token)
-    session = db.scalar(select(HRSession).where(HRSession.token_digest == digest))
+    session = db.scalar(select(UserSession).where(UserSession.token_digest == digest))
     if session is None or not hmac.compare_digest(session.token_digest, digest):
         return
     if session.revoked_at is None:
         session.revoked_at = _utc_now()
         db.flush()
+
+

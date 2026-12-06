@@ -1,4 +1,4 @@
-"""Focused HR account management and authorization tests (Issue #245).
+﻿"""Focused HR account management and authorization tests (Issue #245).
 
 These exercise the real API routes with an isolated SQLite database and the
 existing #82 session services. Role and target identity always come from
@@ -16,12 +16,12 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password, verify_password
 from app.database.connection import get_db
 from app.main import app
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.models.staff_username_reservation import StaffUsernameReservation
 from app.models.technical_user import TechnicalUser
-from app.services.hr_session import issue_session
+from app.services.user_session import issue_session
 
 PASSWORD = "a-very-strong-password"
 
@@ -49,9 +49,9 @@ def db():
             "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
+            "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
         connection.exec_driver_sql(
@@ -107,7 +107,7 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
             username=username,
             normalized_username=username.casefold(),
             owner="HR",
-            hr_user_id=user.id,
+            user_id=user.id,
         )
     )
     db.commit()

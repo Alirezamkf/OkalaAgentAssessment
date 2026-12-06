@@ -1,4 +1,4 @@
-"""Delete one question from a reusable ExamTemplate (Issue #73).
+﻿"""Delete one question from a reusable ExamTemplate (Issue #73).
 
 A template question and its options are template-owned content. An actual Exam
 holds independent ``ExamQuestion``/``ExamQuestionOption`` copies that have no
@@ -61,7 +61,7 @@ from app.services.exam_template_question_creation import (
 from app.services.exam_template_question_update import (
     ExamTemplateQuestionNotFoundError,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 logger = logging.getLogger(__name__)
 

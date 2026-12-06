@@ -17,6 +17,15 @@ erDiagram
         VARCHAR500 profile_image_reference "NULL"
     }
 
+    USER_SESSIONS {
+        BIGINT id PK "NOT NULL"
+        VARCHAR64 token_digest UK "NOT NULL; SHA-256 digest only"
+        BIGINT user_id FK "NOT NULL; ON DELETE CASCADE"
+        TIMESTAMPTZ issued_at "NOT NULL"
+        TIMESTAMPTZ expires_at "NOT NULL"
+        TIMESTAMPTZ revoked_at "NULL"
+    }
+
     EXAM_TEMPLATES {
         BIGINT id PK "NOT NULL"
         VARCHAR200 name "NOT NULL"
@@ -184,6 +193,7 @@ erDiagram
     USERS ||--o{ EXAM_TEMPLATES : creates
     USERS ||--o{ EXAMS : creates
     USERS o|--o{ ASSESSMENT_ATTEMPTS : decides
+    USERS ||--o{ USER_SESSIONS : has_sessions
 
     EXAM_TEMPLATES ||--o{ EXAM_TEMPLATE_QUESTIONS : contains
     EXAM_TEMPLATE_QUESTIONS ||--o{ EXAM_TEMPLATE_QUESTION_OPTIONS : provides
@@ -363,7 +373,7 @@ The baseline migration `20261120_0710` creates `users.role` with its allowed-val
 
 ## E2. HR Login Sessions (Issue #82)
 
-HR authentication issues opaque, cryptographically random bearer tokens. Only the SHA-256 digest is stored in `hr_sessions.token_digest` (unique); the raw token is returned once in the #81 login response and is never persisted or logged. Each session references `users.id`, records timezone-aware `issued_at` and `expires_at`, and supports revocation through nullable `revoked_at`. Validation resolves the authoritative role through the #249 resolver and fails closed for missing, malformed, unknown, expired, revoked, or role-less sessions. Session lifetime is configured by `HR_SESSION_LIFETIME_SECONDS` (positive integer, default 900). `users.role` is the authoritative role source. Migration revision `20261129_0800` follows `20261120_0710`, creates only `hr_sessions` with its unique digest constraint and user index, and downgrade drops only that table.
+HR authentication issues opaque, cryptographically random bearer tokens. Only the SHA-256 digest is stored in `user_sessions.token_digest` (unique); the raw token is returned once in the #81 login response and is never persisted or logged. Each session references `users.id` through `user_id`, records timezone-aware `issued_at` and `expires_at`, and supports revocation through nullable `revoked_at`. Validation resolves the authoritative role through the #249 resolver and fails closed for missing, malformed, unknown, expired, revoked, or role-less sessions. The table is generic and is currently used by HR accounts only. Session lifetime retains the existing `HR_SESSION_LIFETIME_SECONDS` setting (positive integer, default 900). `users.role` is the authoritative role source. Migration revision `20261129_0800` follows `20261120_0710`, creates only `user_sessions` with its unique digest constraint, user index, and cascading FK to `users.id`; downgrade drops only that table.
 
 ## E3. Technical Team Accounts and Sessions (Issue #250)
 
@@ -379,14 +389,14 @@ RETURNING id;
 
 -- Use the returned id as :technical_user_id in the same transaction.
 INSERT INTO staff_username_reservations
-    (username, normalized_username, owner, hr_user_id, technical_user_id)
+    (username, normalized_username, owner, user_id, technical_user_id)
 VALUES
     (:username, :normalized_username, 'TECHNICAL_SUPPORT', NULL, :technical_user_id);
 
 COMMIT;
 ```
 
-Both inserts must share one transaction so a failed reservation never leaves an unreserved Technical account. The shared reservation registry is the cross-store authority; the provisioning service enforces the same rule through the shared mechanism (E5). Technical Team sessions use `technical_sessions`, which mirrors the Issue #82 mechanism: an opaque token is generated server-side, only its SHA-256 digest is stored (unique), and validation uses a constant-time comparison and fails closed for missing, malformed, unknown, expired, or revoked sessions. A token from `hr_sessions` cannot resolve to a Technical identity and a token from `technical_sessions` cannot resolve to an HR identity. Migration revision `20261129_0900` follows `20261129_0800`, creates only `technical_users` and `technical_sessions`, and does not alter `users` or `hr_sessions`; downgrade drops only those two tables.
+Both inserts must share one transaction so a failed reservation never leaves an unreserved Technical account. The shared reservation registry is the cross-store authority; the provisioning service enforces the same rule through the shared mechanism (E5). Technical Team sessions use `technical_sessions`, which mirrors the Issue #82 mechanism: an opaque token is generated server-side, only its SHA-256 digest is stored (unique), and validation uses a constant-time comparison and fails closed for missing, malformed, unknown, expired, or revoked sessions. A token from `user_sessions` cannot resolve to a Technical identity and a token from `technical_sessions` cannot resolve to an HR identity. Migration revision `20261129_0900` follows `20261129_0800`, creates only `technical_users` and `technical_sessions`, and does not alter `users` or `user_sessions`; downgrade drops only those two tables.
 
 ## E4. Shared Staff Login Endpoint (Issue #83)
 
@@ -400,7 +410,7 @@ All three approved HR roles (`HR`, `HRAdmin`, `HRManagement`) keep the same asse
 
 The HR management API surface is limited to `POST /api/v1/hr/accounts`, `POST /api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin`, and `POST /api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin`. Requests carry only account fields or a target id; no client-supplied identity, account source, or arbitrary role is accepted. Passwords are hashed with the existing Argon2id implementation; plaintext passwords and hashes are never logged. Account creation stores its role in `users.role` in the same transaction, and grant/revoke updates that column atomically. Failures return fixed 401/403/404/409/422 responses without database details, and repeated grants/revokes are safe.
 
-`staff_username_reservations` enforces one global username namespace across HR and Technical Support. It stores `username`, `normalized_username` (unique), `owner` (`HR` or `TECHNICAL_SUPPORT`), and the owning account id; the database unique constraint on `normalized_username` closes the cross-store race that two application-level existence checks cannot. Both `create_hr_account` and `provision_technical_user` reserve the username and create the account in the same transaction, so a failed insert releases the reservation on rollback. Migration revision `20261130_1000` follows `20261129_0900`, backfills reservations from both account tables, and fails safely if the same normalized username already exists in both stores; it never picks an owner or deletes an account. Downgrade drops only the reservation table. `hr_sessions`, `technical_users`, and `technical_sessions` retain their existing structure.
+`staff_username_reservations` enforces one global username namespace across HR and Technical Support. It stores `username`, `normalized_username` (unique), `owner` (`HR` or `TECHNICAL_SUPPORT`), and the owning account id; the database unique constraint on `normalized_username` closes the cross-store race that two application-level existence checks cannot. Both `create_hr_account` and `provision_technical_user` reserve the username and create the account in the same transaction, so a failed insert releases the reservation on rollback. Migration revision `20261130_1000` follows `20261129_0900`, backfills reservations from both account tables, and fails safely if the same normalized username already exists in both stores; it never picks an owner or deletes an account. Downgrade drops only the reservation table. `user_sessions` now replaces the HR-specific session table; `technical_users` and `technical_sessions` retain their existing structure and behavior.
 
 ## F. Design Notes
 

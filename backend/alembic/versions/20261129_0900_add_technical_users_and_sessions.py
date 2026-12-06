@@ -1,11 +1,11 @@
-"""Add Technical Team accounts and sessions (Issue #250).
+﻿"""Add Technical Team accounts and sessions (Issue #250).
 
 Revision ID: 20261129_0900
 Revises: 20261129_0800
 Create Date: 2026-11-29 09:00:00
 
 Technical Team accounts are separate from HR accounts: this migration creates
-their own tables and does not alter users or hr_sessions.
+their own tables and does not alter users or user_sessions.
 No accounts or credentials are inserted here; initial accounts are created by
 the documented administrative provisioning procedure.
 """

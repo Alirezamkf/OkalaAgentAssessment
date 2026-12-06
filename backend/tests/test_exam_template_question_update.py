@@ -1,4 +1,4 @@
-"""Service tests for the Issue #70 template question update.
+﻿"""Service tests for the Issue #70 template question update.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
 the established exam-service test pattern: the schema is created from explicit
@@ -62,7 +62,7 @@ from app.services.exam_template_question_update import (  # noqa: E402
     _is_question_position_violation,
     update_template_question,
 )
-from app.services.hr_session import AuthenticatedHR  # noqa: E402
+from app.services.user_session import AuthenticatedHR  # noqa: E402
 
 DDL = [
     "CREATE TABLE users ("
@@ -171,10 +171,10 @@ def db():
 
 
 def make_hr(
-    db: Session, username: str, role: HRRole, *, hr_user_id: int | None = None
+    db: Session, username: str, role: HRRole, *, user_id: int | None = None
 ) -> HRUser:
     user = HRUser(
-        id=hr_user_id,
+        id=user_id,
         username=username,
         password_hash="hash",
         first_name="Sara",

@@ -1,4 +1,4 @@
-"""ExamTemplate question creation, update, and deletion endpoints.
+﻿"""ExamTemplate question creation, update, and deletion endpoints.
 
 This module exposes creation (Issue #71), partial update (Issue #72), and
 deletion (Issue #74) of a question inside one reusable ``ExamTemplate`` to
@@ -112,7 +112,7 @@ from app.services.exam_template_question_update import (
     ExamTemplateQuestionOptionPositionConflictError,
     update_template_question,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1", tags=["exam-templates"])
 

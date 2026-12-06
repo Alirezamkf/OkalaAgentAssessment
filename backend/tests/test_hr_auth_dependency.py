@@ -1,4 +1,4 @@
-"""Focused authenticated-HR dependency tests (Issue #82)."""
+﻿"""Focused authenticated-HR dependency tests (Issue #82)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -16,7 +16,7 @@ from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.services.hr_authentication import authenticate_hr
 from app.schemas.staff_auth import StaffLoginContext, StaffLoginRequest
-from app.services.hr_session import issue_session
+from app.services.user_session import issue_session
 
 
 PASSWORD = "a-very-strong-password"
@@ -45,10 +45,10 @@ def db():
             "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )

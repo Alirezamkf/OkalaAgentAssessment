@@ -1,4 +1,4 @@
-"""Migration tests for global staff username reservations (Issue #245)."""
+﻿"""Migration tests for global staff username reservations (Issue #245)."""
 
 import os
 from pathlib import Path
@@ -211,7 +211,7 @@ def test_postgres_sequence_advances_after_populated_backfill():
         for table in (
             "technical_sessions",
             "technical_users",
-            "hr_sessions",
+            "user_sessions",
             "users",
         ):
             connection.execute(text(f"DELETE FROM {table}"))

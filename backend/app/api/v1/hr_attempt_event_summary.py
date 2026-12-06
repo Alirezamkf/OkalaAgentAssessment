@@ -1,4 +1,4 @@
-"""HR attempt event summary endpoint (Issue #37).
+﻿"""HR attempt event summary endpoint (Issue #37).
 
 Exposes the AI-FR-01 summary of one attempt's recorded events to an
 authenticated HR actor. The handler is thin: authentication, attempt existence,
@@ -57,7 +57,7 @@ from app.services.attempt_event_provider import (
     UnknownAttemptEventTypeError,
 )
 from app.services.attempt_event_summary import summarize_attempt_events
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1/hr", tags=["hr-attempt-event-summary"])
 

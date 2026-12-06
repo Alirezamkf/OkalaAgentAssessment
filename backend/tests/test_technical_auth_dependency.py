@@ -1,4 +1,4 @@
-"""Focused Technical Team API authorization tests (Issue #250)."""
+﻿"""Focused Technical Team API authorization tests (Issue #250)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -16,7 +16,7 @@ from app.database.connection import get_db
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.models.technical_user import TechnicalUser
-from app.services.hr_session import issue_session as issue_hr_session
+from app.services.user_session import issue_session as issue_user_session
 from app.services.technical_session import issue_session as issue_technical_session
 
 
@@ -46,10 +46,10 @@ def db():
             "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -130,7 +130,7 @@ def technical_header(db: Session, user: TechnicalUser) -> dict[str, str]:
 
 
 def hr_header(db: Session, user: HRUser) -> dict[str, str]:
-    issued = issue_hr_session(db, user.id)
+    issued = issue_user_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 

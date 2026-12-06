@@ -1,4 +1,4 @@
-"""Focused Technical Team authentication tests (Issue #250)."""
+﻿"""Focused Technical Team authentication tests (Issue #250)."""
 
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -9,7 +9,7 @@ from app.core.password import hash_password
 from app.models.hr_user import HRUser
 from app.models.technical_user import TechnicalUser
 from app.schemas.staff_auth import StaffLoginContext, StaffLoginRequest
-from app.services.hr_session import HRAuthenticationError
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.technical_authentication import (
     TechnicalUsernameConflictError,
     TechnicalUsernameTakenError,

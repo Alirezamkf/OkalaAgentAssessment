@@ -1,4 +1,4 @@
-"""Service tests for the Issue #73 template question deletion.
+﻿"""Service tests for the Issue #73 template question deletion.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
 the established exam-service test pattern: the schema is created from explicit
@@ -54,7 +54,7 @@ from app.services.exam_template_question_deletion import (  # noqa: E402
 from app.services.exam_template_question_update import (  # noqa: E402
     ExamTemplateQuestionNotFoundError,
 )
-from app.services.hr_session import AuthenticatedHR  # noqa: E402
+from app.services.user_session import AuthenticatedHR  # noqa: E402
 
 DDL = [
     "CREATE TABLE users ("
@@ -163,10 +163,10 @@ def db():
 
 
 def make_hr(
-    db: Session, username: str, role: HRRole, *, hr_user_id: int | None = None
+    db: Session, username: str, role: HRRole, *, user_id: int | None = None
 ) -> HRUser:
     user = HRUser(
-        id=hr_user_id,
+        id=user_id,
         username=username,
         password_hash="hash",
         first_name="Sara",
@@ -998,5 +998,3 @@ def test_the_deleted_position_becomes_reusable(db):
 
     assert created.position == 1
     assert question_count(db) == 1
-
-

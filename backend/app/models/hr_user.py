@@ -1,4 +1,4 @@
-"""Human resources user model and the information needed to identify the user."""
+﻿"""Human resources user model and the information needed to identify the user."""
 
 from typing import TYPE_CHECKING
 
@@ -9,6 +9,7 @@ from app.database.base import Base
 
 if TYPE_CHECKING:
     from app.models.assessment_attempt import AssessmentAttempt
+    from app.models.user_session import UserSession
 
 
 class HRUser(Base):
@@ -47,4 +48,7 @@ class HRUser(Base):
     hr_decided_attempts: Mapped[list["AssessmentAttempt"]] = relationship(
         back_populates="hr_decided_by",
         foreign_keys="AssessmentAttempt.hr_decided_by_id",
+    )
+    sessions: Mapped[list["UserSession"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
     )
