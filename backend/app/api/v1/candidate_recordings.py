@@ -8,6 +8,7 @@ assessment attempt; Issue #120 remains the sole owner of assessment startup.
 from datetime import timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
