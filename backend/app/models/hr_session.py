@@ -2,7 +2,7 @@
 
 Only the SHA-256 digest of a session token is stored; the raw token is returned
 to the caller once and is never persisted. Sessions are independent of the
-seven-column ``users`` table and of candidate invitation tokens.
+``users`` account table and of candidate invitation tokens.
 """
 
 from datetime import datetime

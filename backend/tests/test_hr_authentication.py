@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.password import hash_password
 from app.models.hr_session import HRSession
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
+from app.domain.hr_roles import HRRole
 from app.schemas.staff_auth import (
     HRStaffIdentity,
     StaffAuthenticationResponse,
@@ -33,12 +33,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE hr_sessions ("
@@ -68,7 +63,7 @@ def make_hr(db, user_id=1, username="hr.user", password=PASSWORD, role=HRRole.HR
     db.add(user)
     db.flush()
     if role is not None:
-        db.add(HRUserRole(hr_user_id=user.id, role=role))
+        user.role = role.value
         db.flush()
     return user
 
@@ -147,17 +142,12 @@ def test_unsupported_stored_hash_fails_closed(db, stored_hash):
 def test_missing_or_invalid_role_fails_closed(db, role):
     user = make_hr(db, role=None)
     if role is HRRole:
-        db.execute(text("DROP TABLE hr_user_roles"))
+        db.execute(text("PRAGMA ignore_check_constraints = ON"))
         db.execute(
-            text(
-                "CREATE TABLE hr_user_roles ("
-                "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL)"
-            )
-        )
-        db.execute(
-            text("INSERT INTO hr_user_roles (hr_user_id, role) VALUES (:id, 'Bogus')"),
+            text("UPDATE users SET role = 'Bogus' WHERE id = :id"),
             {"id": user.id},
         )
+        db.execute(text("PRAGMA ignore_check_constraints = OFF"))
         db.flush()
     with pytest.raises(HRAuthenticationError):
         authenticate_hr(db, login())

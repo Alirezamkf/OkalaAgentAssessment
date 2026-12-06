@@ -29,11 +29,7 @@ def migration_db(tmp_path):
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL)"
+            "role VARCHAR(32), profile_image_reference VARCHAR(500))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE hr_sessions ("
@@ -109,7 +105,7 @@ def test_upgrade_creates_only_technical_tables(migration_db):
     uniques = inspector.get_unique_constraints("technical_sessions")
     assert any(u["column_names"] == ["token_digest"] for u in uniques)
 
-    # Existing HR structures are untouched, including the seven-column table.
+    # Existing HR structures are untouched, including users.role.
     assert [c["name"] for c in inspector.get_columns("users")] == [
         "id",
         "username",
@@ -117,9 +113,10 @@ def test_upgrade_creates_only_technical_tables(migration_db):
         "first_name",
         "last_name",
         "position",
+        "role",
         "profile_image_reference",
     ]
-    assert "hr_user_roles" in inspector.get_table_names()
+    assert "hr_user_roles" not in inspector.get_table_names()
     assert "hr_sessions" in inspector.get_table_names()
 
 
@@ -134,7 +131,7 @@ def test_downgrade_removes_only_technical_tables(migration_db):
     assert "technical_users" not in inspector.get_table_names()
     assert "technical_sessions" not in inspector.get_table_names()
     assert "users" in inspector.get_table_names()
-    assert "hr_user_roles" in inspector.get_table_names()
+    assert "hr_user_roles" not in inspector.get_table_names()
     assert "hr_sessions" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(

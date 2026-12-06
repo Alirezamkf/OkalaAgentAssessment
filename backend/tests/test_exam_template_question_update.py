@@ -43,7 +43,6 @@ from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.hr_user_role import HRUserRole  # noqa: E402
 from app.schemas.exam_template_question_update import (  # noqa: E402
     ExamTemplateQuestionUpdate,
     TemplateQuestionOptionUpdate,
@@ -70,10 +69,7 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500))",
-    "CREATE TABLE hr_user_roles ("
-    "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-    "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))",
+    "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
     "CREATE TABLE exam_templates ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL, "
@@ -187,7 +183,7 @@ def make_hr(
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.commit()
     return user
 

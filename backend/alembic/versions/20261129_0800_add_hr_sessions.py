@@ -1,11 +1,11 @@
 """Add persistent opaque HR login sessions (Issue #82).
 
 Revision ID: 20261129_0800
-Revises: 20261128_0700
+Revises: 20261120_0710
 Create Date: 2026-11-29 08:00:00
 
 Sessions store only the SHA-256 digest of an opaque bearer token. This table is
-independent of the seven-column hr_users table and of candidate invitation
+independent of the users account table and of candidate invitation
 tokens. No existing data is altered.
 """
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision = "20261129_0800"
-down_revision = "20261128_0700"
+down_revision = "20261120_0710"
 branch_labels = None
 depends_on = None
 

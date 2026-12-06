@@ -26,7 +26,7 @@ def migration_db(tmp_path):
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
             "INSERT INTO users "
@@ -58,7 +58,7 @@ def test_migration_chain_has_one_head_after_session_revision():
 
     assert scripts.get_heads() == ["20261203_0000"]
     revision = scripts.get_revision("20261129_0800")
-    assert revision.down_revision == "20261128_0700"
+    assert revision.down_revision == "20261120_0710"
 
 
 def test_upgrade_creates_session_table_and_preserves_users(migration_db):
@@ -74,6 +74,7 @@ def test_upgrade_creates_session_table_and_preserves_users(migration_db):
         "last_name",
         "position",
         "profile_image_reference",
+        "role",
     ]
     assert [c["name"] for c in inspector.get_columns("hr_sessions")] == [
         "id",

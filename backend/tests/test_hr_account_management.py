@@ -18,7 +18,7 @@ from app.database.connection import get_db
 from app.main import app
 from app.models.hr_session import HRSession
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
+from app.domain.hr_roles import HRRole
 from app.models.staff_username_reservation import StaffUsernameReservation
 from app.models.technical_user import TechnicalUser
 from app.services.hr_session import issue_session
@@ -46,12 +46,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE hr_sessions ("
@@ -106,7 +101,7 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.add(
         StaffUsernameReservation(
             username=username,
@@ -162,7 +157,7 @@ def create_payload(username: str = "new.hr", role: str = "HR") -> dict:
 
 def roles(db: Session) -> dict[str, str]:
     return {
-        user.username: db.get(HRUserRole, user.id).role.value
+        user.username: user.role
         for user in db.scalars(select(HRUser))
     }
 

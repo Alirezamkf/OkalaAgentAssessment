@@ -21,7 +21,12 @@ def upgrade() -> None:
         sa.Column("first_name", sa.String(length=100), nullable=False),
         sa.Column("last_name", sa.String(length=100), nullable=False),
         sa.Column("position", sa.String(length=150), nullable=False),
+        sa.Column("role", sa.String(length=32), nullable=True),
         sa.Column("profile_image_reference", sa.String(length=500), nullable=True),
+        sa.CheckConstraint(
+            "role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')",
+            name="ck_users_role_allowed",
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
 

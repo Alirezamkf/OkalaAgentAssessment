@@ -14,7 +14,7 @@ from app.api.dependencies.technical_auth import get_authenticated_technical
 from app.core.password import hash_password
 from app.database.connection import get_db
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
+from app.domain.hr_roles import HRRole
 from app.models.technical_user import TechnicalUser
 from app.services.hr_session import issue_session as issue_hr_session
 from app.services.technical_session import issue_session as issue_technical_session
@@ -43,12 +43,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE hr_sessions ("
@@ -123,7 +118,7 @@ def make_hr(db: Session) -> HRUser:
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=HRRole.HR))
+    user.role = HRRole.HR.value
     db.commit()
     return user
 

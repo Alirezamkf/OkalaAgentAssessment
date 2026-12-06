@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, String
+from sqlalchemy import BigInteger, CheckConstraint, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -19,6 +19,12 @@ class HRUser(Base):
     """
 
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')",
+            name="ck_users_role_allowed",
+        ),
+    )
 
     # Unique numeric identifier generated automatically for each user.
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -32,6 +38,9 @@ class HRUser(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     # Employee's job title or organizational position.
     position: Mapped[str] = mapped_column(String(150), nullable=False)
+    # System role is separate from the employee's job title in ``position``.
+    # There is deliberately no default: account creation must choose a role.
+    role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # External path or identifier for the profile image; image bytes are not stored here.
     profile_image_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
 

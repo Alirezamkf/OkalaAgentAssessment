@@ -10,7 +10,7 @@ from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
 from app.models.hr_session import HRSession
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
+from app.domain.hr_roles import HRRole
 from app.services.hr_session import (
     HRAuthenticationError,
     generate_session_token,
@@ -30,12 +30,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE hr_sessions ("
@@ -68,7 +63,8 @@ def make_hr(db, user_id=1, username="hr.user"):
 
 
 def assign_role(db, hr_user_id, role=HRRole.HR):
-    db.add(HRUserRole(hr_user_id=hr_user_id, role=role))
+    user = db.get(HRUser, hr_user_id)
+    user.role = role.value
     db.flush()
 
 
@@ -202,17 +198,12 @@ def test_invalid_role_value_is_rejected(db):
     user = make_hr(db)
     # Simulate a corrupt persisted value that the application never writes; the
     # resolver must still fail closed instead of authenticating the account.
-    db.execute(text("DROP TABLE hr_user_roles"))
+    db.execute(text("PRAGMA ignore_check_constraints = ON"))
     db.execute(
-        text(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL)"
-        )
-    )
-    db.execute(
-        text("INSERT INTO hr_user_roles (hr_user_id, role) VALUES (:id, 'NotARole')"),
+        text("UPDATE users SET role = 'NotARole' WHERE id = :id"),
         {"id": user.id},
     )
+    db.execute(text("PRAGMA ignore_check_constraints = OFF"))
     db.flush()
     issued = issue_session(db, user.id, lifetime_seconds=900)
     with pytest.raises(HRAuthenticationError):

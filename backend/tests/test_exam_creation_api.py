@@ -39,7 +39,6 @@ from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.hr_user_role import HRUserRole  # noqa: E402
 from app.models.technical_user import TechnicalUser  # noqa: E402
 from app.services.exam_name import ExamNameConflictError  # noqa: E402
 from app.services.hr_session import issue_session  # noqa: E402
@@ -58,10 +57,7 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500))",
-    "CREATE TABLE hr_user_roles ("
-    "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-    "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))",
+    "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
     "CREATE TABLE hr_sessions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
@@ -142,7 +138,7 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.commit()
     return user
 
