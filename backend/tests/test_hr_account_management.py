@@ -18,7 +18,6 @@ from app.database.connection import get_db
 from app.main import app
 from app.models.user_session import UserSession
 from app.domain.hr_roles import HRRole
-from app.models.staff_username_reservation import StaffUsernameReservation
 from app.models.hr_user import HRUser
 from app.services.user_session import issue_session
 
@@ -53,14 +52,6 @@ def db():
             "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
             "expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
-        connection.exec_driver_sql(
-            "CREATE TABLE staff_username_reservations ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "username VARCHAR(100) NOT NULL, "
-            "normalized_username VARCHAR(100) NOT NULL UNIQUE, "
-            "owner VARCHAR(20) NOT NULL CHECK (owner IN ('HR', 'TECHNICAL_SUPPORT')), "
-            "hr_user_id INTEGER, technical_user_id INTEGER)"
-        )
     session = Session(engine)
     try:
         yield session
@@ -89,14 +80,6 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     db.add(user)
     db.flush()
     user.role = role.value
-    db.add(
-        StaffUsernameReservation(
-            username=username,
-            normalized_username=username.casefold(),
-            owner="HR",
-            hr_user_id=user.id,
-        )
-    )
     db.commit()
     return user
 
@@ -274,18 +257,6 @@ def test_client_cannot_choose_identity_or_account_source(client, db) -> None:
     payload["account_source"] = "TechnicalSupport"
     response = client.post(CREATE_PATH, json=payload, headers=auth_header(db, "actor"))
     assert response.status_code == 422
-
-
-def test_failed_creation_leaves_no_reservation(client, db) -> None:
-    make_hr(db, "actor", HRRole.HR_ADMIN)
-    make_technical(db, "tech.only")
-    before = len(list(db.scalars(select(StaffUsernameReservation))))
-    client.post(
-        CREATE_PATH,
-        json=create_payload("tech.only"),
-        headers=auth_header(db, "actor"),
-    )
-    assert len(list(db.scalars(select(StaffUsernameReservation)))) == before
 
 
 # HRAdmin grant/revoke authorization.

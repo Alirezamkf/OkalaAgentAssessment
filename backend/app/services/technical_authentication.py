@@ -22,10 +22,6 @@ from app.schemas.staff_auth import (
     TechnicalSupportStaffIdentity,
 )
 from app.services.staff_authentication_errors import HRAuthenticationError
-from app.services.staff_username import (
-    StaffUsernameConflictError,
-    reserve_staff_username,
-)
 from app.services.user_session import issue_session
 
 
@@ -52,8 +48,8 @@ def provision_technical_user(
     """Administratively create a Technical Support row in ``users``.
 
     The existing provisioning operation remains internal and transaction-owned
-    by its caller. The reservation record preserves the current global username
-    registry until its separately planned removal.
+    by its caller. The unique constraint on ``users.username`` is the global
+    authority for username conflicts.
     """
 
     username = username.strip()
@@ -84,18 +80,6 @@ def provision_technical_user(
         db.rollback()
         raise TechnicalUsernameConflictError("username already exists") from exc
 
-    try:
-        reserve_staff_username(
-            db,
-            username=username,
-            owner="TECHNICAL_SUPPORT",
-            technical_user_id=user.id,
-        )
-    except StaffUsernameConflictError as exc:
-        db.rollback()
-        raise TechnicalUsernameConflictError(
-            "username is already reserved by another account"
-        ) from exc
     return user
 
 

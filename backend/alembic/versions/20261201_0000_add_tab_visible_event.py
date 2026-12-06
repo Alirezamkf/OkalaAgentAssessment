@@ -1,7 +1,7 @@
 """Add the TabVisible attempt event value (Issue #18).
 
 Revision ID: 20261201_0000
-Revises: 20261130_1000
+Revises: 20261129_0800
 Create Date: 2026-12-01 00:00:00
 
 The approved PRD lists 11 proctoring event types. Issue #18 adds ``TabVisible``
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 
 
 revision = "20261201_0000"
-down_revision = "20261130_1000"
+down_revision = "20261129_0800"
 branch_labels = None
 depends_on = None
 

@@ -17,9 +17,15 @@ def test_migration_chain_skips_removed_technical_account_revision():
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == ["20261203_0000"]
-    assert scripts.get_revision("20261130_1000").down_revision == "20261129_0800"
     assert not list(
         (BACKEND_ROOT / "alembic" / "versions").glob("*technical_users*")
+    )
+    assert not list(
+        (BACKEND_ROOT / "alembic" / "versions").glob("*staff_username_reservations*")
+    )
+    assert all(
+        revision.down_revision != "20261130_1000"
+        for revision in scripts.walk_revisions()
     )
 
 
@@ -36,3 +42,4 @@ def test_unified_models_include_role_fields_and_shared_session_foreign_key():
     assert fk.target_fullname == "users.id"
     assert "technical_users" not in Base.metadata.tables
     assert "technical_sessions" not in Base.metadata.tables
+    assert "staff_username_reservations" not in Base.metadata.tables

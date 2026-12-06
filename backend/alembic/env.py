@@ -29,7 +29,6 @@ from app.models import (  # noqa: F401 - Register model tables in metadata
     HRUser,
     UserSession,
     RecordingMetadata,
-    StaffUsernameReservation,
 )
 
 

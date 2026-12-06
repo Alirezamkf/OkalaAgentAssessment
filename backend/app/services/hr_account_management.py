@@ -31,10 +31,6 @@ from app.services.hr_role_resolution import (
     resolve_hr_role_for_user,
 )
 from app.services.user_session import AuthenticatedHR
-from app.services.staff_username import (
-    StaffUsernameConflictError,
-    reserve_staff_username,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +104,8 @@ def create_hr_account(
     ``HRAdmin`` account is itself an HRAdmin grant. ``HRManagement`` may create
     ``HR`` or ``HRAdmin``. Nothing here can create ``HRManagement``.
 
-    The username is claimed in the shared reservation table inside the same
-    transaction as the account row, so a concurrent HR or Technical Support
-    request for the same username cannot both succeed.
+    The users table's unique username constraint is authoritative, so a
+    concurrent account creation cannot claim the same username twice.
     """
 
     actor_role = require_hr_management_access(actor)
@@ -147,19 +142,6 @@ def create_hr_account(
     try:
         db.flush()
     except IntegrityError as exc:
-        db.rollback()
-        raise HRUsernameConflictError("username is already in use") from exc
-
-    try:
-        reserve_staff_username(
-            db,
-            username=username,
-            owner="HR",
-            hr_user_id=user.id,
-        )
-    except StaffUsernameConflictError as exc:
-        # The reservation is the cross-store authority: a Technical Support
-        # account already owns this username. Roll back the account row too.
         db.rollback()
         raise HRUsernameConflictError("username is already in use") from exc
 

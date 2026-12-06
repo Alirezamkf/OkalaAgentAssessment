@@ -273,7 +273,7 @@ Stores one answer per Attempt and ExamQuestion. It links the selected option to 
 Stores only positive consent acceptance timestamp for an Invitation. Existence means consent was accepted. `exam_invitation_id` is unique.
 
 ### `attempt_events`
-Stores server-timestamped Attempt activity. `duration_seconds` is nullable and non-negative if present. `event_metadata` is JSONB and defaults to `{}`. `event_type` is a strict native PostgreSQL enum with exactly 12 approved values: `TabHidden`, `CameraStopped`, `ScreenShareStopped`, `CopyAttempt`, `PasteAttempt`, `Reentered`, `ConcurrentSessionBlocked`, `Idle`, `NetworkDisconnected`, `NetworkRestored`, `RecordingGap`, and `TabVisible`. The approved PRD lists 11 event types; `TabVisible` (document becoming visible again) is an explicit product-owner refinement in Issue #18 and is distinct from both `TabHidden` and `Reentered`. Migration revision `20261201_0000` follows `20261130_1000` and adds the `TabVisible` value to the existing `attempt_event_type` enum with `ALTER TYPE ... ADD VALUE IF NOT EXISTS`; it is dialect-guarded so SQLite runs skip it. Downgrade is intentionally a no-op because PostgreSQL cannot safely remove a single enum value: the value remains, and re-upgrade is idempotent and succeeds. No table, type, or data is dropped.
+Stores server-timestamped Attempt activity. `duration_seconds` is nullable and non-negative if present. `event_metadata` is JSONB and defaults to `{}`. `event_type` is a strict native PostgreSQL enum with exactly 12 approved values: `TabHidden`, `CameraStopped`, `ScreenShareStopped`, `CopyAttempt`, `PasteAttempt`, `Reentered`, `ConcurrentSessionBlocked`, `Idle`, `NetworkDisconnected`, `NetworkRestored`, `RecordingGap`, and `TabVisible`. The approved PRD lists 11 event types; `TabVisible` (document becoming visible again) is an explicit product-owner refinement in Issue #18 and is distinct from both `TabHidden` and `Reentered`. Migration revision `20261201_0000` follows `20261129_0800` and adds the `TabVisible` value to the existing `attempt_event_type` enum with `ALTER TYPE ... ADD VALUE IF NOT EXISTS`; it is dialect-guarded so SQLite runs skip it. Downgrade is intentionally a no-op because PostgreSQL cannot safely remove a single enum value: the value remains, and re-upgrade is idempotent and succeeds. No table, type, or data is dropped.
 
 ### `recording_metadata`
 Stores final provider-independent metadata for webcam and screen recordings. `(attempt_id, source)` is unique, with source constrained to `webcam` or `screen`.
@@ -367,9 +367,9 @@ The system role is stored directly in `users.role`; `users.position` remains the
 
 `app.services.hr_role_resolution.resolve_hr_role` reads `users.role` and fails closed for missing, blank, unsupported, or non-HR values. There is no implicit role fallback. `assign_hr_role` writes ordinary HR roles to the same column and refuses `HRManagement`; initial HRManagement provisioning remains an administrative operation. The existing permission matrix is unchanged: HR cannot manage HR accounts, HRAdmin and HRManagement can create ordinary HR accounts, and only HRManagement can grant or revoke HRAdmin.
 
-An administrator provisioning an initial HRManagement account inserts one `users` row with `role='HRManagement'` and one `staff_username_reservations` row in the same transaction. The password hash must be generated outside this codebase by the approved Argon2id procedure and supplied as a bound parameter; no password or hash is stored in source control or logs.
+An administrator provisioning an initial HRManagement account inserts one `users` row with `role='HRManagement'`. `users.username` is globally unique across every role; account-creation services trim surrounding whitespace and the database compares the stored username exactly, including case. The password hash must be generated outside this codebase by the approved Argon2id procedure and supplied as a bound parameter; no password or hash is stored in source control or logs.
 
-The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, its allowed-value check, and no role default. The former role-table and technical-account/session revisions are absent. `20261130_1000` follows the user-session revision and backfills username reservations from supported staff roles in `users`.
+The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, the allowed-value check, and a unique constraint on `users.username`; there is no role default. The former role-table, technical-account/session, and username-reservation revisions are absent. The migration chain continues directly from the shared user-session revision `20261129_0800`.
 
 ## E2. HR Login Sessions (Issue #82)
 
@@ -377,9 +377,9 @@ HR and Technical Support authentication issue opaque, cryptographically random b
 
 ## E3. Technical Team Accounts and Sessions (Issue #250)
 
-Technical Support accounts are stored in `users` with `role='TechnicalSupport'`. `username` remains globally unique, the password is stored only as an Argon2id hash, `display_name` preserves the old account label, and `profile_image_reference` remains available. Provisioning remains an internal operation (`app.services.technical_authentication.provision_technical_user`); there is no public registration endpoint. It claims the username through `staff_username_reservations` in the same transaction. Login reads the account and role from `users`, returns the existing #81 `TechnicalSupportStaffIdentity` response, and never accepts identity or role from the client; `login_context` remains a routing hint only.
+Technical Support accounts are stored in `users` with `role='TechnicalSupport'`. `username` remains globally unique, the password is stored only as an Argon2id hash, `display_name` preserves the old account label, and `profile_image_reference` remains available. Provisioning remains an internal operation (`app.services.technical_authentication.provision_technical_user`); there is no public registration endpoint. The unique constraint on `users.username` arbitrates duplicate and concurrent account creation. Login reads the account and role from `users`, returns the existing #81 `TechnicalSupportStaffIdentity` response, and never accepts identity or role from the client; `login_context` remains a routing hint only.
 
-The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. Initial Technical Team accounts may be provisioned administratively with a direct database insert after migrations, using the same Argon2id encoded-hash format required for HR accounts. The `:username`, `:password_hash`, `:display_name`, and `:normalized_username` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secrets in source control, shell history, or logs. The hash must be generated outside this codebase by an approved secure procedure and supplied as a bound parameter. `:normalized_username` must be the exact result of `username.strip().casefold()`, not a SQL `lower(trim(...))` expression.
+The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. Initial Technical Team accounts may be provisioned administratively with a direct database insert after migrations, using the same Argon2id encoded-hash format required for HR accounts. The `:username`, `:password_hash`, and `:display_name` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secrets in source control, shell history, or logs. The hash must be generated outside this codebase by an approved secure procedure and supplied as a bound parameter.
 
 ```sql
 BEGIN;
@@ -391,16 +391,10 @@ VALUES
      'TechnicalSupport', :display_name, NULL)
 RETURNING id;
 
--- Use the returned id as :user_id in the same transaction.
-INSERT INTO staff_username_reservations
-    (username, normalized_username, owner, hr_user_id, technical_user_id)
-VALUES
-    (:username, :normalized_username, 'TECHNICAL_SUPPORT', NULL, :user_id);
-
 COMMIT;
 ```
 
-The account and reservation inserts share a transaction. Technical Support sessions use `user_sessions`, just like HR sessions; role validation distinguishes the two and rejects a Technical Support session at HR dependencies and vice versa. No separate Technical Support session table or API logout endpoint exists; revocation is provided by the shared session service.
+The unique constraint on `users.username` prevents duplicate accounts across roles. Technical Support sessions use `user_sessions`, just like HR sessions; role validation distinguishes the two and rejects a Technical Support session at HR dependencies and vice versa. No separate Technical Support session table or API logout endpoint exists; revocation is provided by the shared session service.
 
 ## E4. Shared Staff Login Endpoint (Issue #83)
 
@@ -414,7 +408,7 @@ All three approved HR roles (`HR`, `HRAdmin`, `HRManagement`) keep the same asse
 
 The HR management API surface is limited to `POST /api/v1/hr/accounts`, `POST /api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin`, and `POST /api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin`. Requests carry only account fields or a target id; no client-supplied identity, account source, or arbitrary role is accepted. Passwords are hashed with the existing Argon2id implementation; plaintext passwords and hashes are never logged. Account creation stores its role in `users.role` in the same transaction, and grant/revoke updates that column atomically. Failures return fixed 401/403/404/409/422 responses without database details, and repeated grants/revokes are safe.
 
-`staff_username_reservations` remains in place for this stage. It stores `username`, unique `normalized_username`, owner, and the owning account id in the existing nullable `hr_user_id` or `technical_user_id` slot. Both HR account creation and Technical Support provisioning reserve the name in the same transaction. Migration `20261130_1000` follows `20261129_0800` and backfills supported staff roles from the single `users` table. Removing the reservation registry is deferred to a later stage.
+Username uniqueness is enforced directly by the unique constraint on `users.username`, defined in the baseline migration `20261120_0710` and the ORM model. HR account creation and Technical Support provisioning trim surrounding whitespace, check for an existing exact username for a clear error, and rely on the database constraint as the final guard against concurrent duplicate inserts. Username comparisons are case-sensitive, matching the database's direct `username` constraint. No reservation table or normalized-username registry is used.
 
 ## F. Design Notes
 
@@ -432,7 +426,7 @@ The HR management API surface is limited to `POST /api/v1/hr/accounts`, `POST /a
 - PostgreSQL database name: `okala_assessment` as configured for Docker/local setup.
 - Latest Alembic revision in this branch: `20261203_0000`. The development database's applied revision is environment-dependent.
 - Application tables: 19 (excluding `alembic_version`).
-- PostgreSQL migration verification: Alembic upgrade to head from an empty database, downgrade to base, and re-upgrade to head were verified against a temporary PostgreSQL 17 cluster with no persistent volumes (tmpfs storage). The final schema had the expected reservation columns, named unique constraint, and `users` with its system-role column. SQLite migration upgrade/downgrade tests and real concurrent cross-role provisioning tests also passed. The configured development and production databases were not accessed or modified.
-- Issue #18 PostgreSQL verification: against a separate temporary PostgreSQL 17 cluster (tmpfs, no persistent volumes), `alembic upgrade head` applied `20261201_0000` and the native `attempt_event_type` enum contained all 12 approved values including `TabVisible`; a `TabVisible` row was persisted and an arbitrary event string was rejected by the native type. Downgrade to `20261130_1000` left the enum value and existing row intact, and re-upgrade succeeded idempotently. No configured development or production database was accessed.
+- PostgreSQL migration verification: Alembic upgrade to head from an empty database, downgrade to base, and re-upgrade to head were verified against a temporary PostgreSQL 17 cluster with no persistent volumes (tmpfs storage). The final schema has a unique constraint on `users.username` and no username-reservation table. SQLite migration upgrade/downgrade tests and real concurrent cross-role username-uniqueness tests also passed. The configured development and production databases were not accessed or modified.
+- Issue #18 PostgreSQL verification: against a separate temporary PostgreSQL 17 cluster (tmpfs, no persistent volumes), `alembic upgrade head` applied `20261201_0000` and the native `attempt_event_type` enum contained all 12 approved values including `TabVisible`; a `TabVisible` row was persisted and an arbitrary event string was rejected by the native type. Downgrade to `20261129_0800` left the enum value and existing row intact, and re-upgrade succeeded idempotently. No configured development or production database was accessed.
 - `alembic_version` is a migration metadata table outside the application-table count.
 - The ERD reflects the ORM metadata and migration structure represented in this branch.

@@ -132,7 +132,7 @@ def test_migration_chain_has_exactly_one_head():
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == ["20261203_0000"]
     revision = scripts.get_revision("20261201_0000")
-    assert revision.down_revision == "20261130_1000"
+    assert revision.down_revision == "20261129_0800"
 
 
 def test_postgres_enum_upgrade_persist_downgrade_and_reupgrade(pg_schema):

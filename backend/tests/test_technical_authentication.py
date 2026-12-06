@@ -50,12 +50,6 @@ def db():
             "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
-        connection.exec_driver_sql(
-            "CREATE TABLE staff_username_reservations ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL, "
-            "normalized_username VARCHAR(100) NOT NULL UNIQUE, owner VARCHAR(20) NOT NULL, "
-            "hr_user_id INTEGER, technical_user_id INTEGER)"
-        )
     session = Session(engine)
     try:
         yield session

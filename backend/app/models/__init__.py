@@ -19,7 +19,6 @@ from app.domain.hr_roles import HRRole
 from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.models.recording_metadata import RecordingMetadata
-from app.models.staff_username_reservation import StaffUsernameReservation
 
 __all__ = [
     "Candidate",
@@ -47,5 +46,4 @@ __all__ = [
     "ExamTemplateQuestionOption",
     "InvitationStatus",
     "RecordingMetadata",
-    "StaffUsernameReservation",
 ]
