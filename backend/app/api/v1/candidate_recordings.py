@@ -151,7 +151,7 @@ def update_candidate_recording_session(
         db.commit()
         return response
 
-    except CandidateRecordingSessionInputError:
+    except (CandidateRecordingSessionInputError, ValidationError):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
