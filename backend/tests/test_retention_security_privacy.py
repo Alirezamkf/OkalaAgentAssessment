@@ -2,7 +2,7 @@
 
 These tests exercise only interfaces the application actually exposes. The
 backend currently has no HR attempt listing/details routes, no export routes,
-no recording routes, and no authorization dependency on any route, so this
+no recording-content routes, and no authorization dependency on any route, so this
 module does not invent endpoints or role checks. It verifies the boundaries
 that do exist: the fail-closed purge gate, the eligibility service, the
 internal worker's claim fence, the candidate invitation-validation response,
@@ -813,8 +813,10 @@ def test_anonymize_candidate_preserves_primary_key(db_engine):
 def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     """The deployed route table has no retention or export surface.
 
-    It also carries exactly one HR attempt route, the approved Issue #37
-    summary endpoint, which returns event types, server start times, and
+    The candidate recording-session route exposes recording metadata only, not
+    media content or storage references. The table also carries exactly one HR
+    attempt route, the approved Issue #37 summary endpoint, which returns event
+    types, server start times, and
     durations only.
 
     The exam routes are creation (Issue #64) and configuration update
@@ -841,9 +843,14 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # decided by the Issue #85 service, identity by the #96 state, and the
         # one-time decision by the Issue #97 service; the route only maps outcomes
         # to HTTP. The path deliberately avoids the word "recording": this guard
-        # bans that fragment so no route can ever expose recording content, and
-        # the consent route carries no recording data.
+        # The route-fragment guard below permits only the metadata-only
+        # recording-session route; consent itself carries no recording data.
         "/api/v1/candidates/consent",
+        # Issue #117: candidate recording-session metadata only. The endpoint
+        # initializes/transitions webcam and screen metadata; it does not accept
+        # or return media content, public URLs, or storage references, and it
+        # does not start the assessment attempt.
+        "/api/v1/candidates/recording-session",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
@@ -902,9 +909,14 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/redoc",
     }
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
-    # management routes above. The sensitive assessment fragments remain banned.
-    for forbidden in ("retention", "purge", "export", "recording"):
+    # management routes above. Retention, purge, and export surfaces remain banned.
+    for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
+    # The one permitted recording-named route is metadata-only (Issue #117).
+    # Any additional recording route could expose media or storage details.
+    assert [path for path in paths if "recording" in path.lower()] == [
+        "/api/v1/candidates/recording-session"
+    ]
     # Issue #37 adds exactly one attempt surface. A second one is a regression, so
     # pin the set rather than dropping "attempts" from the banned fragments.
     assert [path for path in paths if "attempts" in path.lower()] == [
