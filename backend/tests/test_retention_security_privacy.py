@@ -814,8 +814,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     """The deployed route table has no retention or export surface.
 
     The candidate recording-session route exposes recording metadata only, not
-    media content or storage references. The table also carries exactly one HR attempt route, the approved Issue #37
-    summary endpoint, which returns event types, server start times, and
+    media content or storage references. The table also carries exactly one HR
+    attempt route, the approved Issue #37 summary endpoint, which returns event
+    types, server start times, and
     durations only.
 
     The exam routes are creation (Issue #64) and configuration update
@@ -842,8 +843,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # decided by the Issue #85 service, identity by the #96 state, and the
         # one-time decision by the Issue #97 service; the route only maps outcomes
         # to HTTP. The path deliberately avoids the word "recording": this guard
-        # bans that fragment so no route can ever expose recording content, and
-        # the consent route carries no recording data.
+        # The route-fragment guard below permits only the metadata-only
+        # recording-session route; consent itself carries no recording data.
         "/api/v1/candidates/consent",
         # Issue #117: candidate recording-session metadata only. The endpoint
         # initializes/transitions webcam and screen metadata; it does not accept
