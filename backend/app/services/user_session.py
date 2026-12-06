@@ -20,10 +20,6 @@ from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.services.staff_authentication_errors import HRAuthenticationError
-from app.services.hr_role_resolution import (
-    HRRoleResolutionError,
-    resolve_hr_role_for_user,
-)
 
 
 TOKEN_ENTROPY_BYTES = 32
@@ -46,6 +42,15 @@ class AuthenticatedHR:
 
     hr_user: HRUser
     role: HRRole
+    session: UserSession
+
+
+@dataclass(frozen=True)
+class AuthenticatedUser:
+    """Trusted identity with its authoritative persisted system role."""
+
+    user: HRUser
+    role: str
     session: UserSession
 
 
@@ -105,8 +110,8 @@ def issue_session(
     return IssuedSession(raw_token=raw_token, session=session)
 
 
-def validate_session(db: Session, token: object) -> AuthenticatedHR:
-    """Resolve a bearer token to a trusted HR identity, or fail closed."""
+def validate_user_session(db: Session, token: object) -> AuthenticatedUser:
+    """Resolve any supported staff role from one shared user session."""
 
     if not is_well_formed_token(token):
         raise HRAuthenticationError()
@@ -125,19 +130,27 @@ def validate_session(db: Session, token: object) -> AuthenticatedHR:
     if expires_at <= now:
         raise HRAuthenticationError()
 
-    hr_user = db.get(HRUser, session.user_id)
-    if hr_user is None:
+    user = db.get(HRUser, session.user_id)
+    if user is None:
         raise HRAuthenticationError()
-
-    try:
-        role = resolve_hr_role_for_user(db, hr_user)
-    except (HRRoleResolutionError, LookupError, ValueError):
-        # A missing or unsupported persisted role must never become access.
-        # SQLAlchemy raises LookupError while loading a corrupt Enum value,
-        # before the resolver can translate it, so that is caught here too.
+    role = user.role.strip() if isinstance(user.role, str) else ""
+    if role not in {member.value for member in HRRole} | {"TechnicalSupport"}:
         raise HRAuthenticationError() from None
 
-    return AuthenticatedHR(hr_user=hr_user, role=role, session=session)
+    return AuthenticatedUser(user=user, role=role, session=session)
+
+
+def validate_session(db: Session, token: object) -> AuthenticatedHR:
+    """Resolve a bearer token to an HR identity, refusing other user roles."""
+
+    authenticated = validate_user_session(db, token)
+    try:
+        role = HRRole(authenticated.role)
+    except ValueError:
+        raise HRAuthenticationError() from None
+    return AuthenticatedHR(
+        hr_user=authenticated.user, role=role, session=authenticated.session
+    )
 
 
 def revoke_session(db: Session, token: object) -> None:

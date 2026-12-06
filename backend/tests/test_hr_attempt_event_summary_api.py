@@ -46,11 +46,7 @@ from app.integrations.agents.contracts import (  # noqa: E402
     AttemptEventType as WireAttemptEventType,
 )
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.technical_user import TechnicalUser  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
-from app.services.technical_session import (  # noqa: E402
-    issue_session as issue_technical_session,
-)
 
 PASSWORD = "CorrectHorseBatteryStaple1!"
 SERVICE_SECRET = "agent-service-test-secret"
@@ -78,7 +74,23 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
+    "CREATE TABLE user_sessions ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
+    "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, revoked_at DATETIME)",
+    "CREATE TABLE assessment_attempts ("
+    "id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, candidate_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'Submitted', "
+    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
+    "completed_at DATETIME, deadline_at DATETIME, current_question_position INTEGER, "
+    "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
+    "hr_decision VARCHAR(32) NOT NULL DEFAULT 'Unset', hr_decided_by_id INTEGER, "
+    "hr_decision_updated_at DATETIME)",
+    "CREATE TABLE attempt_events ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
+    "event_type VARCHAR(64) NOT NULL, occurred_at DATETIME NOT NULL, "
+    "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
 ]
 
 
@@ -128,14 +140,18 @@ def hr_token(db: Session, role: HRRole = HRRole.HR_ADMIN) -> str:
 
 
 def technical_token(db: Session) -> str:
-    user = TechnicalUser(
+    user = HRUser(
         username="tech.user",
         password_hash=hash_password(PASSWORD),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
         display_name="Technical User",
     )
     db.add(user)
     db.flush()
-    token = issue_technical_session(db, user.id).raw_token
+    token = issue_session(db, user.id).raw_token
     db.commit()
     return token
 

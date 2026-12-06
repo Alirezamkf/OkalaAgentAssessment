@@ -1,4 +1,4 @@
-﻿"""Focused Technical Team API authorization tests (Issue #250)."""
+"""Focused Technical Team API authorization tests (Issue #250)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -13,11 +13,9 @@ from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.api.dependencies.technical_auth import get_authenticated_technical
 from app.core.password import hash_password
 from app.database.connection import get_db
-from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
-from app.models.technical_user import TechnicalUser
-from app.services.user_session import issue_session as issue_user_session
-from app.services.technical_session import issue_session as issue_technical_session
+from app.models.hr_user import HRUser
+from app.services.user_session import issue_session
 
 
 PASSWORD = "a-very-strong-password"
@@ -43,29 +41,13 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
             "user_id INTEGER NOT NULL, "
-            "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
-            "revoked_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE technical_users ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "username VARCHAR(100) NOT NULL UNIQUE, "
-            "password_hash VARCHAR(255) NOT NULL, "
-            "display_name VARCHAR(255) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE technical_sessions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "technical_user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -95,12 +77,15 @@ def client(db):
     return TestClient(app)
 
 
-def make_technical(db: Session) -> TechnicalUser:
-    user = TechnicalUser(
-        username="tech.one",
-        password_hash=hash_password(PASSWORD),
-        display_name="Tech One",
-        profile_image_reference=None,
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
+    user = HRUser(
+        username=username,
+        password_hash=hash_password(password),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
+        display_name="Technical User",
     )
     db.add(user)
     db.commit()
@@ -123,14 +108,14 @@ def make_hr(db: Session) -> HRUser:
     return user
 
 
-def technical_header(db: Session, user: TechnicalUser) -> dict[str, str]:
-    issued = issue_technical_session(db, user.id)
+def technical_header(db: Session, user: HRUser) -> dict[str, str]:
+    issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
 def hr_header(db: Session, user: HRUser) -> dict[str, str]:
-    issued = issue_user_session(db, user.id)
+    issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
@@ -183,7 +168,7 @@ def test_technical_token_cannot_access_hr_route(client, db) -> None:
 
 def test_expired_technical_token_is_401(client, db) -> None:
     user = make_technical(db)
-    issued = issue_technical_session(db, user.id)
+    issued = issue_session(db, user.id)
     issued.session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     db.commit()
 

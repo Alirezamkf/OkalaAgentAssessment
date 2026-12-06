@@ -363,46 +363,50 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 
 ## E. HR Role Persistence
 
-The system role is stored directly in `users.role`; `users.position` remains the employee's job title. The role column accepts `HR`, `HRAdmin`, `HRManagement`, `TechnicalSupport`, and `candidate`, has no default, and permits NULL so an unassigned account can be rejected safely. HR authentication resolves only the three HR roles; `TechnicalSupport` and `candidate` do not gain HR permissions. The separate `technical_users` and `candidates` account stores retain their existing behavior.
+The system role is stored directly in `users.role`; `users.position` remains the job title. The role column accepts `HR`, `HRAdmin`, `HRManagement`, `TechnicalSupport`, and `candidate`, has no default, and permits NULL so an unassigned account can be rejected safely. HR authentication resolves only the three HR roles; `TechnicalSupport` and `candidate` do not gain HR permissions. Technical Support accounts now also use `users` and `user_sessions`; Candidate records remain separate.
 
 `app.services.hr_role_resolution.resolve_hr_role` reads `users.role` and fails closed for missing, blank, unsupported, or non-HR values. There is no implicit role fallback. `assign_hr_role` writes ordinary HR roles to the same column and refuses `HRManagement`; initial HRManagement provisioning remains an administrative operation. The existing permission matrix is unchanged: HR cannot manage HR accounts, HRAdmin and HRManagement can create ordinary HR accounts, and only HRManagement can grant or revoke HRAdmin.
 
 An administrator provisioning an initial HRManagement account inserts one `users` row with `role='HRManagement'` and one `staff_username_reservations` row in the same transaction. The password hash must be generated outside this codebase by the approved Argon2id procedure and supplied as a bound parameter; no password or hash is stored in source control or logs.
 
-The baseline migration `20261120_0710` creates `users.role` with its allowed-value check and no default. The former standalone role-table revision has been removed; the HR-session revision now follows the baseline directly. No role data is backfilled because the development database is disposable.
+The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, its allowed-value check, and no role default. The former role-table and technical-account/session revisions are absent. `20261130_1000` follows the user-session revision and backfills username reservations from supported staff roles in `users`.
 
 ## E2. HR Login Sessions (Issue #82)
 
-HR authentication issues opaque, cryptographically random bearer tokens. Only the SHA-256 digest is stored in `user_sessions.token_digest` (unique); the raw token is returned once in the #81 login response and is never persisted or logged. Each session references `users.id` through `user_id`, records timezone-aware `issued_at` and `expires_at`, and supports revocation through nullable `revoked_at`. Validation resolves the authoritative role through the #249 resolver and fails closed for missing, malformed, unknown, expired, revoked, or role-less sessions. The table is generic and is currently used by HR accounts only. Session lifetime retains the existing `HR_SESSION_LIFETIME_SECONDS` setting (positive integer, default 900). `users.role` is the authoritative role source. Migration revision `20261129_0800` follows `20261120_0710`, creates only `user_sessions` with its unique digest constraint, user index, and cascading FK to `users.id`; downgrade drops only that table.
+HR and Technical Support authentication issue opaque, cryptographically random bearer tokens through the same service. Only the SHA-256 digest is stored in `user_sessions.token_digest` (unique); the raw token is returned once in the #81 login response and is never persisted or logged. Each session references `users.id` through `user_id`, records timezone-aware `issued_at` and `expires_at`, and supports revocation through nullable `revoked_at`. Authorization validates `users.role` and fails closed for missing, malformed, unknown, expired, revoked, or unsupported-role sessions. Session lifetime retains `HR_SESSION_LIFETIME_SECONDS` (positive integer, default 900). Migration revision `20261129_0800` creates `user_sessions` with its unique digest constraint, user index, and cascading FK to `users.id`.
 
 ## E3. Technical Team Accounts and Sessions (Issue #250)
 
-Technical Team accounts are stored in `technical_users`, a table entirely separate from `users`. Technical Team accounts remain in their separate table and are not changed by the HR role persistence design. Only an Argon2id password hash is stored; no plaintext password is persisted. `username` is unique and non-null. Accounts are created only by the internal administrative function `app.services.technical_authentication.provision_technical_user`, which is not exposed as an API route; there is no public registration endpoint. It reserves the username through the shared `staff_username_reservations` mechanism (E5) in the same transaction, raising `TechnicalUsernameConflictError` on any cross-store collision, so an identifier is never silently authenticated under the wrong identity. Login resolves the identity from this table only and returns the #81 `TechnicalSupportStaffIdentity`; it never accepts an identity or role from the client, and `login_context` is a routing hint only.
+Technical Support accounts are stored in `users` with `role='TechnicalSupport'`. `username` remains globally unique, the password is stored only as an Argon2id hash, `display_name` preserves the old account label, and `profile_image_reference` remains available. Provisioning remains an internal operation (`app.services.technical_authentication.provision_technical_user`); there is no public registration endpoint. It claims the username through `staff_username_reservations` in the same transaction. Login reads the account and role from `users`, returns the existing #81 `TechnicalSupportStaffIdentity` response, and never accepts identity or role from the client; `login_context` remains a routing hint only.
 
 The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. Initial Technical Team accounts may be provisioned administratively with a direct database insert after migrations, using the same Argon2id encoded-hash format required for HR accounts. The `:username`, `:password_hash`, `:display_name`, and `:normalized_username` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secrets in source control, shell history, or logs. The hash must be generated outside this codebase by an approved secure procedure and supplied as a bound parameter. `:normalized_username` must be the exact result of `username.strip().casefold()`, not a SQL `lower(trim(...))` expression.
 
 ```sql
 BEGIN;
-INSERT INTO technical_users (username, password_hash, display_name, profile_image_reference)
-VALUES (:username, :password_hash, :display_name, NULL)
+INSERT INTO users
+    (username, password_hash, first_name, last_name, position, role,
+     display_name, profile_image_reference)
+VALUES
+    (:username, :password_hash, :display_name, '', 'Technical Support',
+     'TechnicalSupport', :display_name, NULL)
 RETURNING id;
 
--- Use the returned id as :technical_user_id in the same transaction.
+-- Use the returned id as :user_id in the same transaction.
 INSERT INTO staff_username_reservations
-    (username, normalized_username, owner, user_id, technical_user_id)
+    (username, normalized_username, owner, hr_user_id, technical_user_id)
 VALUES
-    (:username, :normalized_username, 'TECHNICAL_SUPPORT', NULL, :technical_user_id);
+    (:username, :normalized_username, 'TECHNICAL_SUPPORT', NULL, :user_id);
 
 COMMIT;
 ```
 
-Both inserts must share one transaction so a failed reservation never leaves an unreserved Technical account. The shared reservation registry is the cross-store authority; the provisioning service enforces the same rule through the shared mechanism (E5). Technical Team sessions use `technical_sessions`, which mirrors the Issue #82 mechanism: an opaque token is generated server-side, only its SHA-256 digest is stored (unique), and validation uses a constant-time comparison and fails closed for missing, malformed, unknown, expired, or revoked sessions. A token from `user_sessions` cannot resolve to a Technical identity and a token from `technical_sessions` cannot resolve to an HR identity. Migration revision `20261129_0900` follows `20261129_0800`, creates only `technical_users` and `technical_sessions`, and does not alter `users` or `user_sessions`; downgrade drops only those two tables.
+The account and reservation inserts share a transaction. Technical Support sessions use `user_sessions`, just like HR sessions; role validation distinguishes the two and rejects a Technical Support session at HR dependencies and vice versa. No separate Technical Support session table or API logout endpoint exists; revocation is provided by the shared session service.
 
 ## E4. Shared Staff Login Endpoint (Issue #83)
 
-`POST /api/v1/auth/staff-login` is the single backend login endpoint for locally provisioned HR and Technical Support accounts. It accepts only the Issue #81 `StaffLoginRequest` (username, password, and login context); identity type and role are never client-supplied. The service resolves the username from trusted database state: if an HR account owns it, authentication delegates only to the Issue #82 HR service with no fallback to Technical Support; otherwise it delegates to the Issue #250 Technical Support service, which itself rejects cross-store collisions. Authentication failures and context rejections all return the same generic 401, and a rejected login never leaves a session behind.
+`POST /api/v1/auth/staff-login` remains the single backend login endpoint for HR and Technical Support accounts. It accepts only the Issue #81 `StaffLoginRequest` (username, password, and login context); identity type and role are never client-supplied. The service resolves the account's role from `users.role` and dispatches to the role-specific password verifier. Authentication failures and context rejections return the same generic 401, and a rejected login never leaves a session behind.
 
-`login_context` is a routing hint, not an authorization grant. `HR_PORTAL` admits both staff identity types. `HR_MANAGEMENT_PORTAL` admits only HR accounts whose authoritative persisted role is `HRAdmin` or `HRManagement` (the approved product-owner role matrix, Issue #245); ordinary HR and all Technical Support accounts are rejected. The endpoint does not implement HR management operations, account provisioning, Candidate authentication, or any frontend behavior. HR and Technical Support sessions remain in their separate tables and cannot authenticate as each other.
+`login_context` is a routing hint, not an authorization grant. `HR_PORTAL` admits both staff identity types. `HR_MANAGEMENT_PORTAL` admits only HR accounts whose authoritative persisted role is `HRAdmin` or `HRManagement`; ordinary HR and Technical Support accounts are rejected. Existing Technical Support operational routes remain under `/api/v1/technical` and require `users.role='TechnicalSupport'`. No account source or role is accepted from the client.
 
 ## E5. HR Role Authorization and Account Management (Issue #245)
 
@@ -410,7 +414,7 @@ All three approved HR roles (`HR`, `HRAdmin`, `HRManagement`) keep the same asse
 
 The HR management API surface is limited to `POST /api/v1/hr/accounts`, `POST /api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin`, and `POST /api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin`. Requests carry only account fields or a target id; no client-supplied identity, account source, or arbitrary role is accepted. Passwords are hashed with the existing Argon2id implementation; plaintext passwords and hashes are never logged. Account creation stores its role in `users.role` in the same transaction, and grant/revoke updates that column atomically. Failures return fixed 401/403/404/409/422 responses without database details, and repeated grants/revokes are safe.
 
-`staff_username_reservations` enforces one global username namespace across HR and Technical Support. It stores `username`, `normalized_username` (unique), `owner` (`HR` or `TECHNICAL_SUPPORT`), and the owning account id; the database unique constraint on `normalized_username` closes the cross-store race that two application-level existence checks cannot. Both `create_hr_account` and `provision_technical_user` reserve the username and create the account in the same transaction, so a failed insert releases the reservation on rollback. Migration revision `20261130_1000` follows `20261129_0900`, backfills reservations from both account tables, and fails safely if the same normalized username already exists in both stores; it never picks an owner or deletes an account. Downgrade drops only the reservation table. `user_sessions` now replaces the HR-specific session table; `technical_users` and `technical_sessions` retain their existing structure and behavior.
+`staff_username_reservations` remains in place for this stage. It stores `username`, unique `normalized_username`, owner, and the owning account id in the existing nullable `hr_user_id` or `technical_user_id` slot. Both HR account creation and Technical Support provisioning reserve the name in the same transaction. Migration `20261130_1000` follows `20261129_0800` and backfills supported staff roles from the single `users` table. Removing the reservation registry is deferred to a later stage.
 
 ## F. Design Notes
 

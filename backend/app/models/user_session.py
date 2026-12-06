@@ -1,9 +1,9 @@
 """Persistent opaque user login sessions.
 
 Only the SHA-256 digest of a session token is stored; the raw token is returned
-to the caller once and is never persisted. Sessions are independent of the
-``users`` account table and of candidate invitation tokens. Currently HR
-accounts use this table; the schema itself is not role-specific.
+to the caller once and is never persisted. Sessions are associated with
+``users`` and remain independent of candidate invitation tokens. HR and
+Technical Support accounts use this table; its schema is not role-specific.
 """
 
 from datetime import datetime

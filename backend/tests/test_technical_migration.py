@@ -1,139 +1,38 @@
-﻿"""Verify the Technical Team migration on an isolated SQLite database (#250)."""
+"""Verify Technical Support shares users and user_sessions metadata."""
 
-import importlib.util
 from pathlib import Path
 
-import pytest
 from alembic.config import Config
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect, text
+
+from app.database.base import Base
+from app.models.hr_user import HRUser
+from app.models.user_session import UserSession
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_PATH = (
-    BACKEND_ROOT
-    / "alembic"
-    / "versions"
-    / "20261129_0900_add_technical_users_and_sessions.py"
-)
 
 
-@pytest.fixture
-def migration_db(tmp_path):
-    url = f"sqlite:///{tmp_path / 'migration.db'}"
-    engine = create_engine(url)
-    with engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE users ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-            "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-            "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "role VARCHAR(32), profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE user_sessions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "user_id INTEGER NOT NULL, "
-            "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
-            "revoked_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO users "
-            "(username, password_hash, first_name, last_name, position) "
-            "VALUES ('existing', 'hash', 'Existing', 'User', 'Staff')"
-        )
-    yield engine
-    engine.dispose()
-
-
-def _migration_module():
-    spec = importlib.util.spec_from_file_location(
-        "technical_migration", MIGRATION_PATH
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _run_with_operations(engine, action):
-    with engine.connect() as connection:
-        context = MigrationContext.configure(connection)
-        with Operations.context(context):
-            action()
-
-
-def test_migration_chain_has_one_head_after_technical_revision():
+def test_migration_chain_skips_removed_technical_account_revision():
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-
     assert scripts.get_heads() == ["20261203_0000"]
-    revision = scripts.get_revision("20261129_0900")
-    assert revision.down_revision == "20261129_0800"
-
-
-def test_upgrade_creates_only_technical_tables(migration_db):
-    module = _migration_module()
-    _run_with_operations(migration_db, module.upgrade)
-
-    inspector = inspect(migration_db)
-    assert [c["name"] for c in inspector.get_columns("technical_users")] == [
-        "id",
-        "username",
-        "password_hash",
-        "display_name",
-        "profile_image_reference",
-    ]
-    assert [c["name"] for c in inspector.get_columns("technical_sessions")] == [
-        "id",
-        "token_digest",
-        "technical_user_id",
-        "issued_at",
-        "expires_at",
-        "revoked_at",
-    ]
-
-    foreign_keys = inspector.get_foreign_keys("technical_sessions")
-    assert len(foreign_keys) == 1
-    assert foreign_keys[0]["referred_table"] == "technical_users"
-    assert foreign_keys[0]["options"].get("ondelete") == "CASCADE"
-
-    uniques = inspector.get_unique_constraints("technical_users")
-    assert any(u["column_names"] == ["username"] for u in uniques)
-    uniques = inspector.get_unique_constraints("technical_sessions")
-    assert any(u["column_names"] == ["token_digest"] for u in uniques)
-
-    # Existing HR structures are untouched, including users.role.
-    assert [c["name"] for c in inspector.get_columns("users")] == [
-        "id",
-        "username",
-        "password_hash",
-        "first_name",
-        "last_name",
-        "position",
-        "role",
-        "profile_image_reference",
-    ]
-    assert "hr_user_roles" not in inspector.get_table_names()
-    assert "user_sessions" in inspector.get_table_names()
-
-
-def test_downgrade_removes_only_technical_tables(migration_db):
-    module = _migration_module()
-    _run_with_operations(
-        migration_db,
-        lambda: (module.upgrade(), module.downgrade()),
+    assert scripts.get_revision("20261130_1000").down_revision == "20261129_0800"
+    assert not list(
+        (BACKEND_ROOT / "alembic" / "versions").glob("*technical_users*")
     )
 
-    inspector = inspect(migration_db)
-    assert "technical_users" not in inspector.get_table_names()
-    assert "technical_sessions" not in inspector.get_table_names()
-    assert "users" in inspector.get_table_names()
-    assert "hr_user_roles" not in inspector.get_table_names()
-    assert "user_sessions" in inspector.get_table_names()
-    with migration_db.connect() as connection:
-        assert connection.execute(
-            text("SELECT username FROM users")
-        ).scalar_one() == "existing"
+
+def test_unified_models_include_role_fields_and_shared_session_foreign_key():
+    users = HRUser.__table__
+    sessions = UserSession.__table__
+    assert users.name == "users"
+    assert users.c.username.unique is True
+    assert users.c.role.nullable is True
+    assert users.c.display_name.type.length == 255
+    assert users.c.display_name.nullable is True
+    assert sessions.name == "user_sessions"
+    fk = next(iter(sessions.c.user_id.foreign_keys))
+    assert fk.target_fullname == "users.id"
+    assert "technical_users" not in Base.metadata.tables
+    assert "technical_sessions" not in Base.metadata.tables

@@ -39,6 +39,8 @@ class HRUser(Base):
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     # Employee's job title or organizational position.
     position: Mapped[str] = mapped_column(String(150), nullable=False)
+    # Optional account display label used by Technical Support identities.
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # System role is separate from the employee's job title in ``position``.
     # There is deliberately no default: account creation must choose a role.
     role: Mapped[str | None] = mapped_column(String(32), nullable=True)

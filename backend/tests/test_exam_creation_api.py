@@ -1,4 +1,4 @@
-﻿"""API tests for the Issue #64 exam creation endpoint.
+"""API tests for the Issue #64 exam creation endpoint.
 
 The endpoint is exercised through a real ``TestClient`` over the production
 router registered in ``app.main``, with only the database session replaced by an
@@ -39,12 +39,8 @@ from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.technical_user import TechnicalUser  # noqa: E402
 from app.services.exam_name import ExamNameConflictError  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
-from app.services.technical_session import (  # noqa: E402
-    issue_session as issue_technical_session,
-)
 
 PASSWORD = "a-very-strong-password"
 URL = "/api/v1/exams"
@@ -57,18 +53,10 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
     "CREATE TABLE user_sessions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
-    "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
-    "CREATE TABLE technical_users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "username VARCHAR(100) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
-    "display_name VARCHAR(255) NOT NULL, profile_image_reference VARCHAR(500))",
-    "CREATE TABLE technical_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "token_digest VARCHAR(64) NOT NULL UNIQUE, technical_user_id INTEGER NOT NULL, "
     "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
     "CREATE TABLE exams ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -143,10 +131,14 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     return user
 
 
-def make_technical(db: Session, username: str) -> TechnicalUser:
-    user = TechnicalUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
+    user = HRUser(
         username=username,
-        password_hash=hash_password(PASSWORD),
+        password_hash=hash_password(password),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
         display_name="Technical User",
     )
     db.add(user)
@@ -160,8 +152,8 @@ def auth_header(db: Session, user: HRUser) -> dict[str, str]:
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def technical_header(db: Session, user: TechnicalUser) -> dict[str, str]:
-    issued = issue_technical_session(db, user.id)
+def technical_header(db: Session, user: HRUser) -> dict[str, str]:
+    issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 

@@ -1,14 +1,12 @@
 """Add global staff username reservations (Issue #245).
 
 Revision ID: 20261130_1000
-Revises: 20261129_0900
+Revises: 20261129_0800
 Create Date: 2026-11-30 10:00:00
 
-Creates one shared username registry for HR and Technical Support. The unique
-constraint on the normalized username makes cross-role uniqueness a database
-invariant, so concurrent provisioning cannot create two accounts with the same
-username. Existing accounts are backfilled first; any normalized collision
-makes the migration fail safely rather than choosing an owner.
+Creates a username registry for HR and Technical Support accounts already
+stored in the shared users table. The unique normalized username constraint
+keeps the existing reservation behavior.
 """
 
 from alembic import op
@@ -16,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision = "20261130_1000"
-down_revision = "20261129_0900"
+down_revision = "20261129_0800"
 branch_labels = None
 depends_on = None
 
@@ -39,20 +37,21 @@ def _describe(ids: list[int]) -> str:
 def _preflight(connection) -> None:
     """Fail before inserting anything if normalized usernames already collide.
 
-    Detects both cross-store collisions and duplicate normalized usernames
-    within a single store. The message names the account types and ids so an
-    administrator can resolve the conflict; it never includes password hashes,
-    tokens, or other secrets.
+    Detects normalized username collisions among HR and Technical Support roles.
     """
 
     by_normalized: dict[str, dict[str, list[int]]] = {}
-    for table, owner in (("users", "HR"), ("technical_users", "TECHNICAL_SUPPORT")):
-        rows = connection.execute(
-            sa.text(f"SELECT username, id FROM {table} ORDER BY id")
-        ).all()
-        for username, account_id in rows:
-            bucket = by_normalized.setdefault(_normalize(username), {})
-            bucket.setdefault(owner, []).append(account_id)
+    rows = connection.execute(
+        sa.text(
+            "SELECT username, id, role FROM users "
+            "WHERE role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport') "
+            "ORDER BY id"
+        )
+    ).all()
+    for username, account_id, role in rows:
+        owner = "TECHNICAL_SUPPORT" if role == "TechnicalSupport" else "HR"
+        bucket = by_normalized.setdefault(_normalize(username), {})
+        bucket.setdefault(owner, []).append(account_id)
 
     problems: list[str] = []
     for normalized, owners in sorted(by_normalized.items()):
@@ -85,6 +84,13 @@ def upgrade() -> None:
     # Preflight before any DDL: a collision must leave no table and no rows.
     connection = op.get_bind()
     _preflight(connection)
+    rows = connection.execute(
+        sa.text(
+            "SELECT username, id, role FROM users "
+            "WHERE role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport') "
+            "ORDER BY id"
+        )
+    ).all()
 
     op.create_table(
         "staff_username_reservations",
@@ -105,41 +111,24 @@ def upgrade() -> None:
 
     # Alembic's Operations context does not apply SQLite autoincrement to an
     # INSERT ... SELECT, so assign ids explicitly in a deterministic order.
-    hr_rows = connection.execute(
-        sa.text("SELECT username, id FROM users ORDER BY id")
-    ).all()
-    technical_rows = connection.execute(
-        sa.text("SELECT username, id FROM technical_users ORDER BY id")
-    ).all()
     reservation_id = 1
-    for username, hr_user_id in hr_rows:
+    for username, user_id, role in rows:
+        owner = "TECHNICAL_SUPPORT" if role == "TechnicalSupport" else "HR"
+        hr_user_id = user_id if owner == "HR" else None
+        technical_user_id = user_id if owner == "TECHNICAL_SUPPORT" else None
         connection.execute(
             sa.text(
                 "INSERT INTO staff_username_reservations "
                 "(id, username, normalized_username, owner, hr_user_id, "
-                "technical_user_id) VALUES (:id, :username, :normalized, 'HR', "
-                ":hr_user_id, NULL)"
+                "technical_user_id) VALUES (:id, :username, :normalized, :owner, "
+                ":hr_user_id, :technical_user_id)"
             ),
             {
                 "id": reservation_id,
                 "username": username,
                 "normalized": _normalize(username),
+                "owner": owner,
                 "hr_user_id": hr_user_id,
-            },
-        )
-        reservation_id += 1
-    for username, technical_user_id in technical_rows:
-        connection.execute(
-            sa.text(
-                "INSERT INTO staff_username_reservations "
-                "(id, username, normalized_username, owner, hr_user_id, "
-                "technical_user_id) VALUES (:id, :username, :normalized, "
-                "'TECHNICAL_SUPPORT', NULL, :technical_user_id)"
-            ),
-            {
-                "id": reservation_id,
-                "username": username,
-                "normalized": _normalize(username),
                 "technical_user_id": technical_user_id,
             },
         )

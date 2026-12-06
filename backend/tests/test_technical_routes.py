@@ -1,4 +1,4 @@
-"""Focused Technical Team route boundary tests (Issue #250).
+﻿"""Focused Technical Team route boundary tests (Issue #250).
 
 These tests exercise the real application router and assert that the Technical
 Team surface exposes only operational health information and that no public
@@ -14,8 +14,8 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password
 from app.database.connection import get_db
 from app.main import app
-from app.models.technical_user import TechnicalUser
-from app.services.technical_session import issue_session
+from app.models.hr_user import HRUser
+from app.services.user_session import issue_session
 
 
 PASSWORD = "a-very-strong-password"
@@ -52,20 +52,18 @@ def db():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE technical_users ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "username VARCHAR(100) NOT NULL UNIQUE, "
-            "password_hash VARCHAR(255) NOT NULL, "
-            "display_name VARCHAR(255) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "CREATE TABLE users ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
+            "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
+            "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
+            "role VARCHAR(32))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE technical_sessions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "technical_user_id INTEGER NOT NULL, "
-            "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
-            "revoked_at DATETIME)"
+            "CREATE TABLE user_sessions ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
+            "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
+            "expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
     session = Session(engine)
     try:
@@ -84,19 +82,22 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def make_technical(db: Session) -> TechnicalUser:
-    user = TechnicalUser(
-        username="tech.one",
-        password_hash=hash_password(PASSWORD),
-        display_name="Tech One",
-        profile_image_reference=None,
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
+    user = HRUser(
+        username=username,
+        password_hash=hash_password(password),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
+        display_name="Technical User",
     )
     db.add(user)
     db.commit()
     return user
 
 
-def auth_header(db: Session, user: TechnicalUser) -> dict[str, str]:
+def auth_header(db: Session, user: HRUser) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}

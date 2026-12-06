@@ -21,6 +21,7 @@ def upgrade() -> None:
         sa.Column("first_name", sa.String(length=100), nullable=False),
         sa.Column("last_name", sa.String(length=100), nullable=False),
         sa.Column("position", sa.String(length=150), nullable=False),
+        sa.Column("display_name", sa.String(length=255), nullable=True),
         sa.Column("role", sa.String(length=32), nullable=True),
         sa.Column("profile_image_reference", sa.String(length=500), nullable=True),
         sa.CheckConstraint(

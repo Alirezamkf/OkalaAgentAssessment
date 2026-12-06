@@ -13,6 +13,8 @@ def test_hr_user_has_exactly_the_approved_columns() -> None:
         "first_name",
         "last_name",
         "position",
+        "display_name",
+        "role",
         "profile_image_reference",
     }
 
@@ -37,4 +39,4 @@ def test_username_relationships_are_unchanged() -> None:
         relationship.key
         for relationship in HRUser.__mapper__.relationships
     }
-    assert relationship_names == {"hr_decided_attempts"}
+    assert relationship_names == {"hr_decided_attempts", "sessions"}
