@@ -1,4 +1,4 @@
-﻿"""Exam configuration, lifecycle, and candidate-invitation endpoints.
+"""Exam configuration, lifecycle, and candidate-invitation endpoints.
 
 This module exposes exam creation, exam configuration updates, exam publication,
 and candidate registration to HR. Every handler is deliberately thin: it
