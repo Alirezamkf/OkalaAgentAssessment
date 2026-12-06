@@ -43,8 +43,8 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["hr_user_id"],
-            ["hr_users.id"],
-            name="fk_hr_user_roles_hr_user_id_hr_users",
+            ["users.id"],
+            name="fk_hr_user_roles_hr_user_id_users",
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("hr_user_id"),

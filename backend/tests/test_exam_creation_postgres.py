@@ -54,11 +54,11 @@ def hr_user_id(engine):
             text("DELETE FROM exams WHERE name LIKE :prefix"), {"prefix": "ISSUE63_%"}
         )
         connection.execute(
-            text("DELETE FROM hr_users WHERE username = :u"), {"u": username}
+            text("DELETE FROM users WHERE username = :u"), {"u": username}
         )
         hr_id = connection.execute(
             text(
-                "INSERT INTO hr_users (username, password_hash, first_name, "
+                "INSERT INTO users (username, password_hash, first_name, "
                 "last_name, position) VALUES (:u, 'hash', 'A', 'B', 'Recruiter') "
                 "RETURNING id"
             ),
@@ -73,7 +73,7 @@ def hr_user_id(engine):
                 text("DELETE FROM exams WHERE name LIKE :prefix"), {"prefix": "ISSUE63_%"}
             )
             connection.execute(
-                text("DELETE FROM hr_users WHERE username = :u"), {"u": username}
+                text("DELETE FROM users WHERE username = :u"), {"u": username}
             )
 
 

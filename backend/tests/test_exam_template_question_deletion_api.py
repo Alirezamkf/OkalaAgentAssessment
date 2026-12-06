@@ -78,7 +78,7 @@ URL = "/api/v1/exam-templates/{exam_template_id}/questions/{question_id}"
 ROUTE_MODULE = "app.api.v1.exam_template_questions"
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -105,7 +105,7 @@ DDL = [
     "created_by_hr_user_id INTEGER NOT NULL, "
     "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
     "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(length(name) >= 1))",
     "CREATE TABLE exam_template_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -142,7 +142,7 @@ DDL = [
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
     "CREATE TABLE exam_questions ("

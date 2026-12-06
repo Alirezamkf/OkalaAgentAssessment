@@ -54,7 +54,7 @@ def test_exam_hr_relationship_is_one_way() -> None:
     assert "created_exams" not in hr_relationships
     assert Exam.__table__.c.created_by_hr_user_id.nullable is False
     assert any(
-        "hr_users.id" in str(foreign_key)
+        "users.id" in str(foreign_key)
         for foreign_key in Exam.__table__.c.created_by_hr_user_id.foreign_keys
     )
 

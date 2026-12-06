@@ -25,7 +25,7 @@ def migration_db(tmp_path):
     engine = create_engine(url)
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -44,7 +44,7 @@ def migration_db(tmp_path):
             "revoked_at DATETIME)"
         )
         connection.exec_driver_sql(
-            "INSERT INTO hr_users "
+            "INSERT INTO users "
             "(username, password_hash, first_name, last_name, position) "
             "VALUES ('existing', 'hash', 'Existing', 'User', 'Staff')"
         )
@@ -110,7 +110,7 @@ def test_upgrade_creates_only_technical_tables(migration_db):
     assert any(u["column_names"] == ["token_digest"] for u in uniques)
 
     # Existing HR structures are untouched, including the seven-column table.
-    assert [c["name"] for c in inspector.get_columns("hr_users")] == [
+    assert [c["name"] for c in inspector.get_columns("users")] == [
         "id",
         "username",
         "password_hash",
@@ -133,10 +133,10 @@ def test_downgrade_removes_only_technical_tables(migration_db):
     inspector = inspect(migration_db)
     assert "technical_users" not in inspector.get_table_names()
     assert "technical_sessions" not in inspector.get_table_names()
-    assert "hr_users" in inspector.get_table_names()
+    assert "users" in inspector.get_table_names()
     assert "hr_user_roles" in inspector.get_table_names()
     assert "hr_sessions" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(
-            text("SELECT username FROM hr_users")
+            text("SELECT username FROM users")
         ).scalar_one() == "existing"

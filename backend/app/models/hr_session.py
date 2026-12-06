@@ -2,7 +2,7 @@
 
 Only the SHA-256 digest of a session token is stored; the raw token is returned
 to the caller once and is never persisted. Sessions are independent of the
-seven-column ``hr_users`` table and of candidate invitation tokens.
+seven-column ``users`` table and of candidate invitation tokens.
 """
 
 from datetime import datetime
@@ -31,8 +31,8 @@ class HRSession(Base):
         ),
         ForeignKeyConstraint(
             ["hr_user_id"],
-            ["hr_users.id"],
-            name="fk_hr_sessions_hr_user_id_hr_users",
+            ["users.id"],
+            name="fk_hr_sessions_hr_user_id_users",
             ondelete="CASCADE",
         ),
     )

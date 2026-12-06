@@ -1,6 +1,6 @@
-"""Authoritative HR role assignment, stored separately from hr_users.
+"""Authoritative HR role assignment, stored separately from users.
 
-The approved hr_users table has exactly seven columns and must not gain a
+The approved users table has exactly seven columns and must not gain a
 role column. One row in this table is the single effective role assignment for
 one HR account: hr_user_id is both the primary key and a foreign key, so an
 account cannot hold multiple conflicting roles.
@@ -31,7 +31,7 @@ class HRUserRole(Base):
     # role per HR account. Deleting the account removes its assignment.
     hr_user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("hr_users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
         autoincrement=False,
     )

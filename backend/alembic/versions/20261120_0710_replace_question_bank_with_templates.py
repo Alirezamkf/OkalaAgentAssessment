@@ -14,7 +14,7 @@ def upgrade() -> None:
     # One complete initial PostgreSQL schema is created at this revision.
 
     op.create_table(
-        "hr_users",
+        "users",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
         sa.Column("username", sa.String(length=100), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(length=255), nullable=False),
@@ -34,7 +34,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint("length(name) >= 1", name="ck_exam_templates_name_not_empty"),
-        sa.ForeignKeyConstraint(["created_by_hr_user_id"], ["hr_users.id"]),
+        sa.ForeignKeyConstraint(["created_by_hr_user_id"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_exam_templates_created_by_hr_user_id", "exam_templates", ["created_by_hr_user_id"], unique=False)
@@ -93,7 +93,7 @@ def upgrade() -> None:
         sa.CheckConstraint("duration_minutes >= 20 AND duration_minutes <= 25", name="ck_exams_duration_minutes_range"),
         sa.CheckConstraint("available_until > available_from", name="ck_exams_availability_order"),
         sa.ForeignKeyConstraint(["exam_template_id"], ["exam_templates.id"]),
-        sa.ForeignKeyConstraint(["created_by_hr_user_id"], ["hr_users.id"]),
+        sa.ForeignKeyConstraint(["created_by_hr_user_id"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("name", name="uq_exams_name"),
     )
@@ -200,7 +200,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["exam_invitation_id", "candidate_id", "exam_id"], ["exam_invitations.id", "exam_invitations.candidate_id", "exam_invitations.exam_id"], name="fk_attempt_invitation_identity"),
         sa.ForeignKeyConstraint(["exam_id"], ["exams.id"]),
         sa.ForeignKeyConstraint(["candidate_id"], ["candidates.id"]),
-        sa.ForeignKeyConstraint(["hr_decided_by_id"], ["hr_users.id"]),
+        sa.ForeignKeyConstraint(["hr_decided_by_id"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("exam_invitation_id", name="uq_assessment_attempts_invitation_id"),
         sa.UniqueConstraint("id", "exam_invitation_id", name="uq_assessment_attempts_id_invitation"),
@@ -372,4 +372,4 @@ def downgrade() -> None:
     op.drop_index("ix_exam_templates_created_by_hr_user_id", table_name="exam_templates")
     op.drop_table("exam_templates")
 
-    op.drop_table("hr_users")
+    op.drop_table("users")

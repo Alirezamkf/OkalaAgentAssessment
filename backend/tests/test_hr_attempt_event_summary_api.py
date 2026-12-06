@@ -75,7 +75,7 @@ APPROVED_EVENT_VALUES = [
 ]
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "

@@ -18,7 +18,7 @@ class HRUser(Base):
     declarative convention and registers its table in ``Base.metadata``.
     """
 
-    __tablename__ = "hr_users"
+    __tablename__ = "users"
 
     # Unique numeric identifier generated automatically for each user.
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

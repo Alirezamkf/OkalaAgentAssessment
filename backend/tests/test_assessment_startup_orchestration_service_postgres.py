@@ -29,7 +29,7 @@ than a skip: skipping there would leave an operator believing the suite ran when
 it had actually refused to.
 
 *The row guard.* ``delete_issue120_rows`` deletes only rows this suite created,
-identified by the ``ISSUE120_`` prefix on ``hr_users.username``, ``exams.name``,
+identified by the ``ISSUE120_`` prefix on ``users.username``, ``exams.name``,
 and ``candidates.first_name``. The prefix is matched as a literal with
 ``ESCAPE '!'``, so the underscore in ``ISSUE120_`` cannot act as a wildcard and
 near-miss names are left alone. Deletion follows foreign-key order from the
@@ -121,7 +121,7 @@ NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 MINUTE = timedelta(minutes=1)
 
-# Every object this suite creates carries this prefix on hr_users.username,
+# Every object this suite creates carries this prefix on users.username,
 # exams.name, and candidates.first_name. Cleanup uses it to delete only its own
 # rows, so a shared disposable database keeps everything else.
 PREFIX = "ISSUE120_"
@@ -388,7 +388,7 @@ def delete_issue120_rows(connection) -> None:
         {"pattern": PREFIX_PATTERN},
     )
     connection.execute(
-        text("DELETE FROM hr_users WHERE username LIKE :pattern ESCAPE '!'"),
+        text("DELETE FROM users WHERE username LIKE :pattern ESCAPE '!'"),
         {"pattern": PREFIX_PATTERN},
     )
 
@@ -1455,7 +1455,7 @@ def test_cleanup_removes_only_issue120_rows(engine):
             text("DELETE FROM exams WHERE id = :id"), {"id": foreign_exam_id}
         )
         connection.execute(
-            text("DELETE FROM hr_users WHERE id = :id"), {"id": foreign_hr_id}
+            text("DELETE FROM users WHERE id = :id"), {"id": foreign_hr_id}
         )
 
 

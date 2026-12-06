@@ -29,7 +29,7 @@ than a skip: skipping there would leave an operator believing the suite ran when
 it had actually refused to.
 
 *The row guard.* ``delete_issue116_rows`` deletes only rows this suite created,
-identified by the ``ISSUE116_`` prefix on ``hr_users.username``, ``exams.name``,
+identified by the ``ISSUE116_`` prefix on ``users.username``, ``exams.name``,
 and ``candidates.first_name``. The prefix is matched as a literal with
 ``ESCAPE '!'``, so the underscore in ``ISSUE116_`` cannot act as a wildcard and
 near-miss names are left alone. Deletion follows foreign-key order from the
@@ -127,7 +127,7 @@ pytestmark = pytest.mark.skipif(
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
-# Every object this suite creates carries this prefix on hr_users.username,
+# Every object this suite creates carries this prefix on users.username,
 # exams.name, and candidates.first_name. Cleanup uses it to delete only its own
 # rows, so a shared disposable database keeps everything else.
 PREFIX = "ISSUE116_"
@@ -356,7 +356,7 @@ def delete_issue116_rows(connection) -> None:
     """Delete only the rows this suite created, in foreign-key-safe order.
 
     Scoping is by the ``ISSUE116_`` prefix the seed writes onto
-    ``hr_users.username``, ``exams.name``, and ``candidates.first_name``, matched
+    ``users.username``, ``exams.name``, and ``candidates.first_name``, matched
     with an escaped LIKE so the literal underscore cannot act as a wildcard. No
     statement here is unscoped, so a database that also holds unrelated data
     keeps all of it.
@@ -418,7 +418,7 @@ def delete_issue116_rows(connection) -> None:
         prefix,
     )
     connection.execute(
-        text("DELETE FROM hr_users WHERE username LIKE :prefix ESCAPE '!'"),
+        text("DELETE FROM users WHERE username LIKE :prefix ESCAPE '!'"),
         prefix,
     )
 
@@ -1265,7 +1265,7 @@ def test_cleanup_removes_only_issue116_rows(engine):
 
     # And the tables are not empty, which an unscoped delete would have made them.
     for table in (
-        "hr_users",
+        "users",
         "exams",
         "candidates",
         "exam_invitations",
@@ -1360,7 +1360,7 @@ def test_cleanup_does_not_match_names_where_the_underscore_is_a_wildcard(engine)
             {"id": near_miss_candidate_id},
         )
         connection.execute(
-            text("DELETE FROM hr_users WHERE id = :id"), {"id": near_miss_hr_id}
+            text("DELETE FROM users WHERE id = :id"), {"id": near_miss_hr_id}
         )
 
 

@@ -247,7 +247,7 @@ def test_sqlite_other_unique_constraint_is_preserved(db):
         first_name="Test", last_name="HR", position="HR",
     )))
 
-    assert "hr_users.username" in str(error.orig)
+    assert "users.username" in str(error.orig)
     with pytest.raises(IntegrityError) as preserved:
         translate_token_conflict(error)
     assert preserved.value is error

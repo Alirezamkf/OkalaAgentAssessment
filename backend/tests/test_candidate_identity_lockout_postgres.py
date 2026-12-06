@@ -112,7 +112,7 @@ def cleanup(connection) -> None:
         {"marker": PREFIX.strip("_")},
     )
     connection.execute(
-        text("DELETE FROM hr_users WHERE username LIKE :prefix"),
+        text("DELETE FROM users WHERE username LIKE :prefix"),
         {"prefix": f"issue90_%"},
     )
 
@@ -125,7 +125,7 @@ def hr_user_id(engine):
         cleanup(connection)
         hr_id = connection.execute(
             text(
-                "INSERT INTO hr_users (username, password_hash, first_name, "
+                "INSERT INTO users (username, password_hash, first_name, "
                 "last_name, position) VALUES (:u, 'hash', 'A', 'B', 'Recruiter') "
                 "RETURNING id"
             ),

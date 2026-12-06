@@ -62,7 +62,7 @@ NOW = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 MINUTE = timedelta(minutes=1)
 
-# Every object this suite creates carries this prefix on hr_users.username,
+# Every object this suite creates carries this prefix on users.username,
 # exams.name, and candidates.first_name. Cleanup uses it to delete only its own
 # rows, so a shared disposable database keeps everything else.
 PREFIX = "ISSUE123_"
@@ -283,7 +283,7 @@ def delete_issue123_rows(connection) -> None:
         {"pattern": PREFIX_PATTERN},
     )
     connection.execute(
-        text("DELETE FROM hr_users WHERE username LIKE :pattern ESCAPE '!'"),
+        text("DELETE FROM users WHERE username LIKE :pattern ESCAPE '!'"),
         {"pattern": PREFIX_PATTERN},
     )
 

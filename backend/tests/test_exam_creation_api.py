@@ -8,7 +8,7 @@ about validation, name allocation, or persistence is simulated.
 
 The SQLite schema mirrors the constraints the alembic migration puts on
 ``exams``: the name UNIQUE constraint, the duration range, the availability
-ordering, and the foreign key to ``hr_users``. Foreign keys are enforced so a
+ordering, and the foreign key to ``users``. Foreign keys are enforced so a
 missing creator would fail the same way it fails in production.
 
 Assertions are made on observable HTTP responses and on persisted rows. Where a
@@ -54,7 +54,7 @@ AVAILABLE_FROM = "2026-12-01T09:00:00+00:00"
 AVAILABLE_UNTIL = "2026-12-01T17:00:00+00:00"
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -83,7 +83,7 @@ DDL = [
     "available_from DATETIME NOT NULL, "
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
 ]

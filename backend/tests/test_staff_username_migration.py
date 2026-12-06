@@ -26,7 +26,7 @@ def migration_db():
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -82,7 +82,7 @@ def _seed(engine, hr_usernames=(), technical_usernames=()):
         for username in hr_usernames:
             connection.execute(
                 text(
-                    "INSERT INTO hr_users "
+                    "INSERT INTO users "
                     "(username, password_hash, first_name, last_name, position) "
                     "VALUES (:u, 'h', 'H', 'R', 'Recruiter')"
                 ),
@@ -213,12 +213,12 @@ def test_postgres_sequence_advances_after_populated_backfill():
             "technical_users",
             "hr_user_roles",
             "hr_sessions",
-            "hr_users",
+            "users",
         ):
             connection.execute(text(f"DELETE FROM {table}"))
         connection.execute(
             text(
-                "INSERT INTO hr_users "
+                "INSERT INTO users "
                 "(username, password_hash, first_name, last_name, position) "
                 "VALUES ('seq.hr', 'h', 'H', 'R', 'Recruiter'), "
                 "('seq.hr2', 'h', 'H', 'R', 'Recruiter')"
@@ -246,7 +246,7 @@ def test_postgres_sequence_advances_after_populated_backfill():
     session = Session(engine)
     try:
         user = session.scalar(
-            text("SELECT id FROM hr_users WHERE username = 'seq.hr'")
+            text("SELECT id FROM users WHERE username = 'seq.hr'")
         )
         new_reservation = reserve_staff_username(
             session,

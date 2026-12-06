@@ -63,7 +63,7 @@ AVAILABLE_FROM = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
 AVAILABLE_UNTIL = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 
 SCHEMA_DDL = (
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -72,7 +72,7 @@ SCHEMA_DDL = (
     "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
     "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
     "created_at DATETIME, updated_at DATETIME, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id))",
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
     "CREATE TABLE exam_template_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_id INTEGER NOT NULL, "
     "question_text TEXT NOT NULL, position INTEGER NOT NULL, score INTEGER NOT NULL, "
@@ -91,7 +91,7 @@ SCHEMA_DDL = (
     "duration_minutes INTEGER NOT NULL DEFAULT 25, available_from DATETIME NOT NULL, "
     "available_until DATETIME NOT NULL, created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id))",
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
     "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
@@ -145,7 +145,7 @@ def db():
         for statement in SCHEMA_DDL:
             connection.exec_driver_sql(statement)
         connection.exec_driver_sql(
-            "INSERT INTO hr_users (id, username, password_hash, first_name, "
+            "INSERT INTO users (id, username, password_hash, first_name, "
             "last_name, position) VALUES (1, 'hr1', 'hash', 'A', 'B', 'Recruiter')"
         )
         connection.exec_driver_sql("INSERT INTO candidates (id) VALUES (1)")

@@ -100,7 +100,7 @@ class AssessmentAttempt(Base):
         default=HRDecision.UNSET,
         server_default=text("'Unset'"),
     )
-    hr_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("hr_users.id"), nullable=True)
+    hr_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     hr_decision_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     exam: Mapped["Exam"] = relationship(back_populates="attempts")
