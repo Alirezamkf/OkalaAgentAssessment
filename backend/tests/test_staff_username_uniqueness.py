@@ -44,7 +44,7 @@ def db():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -138,7 +138,7 @@ def test_concurrent_hr_and_technical_provisioning_has_one_winner(hr_first: bool)
         for table in (
             "staff_username_reservations",
             "technical_users",
-            "hr_users",
+            "users",
         ):
             connection.execute(
                 text(f"DELETE FROM {table} WHERE username = :u"), {"u": username}
@@ -205,7 +205,7 @@ def test_concurrent_hr_and_technical_provisioning_has_one_winner(hr_first: bool)
     check = create_engine(POSTGRES_URL)
     with check.connect() as connection:
         hr_count = connection.execute(
-            text("SELECT COUNT(*) FROM hr_users WHERE username = :u"), {"u": username}
+            text("SELECT COUNT(*) FROM users WHERE username = :u"), {"u": username}
         ).scalar()
         tech_count = connection.execute(
             text("SELECT COUNT(*) FROM technical_users WHERE username = :u"),

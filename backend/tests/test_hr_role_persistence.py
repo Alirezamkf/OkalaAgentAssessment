@@ -32,7 +32,7 @@ def db():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -42,7 +42,7 @@ def db():
             "CREATE TABLE hr_user_roles ("
             "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
             "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')), "
-            "FOREIGN KEY(hr_user_id) REFERENCES hr_users(id) ON DELETE CASCADE)"
+            "FOREIGN KEY(hr_user_id) REFERENCES users(id) ON DELETE CASCADE)"
         )
 
     session = Session(engine)
@@ -106,7 +106,7 @@ def test_role_table_uses_hr_user_id_as_primary_and_foreign_key():
     assert [column.name for column in table.primary_key.columns] == ["hr_user_id"]
     assert len(table.foreign_keys) == 1
     foreign_key = next(iter(table.foreign_keys))
-    assert foreign_key.target_fullname == "hr_users.id"
+    assert foreign_key.target_fullname == "users.id"
     assert foreign_key.ondelete == "CASCADE"
 
 
@@ -211,7 +211,7 @@ def test_deleting_hr_user_cascades_to_role_assignment(db):
 
     # Use SQL directly: the HRUser ORM also maps hr_decided_attempts, whose
     # table is outside this focused fixture.
-    db.execute(text("DELETE FROM hr_users WHERE id = :id"), {"id": hr_user.id})
+    db.execute(text("DELETE FROM users WHERE id = :id"), {"id": hr_user.id})
     db.commit()
 
     assert db.execute(text("SELECT COUNT(*) FROM hr_user_roles")).scalar_one() == 0

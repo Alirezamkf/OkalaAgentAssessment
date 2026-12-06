@@ -59,7 +59,7 @@ PASSWORD = "a-very-strong-password"
 URL = "/api/v1/exam-templates/{exam_template_id}/questions"
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -86,7 +86,7 @@ DDL = [
     "created_by_hr_user_id INTEGER NOT NULL, "
     "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
     "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(length(name) >= 1))",
     "CREATE TABLE exam_template_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "

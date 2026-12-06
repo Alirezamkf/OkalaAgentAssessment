@@ -61,7 +61,7 @@ AVAILABLE_FROM = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 AVAILABLE_UNTIL = datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc)
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -91,7 +91,7 @@ DDL = [
     "available_from DATETIME NOT NULL, "
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
     "CREATE TABLE assessment_attempts ("

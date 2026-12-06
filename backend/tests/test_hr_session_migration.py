@@ -22,14 +22,14 @@ def migration_db(tmp_path):
     engine = create_engine(url)
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
             "profile_image_reference VARCHAR(500))"
         )
         connection.exec_driver_sql(
-            "INSERT INTO hr_users "
+            "INSERT INTO users "
             "(username, password_hash, first_name, last_name, position) "
             "VALUES ('existing', 'hash', 'Existing', 'User', 'Staff')"
         )
@@ -61,12 +61,12 @@ def test_migration_chain_has_one_head_after_session_revision():
     assert revision.down_revision == "20261128_0700"
 
 
-def test_upgrade_creates_session_table_and_preserves_hr_users(migration_db):
+def test_upgrade_creates_session_table_and_preserves_users(migration_db):
     module = _migration_module()
     _run_with_operations(migration_db, module.upgrade)
 
     inspector = inspect(migration_db)
-    assert [c["name"] for c in inspector.get_columns("hr_users")] == [
+    assert [c["name"] for c in inspector.get_columns("users")] == [
         "id",
         "username",
         "password_hash",
@@ -88,7 +88,7 @@ def test_upgrade_creates_session_table_and_preserves_hr_users(migration_db):
 
     foreign_keys = inspector.get_foreign_keys("hr_sessions")
     assert len(foreign_keys) == 1
-    assert foreign_keys[0]["referred_table"] == "hr_users"
+    assert foreign_keys[0]["referred_table"] == "users"
     assert foreign_keys[0]["options"].get("ondelete") == "CASCADE"
 
     uniques = inspector.get_unique_constraints("hr_sessions")
@@ -99,7 +99,7 @@ def test_upgrade_creates_session_table_and_preserves_hr_users(migration_db):
             text("SELECT COUNT(*) FROM hr_sessions")
         ).scalar_one() == 0
         assert connection.execute(
-            text("SELECT username FROM hr_users")
+            text("SELECT username FROM users")
         ).scalar_one() == "existing"
 
 
@@ -112,8 +112,8 @@ def test_downgrade_removes_only_session_table(migration_db):
 
     inspector = inspect(migration_db)
     assert "hr_sessions" not in inspector.get_table_names()
-    assert "hr_users" in inspector.get_table_names()
+    assert "users" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(
-            text("SELECT username FROM hr_users")
+            text("SELECT username FROM users")
         ).scalar_one() == "existing"

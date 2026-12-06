@@ -28,7 +28,7 @@ class ExamTemplate(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_hr_user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("hr_users.id"),
+        ForeignKey("users.id"),
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(

@@ -30,8 +30,8 @@ def upgrade() -> None:
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
             ["hr_user_id"],
-            ["hr_users.id"],
-            name="fk_hr_sessions_hr_user_id_hr_users",
+            ["users.id"],
+            name="fk_hr_sessions_hr_user_id_users",
             ondelete="CASCADE",
         ),
         sa.UniqueConstraint(

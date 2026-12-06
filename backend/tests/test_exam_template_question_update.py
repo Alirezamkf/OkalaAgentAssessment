@@ -66,7 +66,7 @@ from app.services.exam_template_question_update import (  # noqa: E402
 from app.services.hr_session import AuthenticatedHR  # noqa: E402
 
 DDL = [
-    "CREATE TABLE hr_users ("
+    "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -81,7 +81,7 @@ DDL = [
     "created_by_hr_user_id INTEGER NOT NULL, "
     "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
     "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(length(name) >= 1))",
     "CREATE TABLE exam_template_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -118,7 +118,7 @@ DDL = [
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
     "CREATE TABLE exam_questions ("
@@ -968,7 +968,7 @@ def test_the_question_position_violation_detector_accepts_only_its_constraint(db
         ),
     )
     unrelated = SAIntegrityError(
-        "stmt", {}, Exception("UNIQUE constraint failed: hr_users.username")
+        "stmt", {}, Exception("UNIQUE constraint failed: users.username")
     )
 
     assert _is_question_position_violation(position_error) is True
@@ -988,7 +988,7 @@ def test_the_option_position_violation_detector_accepts_only_its_constraint(db):
         ),
     )
     unrelated = SAIntegrityError(
-        "stmt", {}, Exception("UNIQUE constraint failed: hr_users.username")
+        "stmt", {}, Exception("UNIQUE constraint failed: users.username")
     )
 
     assert _is_option_position_violation(option_error) is True
@@ -1108,7 +1108,7 @@ def test_an_unrelated_integrity_failure_is_re_raised_unchanged(db):
 
     original_flush = Session.flush
     unrelated = IntegrityError(
-        "stmt", {}, Exception("UNIQUE constraint failed: hr_users.username")
+        "stmt", {}, Exception("UNIQUE constraint failed: users.username")
     )
 
     def failing_flush(self, *args, **kwargs):

@@ -44,7 +44,7 @@ def db():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -254,7 +254,7 @@ def test_malformed_requests_are_rejected_safely(client, db, body) -> None:
         {"identity_type": "HR"},
         {"hr_role": "HRManagement"},
         {"identity": {"identity_type": "HR", "hr_role": "HRManagement"}},
-        {"account_source": "hr_users"},
+        {"account_source": "users"},
         {"trusted_destination": "HR_MANAGEMENT_PORTAL"},
     ],
 )

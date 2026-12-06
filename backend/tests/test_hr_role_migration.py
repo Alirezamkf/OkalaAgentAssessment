@@ -1,7 +1,7 @@
 """Verify the HR role migration on an isolated SQLite database.
 
 The baseline migration uses PostgreSQL-only DDL (CREATE TYPE), so this test
-creates a minimal hr_users table directly and runs the new revision's
+creates a minimal users table directly and runs the new revision's
 upgrade()/downgrade() functions through an isolated Alembic Operations context.
 The revision chain is checked separately from the real script directory.
 """
@@ -28,14 +28,14 @@ def migration_db(tmp_path):
     engine = create_engine(url)
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
             "profile_image_reference VARCHAR(500))"
         )
         connection.exec_driver_sql(
-            "INSERT INTO hr_users "
+            "INSERT INTO users "
             "(username, password_hash, first_name, last_name, position) "
             "VALUES ('existing', 'hash', 'Existing', 'User', 'Staff')"
         )
@@ -74,12 +74,12 @@ def test_migration_chain_has_one_head_after_role_revision():
     assert technical_revision.down_revision == "20261129_0800"
 
 
-def test_upgrade_creates_role_table_and_preserves_hr_users(migration_db):
+def test_upgrade_creates_role_table_and_preserves_users(migration_db):
     module = _migration_module()
     _run_with_operations(migration_db, module.upgrade)
 
     inspector = inspect(migration_db)
-    columns = [column["name"] for column in inspector.get_columns("hr_users")]
+    columns = [column["name"] for column in inspector.get_columns("users")]
     assert columns == [
         "id",
         "username",
@@ -98,7 +98,7 @@ def test_upgrade_creates_role_table_and_preserves_hr_users(migration_db):
 
     foreign_keys = inspector.get_foreign_keys("hr_user_roles")
     assert len(foreign_keys) == 1
-    assert foreign_keys[0]["referred_table"] == "hr_users"
+    assert foreign_keys[0]["referred_table"] == "users"
     assert foreign_keys[0]["constrained_columns"] == ["hr_user_id"]
     assert foreign_keys[0]["referred_columns"] == ["id"]
     assert foreign_keys[0]["options"].get("ondelete") == "CASCADE"
@@ -108,7 +108,7 @@ def test_upgrade_creates_role_table_and_preserves_hr_users(migration_db):
             text("SELECT COUNT(*) FROM hr_user_roles")
         ).scalar_one() == 0
         assert connection.execute(
-            text("SELECT username FROM hr_users")
+            text("SELECT username FROM users")
         ).scalar_one() == "existing"
 
 
@@ -121,8 +121,8 @@ def test_downgrade_removes_only_role_table(migration_db):
 
     inspector = inspect(migration_db)
     assert "hr_user_roles" not in inspector.get_table_names()
-    assert "hr_users" in inspector.get_table_names()
+    assert "users" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(
-            text("SELECT username FROM hr_users")
+            text("SELECT username FROM users")
         ).scalar_one() == "existing"

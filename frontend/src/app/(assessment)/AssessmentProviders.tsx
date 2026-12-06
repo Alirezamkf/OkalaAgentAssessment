@@ -23,13 +23,13 @@ type ParsedRoute = {
 function hrefForSnapshot(snapshot: AppRouteSnapshot): string {
   switch (snapshot.route) {
     case "login":
-      return "/portal/login";
+      return "/login";
     case "portal-home":
       return "/hr/dashboard";
     case "hr-management":
       return "/hr/management";
     case "hr-exam":
-      if (snapshot.hrExamSection === "candidates") return "/hr/candidates";
+      if (snapshot.hrExamSection === "candidates") return "/hr/exams?section=candidates";
       if (snapshot.hrExamSection === "exam-report") {
         return `/hr/reports/${encodeURIComponent(snapshot.selectedExamReportId)}`;
       }
@@ -49,7 +49,7 @@ function parseRoute(
   const params = new URLSearchParams(search);
   const base = { ...current };
 
-  if (pathname === "/portal/login") {
+  if (pathname === "/login") {
     return { route: "login", snapshot: { ...base, route: "login" } };
   }
   if (pathname === "/hr/dashboard") {
@@ -57,12 +57,6 @@ function parseRoute(
   }
   if (pathname === "/hr/management") {
     return { route: "hr-management", snapshot: { ...base, route: "hr-management" } };
-  }
-  if (pathname === "/hr/candidates") {
-    return {
-      route: "hr-exam",
-      snapshot: { ...base, route: "hr-exam", hrExamSection: "candidates" },
-    };
   }
   if (pathname === "/hr/exams") {
     const section = params.get("section");
@@ -127,12 +121,12 @@ function parseRoute(
 function landingForRole(role: string): string {
   if (role === "TechnicalOps") return "/developer/dashboard";
   if (role === "HRManagement" || role === "HRAdmin") return "/hr/dashboard";
-  return "/hr/candidates";
+  return "/hr/exams?section=candidates";
 }
 
 function deniedPath(pathname: string, route: PortalRoute, role: string | null): string | null {
   if (!pathname.startsWith("/hr/") && !pathname.startsWith("/developer/")) return null;
-  if (!role || route === "login") return "/portal/login";
+  if (!role || route === "login") return "/login";
 
   if (pathname.startsWith("/developer/")) {
     return role === "TechnicalOps" ? null : landingForRole(role);

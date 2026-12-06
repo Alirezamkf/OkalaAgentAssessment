@@ -46,7 +46,7 @@ def _preflight(connection) -> None:
     """
 
     by_normalized: dict[str, dict[str, list[int]]] = {}
-    for table, owner in (("hr_users", "HR"), ("technical_users", "TECHNICAL_SUPPORT")):
+    for table, owner in (("users", "HR"), ("technical_users", "TECHNICAL_SUPPORT")):
         rows = connection.execute(
             sa.text(f"SELECT username, id FROM {table} ORDER BY id")
         ).all()
@@ -106,7 +106,7 @@ def upgrade() -> None:
     # Alembic's Operations context does not apply SQLite autoincrement to an
     # INSERT ... SELECT, so assign ids explicitly in a deterministic order.
     hr_rows = connection.execute(
-        sa.text("SELECT username, id FROM hr_users ORDER BY id")
+        sa.text("SELECT username, id FROM users ORDER BY id")
     ).all()
     technical_rows = connection.execute(
         sa.text("SELECT username, id FROM technical_users ORDER BY id")

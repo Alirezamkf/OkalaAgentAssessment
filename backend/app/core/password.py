@@ -3,7 +3,7 @@
 This module is the only backend boundary for password hashing. It uses
 ``argon2-cffi``'s encoded hash format, which embeds the algorithm variant,
 version, parameters, salt, and digest in one string suitable for the
-``hr_users.password_hash`` column. The approved provisioning procedure must
+``users.password_hash`` column. The approved provisioning procedure must
 produce a hash in the same format (see ``docs/database/erd.md``).
 
 Passwords and encoded hashes are never logged here. Verification maps every

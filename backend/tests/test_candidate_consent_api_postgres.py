@@ -86,7 +86,7 @@ def cleanup(connection) -> None:
         {"prefix": f"{PREFIX.lower()}%"},
     )
     connection.execute(
-        text("DELETE FROM hr_users WHERE username LIKE :prefix"),
+        text("DELETE FROM users WHERE username LIKE :prefix"),
         {"prefix": f"{PREFIX.lower()}%"},
     )
 
@@ -100,7 +100,7 @@ def seed(engine, *, verified: bool = True) -> tuple[int, str]:
 
         hr_id = connection.execute(
             text(
-                "INSERT INTO hr_users "
+                "INSERT INTO users "
                 "(username, password_hash, first_name, last_name, position) "
                 "VALUES (:username, 'hash', 'Test', 'HR', 'Recruiter') "
                 "RETURNING id"

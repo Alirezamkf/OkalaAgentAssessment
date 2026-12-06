@@ -29,7 +29,7 @@ def db():
 
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE hr_users ("
+            "CREATE TABLE users ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
@@ -40,7 +40,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
             "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
             "created_at DATETIME, updated_at DATETIME, "
-            "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id))"
+            "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE exam_template_questions ("
@@ -65,7 +65,7 @@ def db():
             "duration_minutes INTEGER NOT NULL DEFAULT 25, available_from DATETIME NOT NULL, "
             "available_until DATETIME NOT NULL, created_by_hr_user_id INTEGER NOT NULL, "
             "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-            "FOREIGN KEY(created_by_hr_user_id) REFERENCES hr_users(id), "
+            "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
             "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
             "CHECK(available_until > available_from))"
         )

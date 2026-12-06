@@ -111,7 +111,7 @@ def clean(engine):
         connection.execute(text("DELETE FROM exam_invitations"))
         connection.execute(text("DELETE FROM candidates"))
         connection.execute(text("DELETE FROM exams"))
-        connection.execute(text("DELETE FROM hr_users"))
+        connection.execute(text("DELETE FROM users"))
     yield
 
 

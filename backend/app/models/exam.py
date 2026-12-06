@@ -77,7 +77,7 @@ class Exam(Base):
     # The exam must reference the existing HR user who created it.
     created_by_hr_user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("hr_users.id"),
+        ForeignKey("users.id"),
         nullable=False,
     )
 

@@ -1,7 +1,7 @@
 """Technical Team authentication and administrative provisioning (Issue #250).
 
 Credentials are checked against the separate ``technical_users`` store. A
-username that also exists in ``hr_users`` is a collision: it is resolved
+username that also exists in ``users`` is a collision: it is resolved
 deterministically in favour of the HR account and never silently authenticates
 a Technical Team account. Login never accepts an identity or role from the
 client, and no public registration path exists.
