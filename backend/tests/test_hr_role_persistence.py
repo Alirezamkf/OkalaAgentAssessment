@@ -1,4 +1,4 @@
-""""Role persistence and fail-closed resolution through ``users.role``."""
+"""Role persistence and fail-closed resolution through ``users.role``."""
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -117,4 +117,3 @@ def test_database_rejects_role_outside_declared_system_values(db):
     with pytest.raises(IntegrityError):
         db.execute(text("UPDATE users SET role='Bogus' WHERE id=:id"), {"id": user.id})
         db.flush()
-"
