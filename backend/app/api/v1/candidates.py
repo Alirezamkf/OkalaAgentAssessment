@@ -38,6 +38,7 @@ from app.schemas.candidate_identity_verification import (
     CandidateIdentityVerificationResponse,
 )
 from app.schemas.candidate_question import CandidateQuestion
+from app.schemas.candidate_next_question import CandidateNextQuestionResponse
 from app.schemas.invitation_validation import (
     InvitationValidationOutcome,
     InvitationValidationRequest,
@@ -54,6 +55,10 @@ from app.services.candidate_answer_auto_save import (
 from app.services.candidate_current_question_retrieval import (
     CandidateQuestionRetrievalError,
     get_candidate_current_question,
+)
+from app.services.candidate_next_question_navigation import (
+    CandidateNavigationError,
+    navigate_to_next_question,
 )
 from app.services.candidate_identity_lockout import (
     verify_candidate_identity_with_lockout,
@@ -268,6 +273,68 @@ def _answer_save_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Answer could not be saved",
+    )
+
+
+def _next_question_not_available() -> HTTPException:
+    """Return a fresh 409 when the attempt cannot advance right now.
+
+    One fixed detail covers every reason a navigation is refused: an unknown,
+    expired, out-of-window, cancelled, or not-yet-started invitation; an attempt
+    that has not started or has already reached a terminal state; an attempt
+    paused by an active internet, webcam, or screen-sharing interruption; an
+    attempt whose persisted current position is missing or not a positive
+    position; a persisted order that does not cover the current position; an
+    attempt already sitting on its final question; and a concurrent request that
+    advanced the attempt first.
+
+    Collapsing them is the privacy requirement the consent, current-question, and
+    answer routes already document. Section 9 (page 12) requires an invalid link
+    to produce one uniform message "without asking whether a candidate exists",
+    and FR-12 keeps the identity route's refusals indistinguishable. Separate
+    codes here would let a caller with a guessed token learn whether the
+    invitation is real, whether the exam was cancelled, whether the attempt
+    already ended, and whether a running attempt has reached its last question.
+
+    The final-question refusal is deliberately *not* distinguished from a
+    terminal or interrupted one. Issue #130 raises ``NextQuestionUnavailableError``
+    for it, and it is the same kind of outcome: nothing is written, the position
+    does not move, and the attempt's status is untouched. Reaching the last
+    question never submits the attempt (FR-07, FR-22), so a candidate who is
+    already there gets the same refusal as one whose attempt has ended, and the
+    client's own ``is_final`` from the previous response is what tells them they
+    are at the end.
+
+    The active-interruption refusal is likewise not distinguished, for the reason
+    the answer route documents: telling it apart would mean either splitting a
+    merged service's exception contract or re-deriving interruption state in the
+    route, and the second is exactly the duplicated business logic this route
+    must not contain. The candidate's interruption state already has its own
+    surface (Issue #117's recording-session route).
+
+    409 rather than 403 for the same reason as the sibling routes: the request is
+    well formed and the credential may well be genuine, and what fails is the
+    state of the resource. The candidate's next step is to wait for recovery,
+    reload, or contact HR, not to retry differently.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Next question is not available for this invitation",
+    )
+
+
+def _next_question_failed() -> HTTPException:
+    """Return a fresh 500 for an unexpected failure while navigating.
+
+    Fixed and generic: no database, constraint, statement, driver, or stack
+    detail reaches the client, and nothing about the attempt, the invitation, the
+    question, or the position is echoed back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Next question could not be retrieved",
     )
 
 
@@ -673,3 +740,135 @@ def save_answer(
         response.selected_option_id is None,
     )
     return response
+
+
+@router.post(
+    "/next-question",
+    response_model=CandidateNextQuestionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def navigate_to_next_question_endpoint(
+    request: InvitationValidationRequest,
+    db: Session = Depends(get_db),
+) -> CandidateNextQuestionResponse:
+    """Advance the attempt one question and return the question now current.
+
+    ``POST`` because the action writes. It is not idempotent and does not pretend
+    to be: each accepted request advances the persisted position by exactly one,
+    so a candidate who presses Next twice moves two questions. Issue #131 does not
+    require sequential idempotency, and inventing it here would mean either a
+    stored request identifier or a client-supplied position, both of which the
+    contract forbids.
+
+    The invitation bearer token is the only credential, so no HR authentication
+    is required and none is accepted. The body is exactly ``{"token": ...}``:
+    ``InvitationValidationRequest`` is a ``StrictModel`` with ``extra="forbid"``,
+    so a candidate-supplied ``position``, ``attempt_id``, ``candidate_id``,
+    ``exam_id``, or ``question_id`` is rejected with 422 before this handler
+    runs. That is the mechanical reason a client cannot steer navigation: there
+    is no field to put a target in.
+
+    This route owns no business rule. Issue #130's ``navigate_to_next_question``
+    is the entire navigation decision, and Issue #124's
+    ``get_candidate_current_question`` is the entire read:
+
+    * it validates the token under lock (Issue #85) and requires the resolved
+      attempt to be ``In Progress``, which refuses every terminal state (FR-22);
+    * it refuses to advance while any required signal is down, using Issue #140's
+      read-only interruption state, which is the in-budget window FR-23 says must
+      stop accepting new answers while the status is still ``In Progress``;
+    * it advances the persisted ``current_question_position`` by exactly one,
+      through a compare-and-swap against the position captured before its locks,
+      so two concurrent requests cannot both advance and no request can skip a
+      question (FR-05, FR-06);
+    * it refuses to advance past the last position in the attempt's own
+      ``AttemptQuestionOrder``, and never submits the attempt when it gets there
+      (FR-07, FR-22);
+    * it writes no ``CandidateAnswer`` row, so an existing answer is preserved
+      exactly as it was (FR-19);
+    * the retrieval then reads the question at the *newly persisted* position
+      through the persisted order, and maps the exam's own snapshot onto
+      ``CandidateQuestion`` through an explicit allowlist.
+
+    Nothing about the current question, the interruption budget, the attempt
+    lifecycle, or the question order is re-derived here. A second check in this
+    handler would be a looser copy that could drift from the service's rules,
+    which is precisely what the merged contracts forbid. The route does not read
+    ``AssessmentAttempt`` at all: the attempt id and the position both come from
+    the navigation result, which is the only authority for where the candidate
+    now is.
+
+    The response is the approved envelope: the newly persisted ``position``,
+    ``is_final`` for the question returned, and the existing ``CandidateQuestion``
+    unchanged. No correctness flag, answer key, score, or HR metadata is
+    representable in it (FR-03, FR-13, DD-19).
+
+    Transaction ownership follows the established convention: both services
+    execute their statements and never commit, roll back, or begin, and this
+    route commits once after the navigation and the read have both succeeded. The
+    commit is required, because the advanced position *is* the navigation: a
+    response that named a new question while the database still held the old
+    position would be a lie, and the next request would serve the previous
+    question again. Every failure path rolls back explicitly, so a refused or
+    failed request cannot leave the position advanced without the question that
+    belongs to it.
+
+    The raw token is never logged. The one log line below carries the attempt id
+    and the position, both server-resolved, and no part of the credential
+    (NFR-08).
+    """
+
+    try:
+        navigation = navigate_to_next_question(db, request.token)
+
+        # The question is read at the position the navigation just persisted, not
+        # at the position the request arrived on. Reading first and advancing
+        # after would return the question the candidate has already seen.
+        question = get_candidate_current_question(
+            db, navigation.attempt_id, navigation.position
+        )
+
+        # Both services only executed statements; the route owns the commit. It
+        # runs after the read so a retrieval failure cannot leave the position
+        # advanced with no question returned for it.
+        db.commit()
+    except CandidateNavigationError:
+        # Every refusal from Issue #130 (an invitation that does not resolve to
+        # an In Progress attempt, an active interruption, a missing or unusable
+        # current position, an order that does not cover it, an attempt already on
+        # its final question, and a concurrent advance) is mapped to the same
+        # generic 409. The specific reason stays in the service's own log line and
+        # never reaches the candidate.
+        db.rollback()
+        raise _next_question_not_available() from None
+    except CandidateQuestionRetrievalError:
+        # The navigation succeeded but the read did not, which means the attempt's
+        # order and its position disagree. The rollback is what keeps that from
+        # becoming a silently advanced attempt: the position returns to where it
+        # was, and the candidate can retry.
+        db.rollback()
+        raise _next_question_not_available() from None
+    except SQLAlchemyError:
+        # A failed commit lands here too, so the rollback discards a partially
+        # applied advance.
+        db.rollback()
+        raise _next_question_failed() from None
+    except Exception:
+        # An unrecognized defect is not translated into an HTTP response: the
+        # exception propagates unchanged and the server's own error handling
+        # decides what the client sees. The rollback still runs first.
+        db.rollback()
+        raise
+
+    logger.info(
+        "candidate_navigated_via_api attempt_id=%s position=%s is_final=%s",
+        navigation.attempt_id,
+        navigation.position,
+        navigation.is_final,
+    )
+
+    return CandidateNextQuestionResponse(
+        position=navigation.position,
+        is_final=navigation.is_final,
+        question=question,
+    )
