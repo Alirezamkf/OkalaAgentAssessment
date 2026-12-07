@@ -1,19 +1,24 @@
 """Candidate-facing API routes.
 
 Issue #86 exposes invitation-token validation here. Issue #91 exposes candidate
-identity verification. Issue #98 exposes recording-consent submission. All token,
+identity verification. Issue #98 exposes recording-consent submission. Issue #125
+exposes retrieval of the attempt's persisted current question. All token,
 exam-status, link-window, expiry, and attempt-status rules stay in the Issue #85
 service, all identity matching and lockout rules stay in the Issue #88 and Issue
-#90 services, and the one-time consent decision stays in the Issue #97 service;
-this module only adapts the HTTP request to those services and returns their
-privacy-safe responses.
+#90 services, the one-time consent decision stays in the Issue #97 service, and
+the position-based question read stays in the Issue #124 service; this module
+only adapts the HTTP request to those services and returns their privacy-safe
+responses.
 """
+
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.models.assessment_attempt import AttemptStatus
 from app.schemas.candidate_consent import (
     CandidateConsentInputError,
     CandidateConsentSubmissionRequest,
@@ -24,7 +29,9 @@ from app.schemas.candidate_identity_verification import (
     CandidateIdentityVerificationRequest,
     CandidateIdentityVerificationResponse,
 )
+from app.schemas.candidate_question import CandidateQuestion
 from app.schemas.invitation_validation import (
+    InvitationValidationOutcome,
     InvitationValidationRequest,
     InvitationValidationResponse,
 )
@@ -32,10 +39,16 @@ from app.services.candidate_consent import (
     ConsentSubmissionStatus,
     record_candidate_consent,
 )
+from app.services.candidate_current_question_retrieval import (
+    CandidateQuestionRetrievalError,
+    get_candidate_current_question,
+)
 from app.services.candidate_identity_lockout import (
     verify_candidate_identity_with_lockout,
 )
 from app.services.invitation_validation import validate_invitation_token
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
 
@@ -118,6 +131,62 @@ def _consent_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Consent could not be recorded",
+    )
+
+
+def _current_question_not_available() -> HTTPException:
+    """Return a fresh 409 when no current question may be delivered.
+
+    One fixed detail covers every reason the attempt has nothing to show right
+    now: an unknown token, a cancelled exam or invitation, an attempt that has
+    not started or has already reached a terminal state, an attempt whose
+    persisted current position is missing or not a positive position, and a
+    persisted question order that does not cover that position.
+
+    Two eligibility rules belong to the not-yet-started path only, and the
+    wording above is careful about that. The invitation's own link window and an
+    active identity lockout both gate whether a candidate may *start*: Issue #85
+    evaluates them after the attempt branch, so they never decide the fate of an
+    attempt that is already running. An ``In Progress`` attempt is governed by
+    its own server-controlled deadline instead (section 5.3), which is why a
+    candidate can resume a started attempt after the original link window has
+    closed and why an identity lockout does not cut a live attempt short. Such an
+    attempt is still refused here if an authoritative rule rejects it, such as
+    exam or invitation cancellation, a terminal status, a missing or
+    non-positive persisted position, or a deadline that has passed.
+
+    Collapsing these into one detail is the same privacy requirement the consent
+    route documents. Section 9 (page 12) requires an invalid link to produce one
+    uniform message "without asking whether a candidate exists", and FR-12 keeps
+    the identity route's refusals indistinguishable. Separate codes here would
+    let a caller with a guessed token learn whether the invitation is real,
+    whether the exam was cancelled, whether the candidate passed the identity
+    check, and whether a running attempt has already advanced past its first
+    question.
+
+    409 rather than 403 for the same reason as the consent route: the request is
+    well formed and the credential may well be genuine, and what fails is the
+    state of the resource. The candidate's next step is to reload or contact HR,
+    not to retry differently.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Current question is not available for this invitation",
+    )
+
+
+def _current_question_failed() -> HTTPException:
+    """Return a fresh 500 for an unexpected failure while reading the question.
+
+    Fixed and generic: no database, statement, driver, or stack detail reaches
+    the client, and nothing about the attempt, the invitation, or the exam is
+    echoed back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Current question could not be retrieved",
     )
 
 
@@ -297,3 +366,121 @@ def submit_recording_consent(
     # mean no consent row exists and none may be created now. The service's
     # internal status never reaches the client.
     raise _consent_not_available()
+
+
+@router.post(
+    "/current-question",
+    response_model=CandidateQuestion,
+    status_code=status.HTTP_200_OK,
+)
+def get_current_question(
+    request: InvitationValidationRequest,
+    db: Session = Depends(get_db),
+) -> CandidateQuestion:
+    """Return the question at the attempt's persisted current position.
+
+    ``POST`` rather than ``GET`` for two reasons. The invitation bearer token is
+    the credential, and a credential does not belong in a URL, where it lands in
+    browser history, proxy logs, and ``Referer`` headers. And the established
+    candidate contract for every token-bearing route in this module
+    (``/invitations/validate``, ``/identity-verification``, ``/consent``) is a
+    JSON body carrying ``token``; reusing ``InvitationValidationRequest`` keeps
+    that one contract instead of inventing a second way to present the same
+    credential.
+
+    The request body is exactly ``{"token": ...}``. ``InvitationValidationRequest``
+    is a ``StrictModel`` with ``extra="forbid"``, so a candidate-supplied
+    ``position``, ``attempt_id``, ``candidate_id``, or ``exam_id`` is rejected
+    with 422 before this handler runs. That is the mechanical reason a client
+    cannot steer question selection: there is no field to put a position in.
+
+    The position is read from ``AssessmentAttempt.current_question_position`` and
+    nowhere else. Issue #126 makes that column the authoritative cursor for a
+    running attempt and writes it as ``1`` in the same flush that activates the
+    attempt. This endpoint never defaults it, never derives it from a count, and
+    never computes, increments, decrements, or resets it: advancing is the Next
+    Question flow's job (#130/#131), and a read that moved the cursor would let a
+    candidate walk the whole exam by re-requesting.
+
+    Resolution order is the one the PRD fixes. The invitation token is validated
+    first (Issue #85), and only a result whose outcome is exactly ``IN_PROGRESS``
+    is accepted. That single check already carries the whole lifecycle gate:
+    ``IN_PROGRESS`` is returned only for a running attempt whose own server
+    deadline is still ahead, so an expired, cancelled, terminal, not-started, or
+    locked-out invitation can never reach the attempt read. The attempt is then
+    taken from the validated result, never from the request.
+
+    A missing or non-positive persisted position is refused rather than repaired.
+    Issue #126 states why: an ``In Progress`` row without a positive position
+    cannot have delivered its first question, so choosing one here would be a
+    guess about what the candidate has already answered. Position ``1`` is
+    therefore never substituted for a NULL, a zero, or a negative value.
+
+    Everything after that is Issue #124's read: it re-checks the attempt status,
+    resolves the invitation and exam from the attempt, requires the persisted
+    order row at that position, and maps the exam's own snapshot onto
+    ``CandidateQuestion`` through an explicit allowlist. No score, correctness
+    flag, answer key, template metadata, or identifier of the invitation,
+    candidate, exam, or attempt is representable in that schema.
+
+    Read-only. The service takes no lock, writes nothing, and flushes nothing, so
+    this route does not commit: there is no state to persist, and a re-entry while
+    the attempt remains ``In Progress`` returns the same persisted question. The
+    rollback on every failure path only discards the read transaction.
+
+    The raw token is never logged. The one log line below carries the attempt id
+    and the position, both server-resolved, and no part of the credential.
+    """
+
+    try:
+        validation = validate_invitation_token(db, request.token)
+        attempt = validation.attempt
+
+        # Exactly one outcome permits delivery. ``IN_PROGRESS`` is the only
+        # value Issue #85 returns for a running attempt inside its deadline, so
+        # this rejects every other lifecycle state without a second, looser
+        # check that could drift from the service's rules.
+        if (
+            validation.outcome is not InvitationValidationOutcome.IN_PROGRESS
+            or attempt is None
+            or attempt.status is not AttemptStatus.IN_PROGRESS
+        ):
+            db.rollback()
+            raise _current_question_not_available()
+
+        position = attempt.current_question_position
+
+        # No fallback to 1, and no arithmetic. A NULL, zero, or negative value
+        # is a corrupt running row, not a first question. ``isinstance`` also
+        # rejects a bool, which is an ``int`` subclass and never a position.
+        if not isinstance(position, int) or isinstance(position, bool) or position < 1:
+            db.rollback()
+            raise _current_question_not_available()
+
+        question = get_candidate_current_question(db, attempt.id, position)
+        logger.info(
+            "candidate_current_question_served attempt_id=%s position=%s",
+            attempt.id,
+            position,
+        )
+        return question
+
+    except HTTPException:
+        raise
+    except CandidateQuestionRetrievalError:
+        # Every refusal from Issue #124 (a status that changed under us, an
+        # inconsistent attempt/invitation/exam triple, a position with no
+        # persisted order row, an order row naming another exam's question) is
+        # mapped to the same generic 409. The specific reason stays in the
+        # service's own log line and never reaches the candidate.
+        db.rollback()
+        raise _current_question_not_available() from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _current_question_failed() from None
+    except Exception:
+        # An unrecognized defect is not translated into an HTTP response: the
+        # exception propagates unchanged and the server's own error handling
+        # decides what the client sees. The rollback still runs first.
+        db.rollback()
+        raise
