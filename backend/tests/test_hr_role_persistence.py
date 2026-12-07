@@ -1,4 +1,4 @@
-"""Role persistence and fail-closed resolution through ``users.role``."""
+""""Role persistence and fail-closed resolution through ``users.role``."""
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -81,9 +81,15 @@ def test_missing_role_fails_closed(db):
 @pytest.mark.parametrize("role", ["Bogus", "TechnicalSupport", "candidate"])
 def test_non_hr_or_invalid_role_fails_closed_for_hr_permissions(db, role):
     user = make_user(db, None if role == "Bogus" else role)
-    if role == "Bogus":
+    if role in {"Bogus", "candidate"}:
+        # These values are deliberately outside the current database CHECK
+        # constraint. Bypass it only to simulate legacy/corrupt persisted data
+        # and verify that the authorization resolver still fails closed.
         db.execute(text("PRAGMA ignore_check_constraints=ON"))
-        db.execute(text("UPDATE users SET role='Bogus' WHERE id=:id"), {"id": user.id})
+        db.execute(
+            text("UPDATE users SET role=:role WHERE id=:id"),
+            {"role": role, "id": user.id},
+        )
         db.execute(text("PRAGMA ignore_check_constraints=OFF"))
         db.expire(user)
     with pytest.raises(HRRoleInvalidError):
@@ -111,3 +117,4 @@ def test_database_rejects_role_outside_declared_system_values(db):
     with pytest.raises(IntegrityError):
         db.execute(text("UPDATE users SET role='Bogus' WHERE id=:id"), {"id": user.id})
         db.flush()
+"
