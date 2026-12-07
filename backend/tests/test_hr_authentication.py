@@ -14,7 +14,6 @@ from app.schemas.staff_auth import (
     HRStaffIdentity,
     StaffAuthenticationResponse,
     StaffIdentityType,
-    StaffLoginContext,
     StaffLoginRequest,
 )
 from app.services.hr_authentication import authenticate_hr
@@ -68,10 +67,8 @@ def make_hr(db, hr_user_id=1, username="hr.user", password=PASSWORD, role=HRRole
     return user
 
 
-def login(username="hr.user", password=PASSWORD, context=StaffLoginContext.HR_PORTAL):
-    return StaffLoginRequest(
-        username=username, password=password, login_context=context
-    )
+def login(username="hr.user", password=PASSWORD):
+    return StaffLoginRequest(username=username, password=password)
 
 
 def test_valid_credentials_authenticate_and_return_issue81_response(db):
@@ -82,6 +79,8 @@ def test_valid_credentials_authenticate_and_return_issue81_response(db):
     assert response.identity.identity_type is StaffIdentityType.HR
     assert response.identity.hr_role is HRRole.HR_ADMIN
     assert response.identity.display_name == "Sara Ahmadi"
+    assert response.user.role.value == "HRAdmin"
+    assert response.user.position == "Recruiter"
     assert response.session.token_type.value == "bearer"
     assert response.session.expires_in_seconds > 0
     assert response.session.issued_at.tzinfo is not None
@@ -100,13 +99,6 @@ def test_role_is_resolved_from_persisted_data_not_client(db):
     make_hr(db, role=HRRole.HR_MANAGEMENT)
     response = authenticate_hr(db, login())
     assert response.identity.hr_role is HRRole.HR_MANAGEMENT
-
-
-@pytest.mark.parametrize("context", list(StaffLoginContext))
-def test_login_context_is_only_a_routing_hint(db, context):
-    make_hr(db, role=HRRole.HR)
-    response = authenticate_hr(db, login(context=context))
-    assert response.identity.hr_role is HRRole.HR
 
 
 def test_unknown_username_and_wrong_password_share_generic_error(db):

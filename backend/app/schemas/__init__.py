@@ -70,9 +70,10 @@ from app.schemas.staff_auth import (
     SessionTokenType,
     StaffAuthenticationResponse,
     StaffIdentityType,
-    StaffLoginContext,
     StaffLoginRequest,
+    StaffRole,
     StaffSession,
+    StaffUserProfile,
     TechnicalSupportStaffIdentity,
 )
 from app.schemas.recording_session import (
@@ -91,9 +92,10 @@ __all__ = [
     "SessionTokenType",
     "StaffAuthenticationResponse",
     "StaffIdentityType",
-    "StaffLoginContext",
     "StaffLoginRequest",
+    "StaffRole",
     "StaffSession",
+    "StaffUserProfile",
     "TechnicalSupportStaffIdentity",
     "AttemptEventCreate",
     "AttemptEventResponse",

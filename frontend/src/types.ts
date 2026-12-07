@@ -19,6 +19,9 @@ export interface StaffUser {
   username: string;
   role: UserRole;
   roleTitle: string;
+  displayName?: string | null;
+  position?: string;
+  profileImageReference?: string | null;
 }
 
 export interface HrAccount {

@@ -18,7 +18,9 @@ from app.schemas.staff_auth import (
     StaffAuthenticationResponse,
     StaffIdentityType,
     StaffLoginRequest,
+    StaffRole,
     StaffSession,
+    StaffUserProfile,
     SessionTokenType,
 )
 from app.services.hr_role_resolution import (
@@ -41,12 +43,7 @@ def authenticate_hr(
     db: Session,
     request: StaffLoginRequest,
 ) -> StaffAuthenticationResponse:
-    """Authenticate an HR login and return the strict #81 response.
-
-    Unknown usernames and wrong passwords raise the same ``HRAuthenticationError``.
-    ``login_context`` is a routing hint only and is never used to select a role
-    or grant access.
-    """
+    """Authenticate an HR login and return the strict staff response."""
 
     username = request.username
     password = request.password.get_secret_value()
@@ -86,4 +83,16 @@ def authenticate_hr(
         ),
         issued_at=issued.session.issued_at,
     )
-    return StaffAuthenticationResponse(session=session, identity=identity)
+    profile = StaffUserProfile(
+        id=hr_user.id,
+        username=hr_user.username,
+        first_name=hr_user.first_name,
+        last_name=hr_user.last_name,
+        display_name=hr_user.display_name,
+        position=hr_user.position,
+        role=StaffRole(role.value),
+        profile_image_reference=hr_user.profile_image_reference,
+    )
+    return StaffAuthenticationResponse(
+        session=session, user=profile, identity=identity
+    )

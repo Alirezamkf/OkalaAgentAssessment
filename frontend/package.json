@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build && node -e \"require('fs').cpSync('.next/static', '.next/standalone/.next/static', { recursive: true }); if (require('fs').existsSync('public')) require('fs').cpSync('public', '.next/standalone/public', { recursive: true })\"",
     "start": "node .next/standalone/server.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:auth": "node --test tests/staffAuth.test.mjs"
   },
   "dependencies": {
     "@popperjs/core": "^2.11.8",

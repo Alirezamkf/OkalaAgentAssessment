@@ -231,7 +231,7 @@ The database is organized around reusable Exam Templates, actual Exam snapshot q
 ## B. Table Descriptions
 
 ### `users`
-Stores HR accounts and the existing HR decision user relationship. The model exposes `id`, `username`, `password_hash`, `first_name`, `last_name`, `position` (the real job title), `role` (system access role), and `profile_image_reference`. `role` is nullable with no default so unassigned accounts fail closed; when present it is constrained to `HR`, `HRAdmin`, `HRManagement`, `TechnicalSupport`, or `candidate`. The approved relationship to Exam and ExamTemplate creators is one-way; this table does not expose reverse template/exam collections.
+Stores staff accounts and the existing HR decision user relationship. The model exposes `id`, `username`, `password_hash`, `first_name`, `last_name`, `position` (the real job title), `role` (system access role), and `profile_image_reference`. `role` is nullable with no default so unassigned accounts fail closed; when present it is constrained to `HR`, `HRAdmin`, `HRManagement`, or `TechnicalSupport`. Candidate records and authentication remain separate. The approved relationship to Exam and ExamTemplate creators is one-way; this table does not expose reverse template/exam collections.
 
 ### `exam_templates`
 Stores reusable Exam definitions. It belongs to one HR owner and contains ordered template questions.
@@ -334,7 +334,7 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 
 ### Check constraints
 
-- `users.role` is NULL or one of `HR`, `HRAdmin`, `HRManagement`, `TechnicalSupport`, and `candidate`.
+- `users.role` is NULL or one of `HR`, `HRAdmin`, `HRManagement`, and `TechnicalSupport`.
 - Exam template name is non-empty.
 - Template question position is positive and score is positive.
 - Template and exam option positions are positive.
@@ -363,13 +363,13 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 
 ## E. HR Role Persistence
 
-The system role is stored directly in `users.role`; `users.position` remains the job title. The role column accepts `HR`, `HRAdmin`, `HRManagement`, `TechnicalSupport`, and `candidate`, has no default, and permits NULL so an unassigned account can be rejected safely. HR authentication resolves only the three HR roles; `TechnicalSupport` and `candidate` do not gain HR permissions. Technical Support accounts now also use `users` and `user_sessions`; Candidate records remain separate.
+The system role is stored directly in `users.role`; `users.position` remains the job title. The role column accepts `HR`, `HRAdmin`, `HRManagement`, and `TechnicalSupport`, has no default, and permits NULL so an unassigned account can be rejected safely. Staff login rejects NULL and unsupported roles with the same generic authentication error. HR authorization resolves only the three HR roles; Technical Support does not gain HR permissions. Candidate records and authentication remain separate.
 
 `app.services.hr_role_resolution.resolve_hr_role` reads `users.role` and fails closed for missing, blank, unsupported, or non-HR values. There is no implicit role fallback. `assign_hr_role` writes ordinary HR roles to the same column and refuses `HRManagement`; initial HRManagement provisioning remains an administrative operation. The existing permission matrix is unchanged: HR cannot manage HR accounts, HRAdmin and HRManagement can create ordinary HR accounts, and only HRManagement can grant or revoke HRAdmin.
 
 An administrator provisioning an initial HRManagement account inserts one `users` row with `role='HRManagement'`. `users.username` is globally unique across every role; account-creation services trim surrounding whitespace and the database compares the stored username exactly, including case. The password hash must be generated outside this codebase by the approved Argon2id procedure and supplied as a bound parameter; no password or hash is stored in source control or logs.
 
-The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, the allowed-value check, and a unique constraint on `users.username`; there is no role default. The former role-table, technical-account/session, and username-reservation revisions are absent. The migration chain continues directly from the shared user-session revision `20261129_0800`.
+The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, the initial allowed-value check, and a unique constraint on `users.username`; there is no role default. Migration `20261207_0000` narrows the check to the four supported staff roles without rewriting user rows. If legacy rows still use `role='candidate'`, the migration fails until those rows are explicitly resolved; it never deletes or rewrites them. The former role-table, technical-account/session, and username-reservation revisions are absent.
 
 ## E2. HR Login Sessions (Issue #82)
 
@@ -377,7 +377,7 @@ HR and Technical Support authentication issue opaque, cryptographically random b
 
 ## E3. Technical Team Accounts and Sessions (Issue #250)
 
-Technical Support accounts are stored in `users` with `role='TechnicalSupport'`. `username` remains globally unique, the password is stored only as an Argon2id hash, `display_name` preserves the old account label, and `profile_image_reference` remains available. Provisioning remains an internal operation (`app.services.technical_authentication.provision_technical_user`); there is no public registration endpoint. The unique constraint on `users.username` arbitrates duplicate and concurrent account creation. Login reads the account and role from `users`, returns the existing #81 `TechnicalSupportStaffIdentity` response, and never accepts identity or role from the client; `login_context` remains a routing hint only.
+Technical Support accounts are stored in `users` with `role='TechnicalSupport'`. `username` remains globally unique, the password is stored only as an Argon2id hash, `display_name` preserves the old account label, and `profile_image_reference` remains available. Provisioning remains an internal operation (`app.services.technical_authentication.provision_technical_user`); there is no public registration endpoint. The unique constraint on `users.username` arbitrates duplicate and concurrent account creation. Login reads the account and role from `users`, returns the existing identity details plus the persisted user profile, and never accepts identity or role from the client.
 
 The SQL below is illustrative parameterized SQL, not a script to paste directly into `psql`. Initial Technical Team accounts may be provisioned administratively with a direct database insert after migrations, using the same Argon2id encoded-hash format required for HR accounts. The `:username`, `:password_hash`, and `:display_name` placeholders must be bound by an approved database client or provisioning procedure; do not replace them with literal credentials, password hashes, or other secrets in source control, shell history, or logs. The hash must be generated outside this codebase by an approved secure procedure and supplied as a bound parameter.
 
@@ -398,9 +398,9 @@ The unique constraint on `users.username` prevents duplicate accounts across rol
 
 ## E4. Shared Staff Login Endpoint (Issue #83)
 
-`POST /api/v1/auth/staff-login` remains the single backend login endpoint for HR and Technical Support accounts. It accepts only the Issue #81 `StaffLoginRequest` (username, password, and login context); identity type and role are never client-supplied. The service resolves the account's role from `users.role` and dispatches to the role-specific password verifier. Authentication failures and context rejections return the same generic 401, and a rejected login never leaves a session behind.
+`POST /api/v1/auth/staff-login` remains the single backend login endpoint for HR and Technical Support accounts. It accepts only `username` and `password`; identity type and role are never client-supplied. The service resolves the account's role from `users.role`, admits only `HR`, `HRAdmin`, `HRManagement`, and `TechnicalSupport`, and dispatches to the existing password verifier. Authentication failures return the same generic 401, and a rejected login never leaves a session behind. A successful response retains the existing `session` and `identity` objects and includes a `user` profile with the exact persisted role; password and password hash are never returned.
 
-`login_context` is a routing hint, not an authorization grant. `HR_PORTAL` admits both staff identity types. `HR_MANAGEMENT_PORTAL` admits only HR accounts whose authoritative persisted role is `HRAdmin` or `HRManagement`; ordinary HR and Technical Support accounts are rejected. Existing Technical Support operational routes remain under `/api/v1/technical` and require `users.role='TechnicalSupport'`. No account source or role is accepted from the client.
+The frontend posts credentials through its same-origin API proxy and routes by the returned `user.role`. The opaque token remains in frontend memory only and is sent as `Authorization: Bearer <session_token>` for protected API requests. A 401 clears the in-memory token and returns the user to login. Existing Technical Support operational routes remain under `/api/v1/technical` and require `users.role='TechnicalSupport'`. No account source or role is accepted from the client.
 
 ## E5. HR Role Authorization and Account Management (Issue #245)
 

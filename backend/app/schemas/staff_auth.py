@@ -63,43 +63,16 @@ class StaffIdentityType(str, Enum):
     TECHNICAL_SUPPORT = "TECHNICAL_SUPPORT"
 
 
-class StaffLoginContext(str, Enum):
-    """Which staff portal the login form was submitted from.
-
-    This is a routing hint, NOT an identity type or a role. The backend must
-    never treat it as proof of authorization: it must resolve the account's
-    identity type and role from trusted persisted records and reject accounts
-    not permitted to use the requested context.
-
-    * ``HR_PORTAL``: the first-page HR Login button. Permits HR, HRAdmin,
-      HRManagement, and Technical Support accounts.
-    * ``HR_MANAGEMENT_PORTAL``: the HR Management button. Permits HR accounts
-      whose trusted backend role is HRAdmin or HRManagement, per the approved
-      product-owner role matrix (Issue #245). Ordinary HR and Technical Support
-      are not admitted.
-
-    Both contexts use the same username/password form and the same backend
-    authentication mechanism. The context only selects which account set is
-    allowed; it never grants access by itself.
-    """
-
-    HR_PORTAL = "HR_PORTAL"
-    HR_MANAGEMENT_PORTAL = "HR_MANAGEMENT_PORTAL"
-
-
 class StaffLoginRequest(StrictModel):
-    """Shared HR / Technical Support username and password login request.
+    """Shared staff username and password login request.
 
     ``password`` uses ``SecretStr`` so it is masked in repr and serialization.
-    ``login_context`` records which portal button was used; it is not an
-    identity type or role and is never trusted as authorization. Identity type
-    and role are intentionally absent: the client never selects them. Unknown
-    fields are rejected by ``StrictModel``.
+    Identity type and role are intentionally absent: the client never selects
+    them. Unknown fields are rejected by ``StrictModel``.
     """
 
     username: str = Field(min_length=1, max_length=100)
     password: SecretStr = Field(min_length=1, max_length=255)
-    login_context: StaffLoginContext
 
     @field_validator("username")
     @classmethod
@@ -182,17 +155,47 @@ class TechnicalSupportStaffIdentity(StrictModel):
         return _validate_profile_reference(value)
 
 
+class StaffRole(str, Enum):
+    """The persisted roles admitted by the shared staff login endpoint."""
+
+    HR = "HR"
+    HR_ADMIN = "HRAdmin"
+    HR_MANAGEMENT = "HRManagement"
+    TECHNICAL_SUPPORT = "TechnicalSupport"
+
+
+class StaffUserProfile(StrictModel):
+    """Safe profile data and the exact role persisted in ``users``."""
+
+    id: int
+    username: str = Field(min_length=1, max_length=100)
+    first_name: str
+    last_name: str
+    display_name: str | None
+    position: str
+    role: StaffRole
+    profile_image_reference: Annotated[
+        str | None,
+        Field(max_length=500),
+    ] = None
+
+    @field_validator("profile_image_reference")
+    @classmethod
+    def validate_profile_image_reference(cls, value: str | None) -> str | None:
+        return _validate_profile_reference(value)
+
+
 class StaffAuthenticationResponse(StrictModel):
     """Safe client-facing result of a successful staff login.
 
     The backend constructs this model from trusted persisted account data. It
-    contains no password, password hash, database ID, or client-supplied
-    identity/role. ``identity`` is a discriminated union keyed by
-    ``identity_type`` so the client can distinguish HR from Technical Support
-    without ever choosing the identity itself.
+    contains no password or password hash. ``user.role`` is the exact
+    persisted staff role, while ``identity`` remains available for compatibility
+    with existing clients.
     """
 
     session: StaffSession
+    user: StaffUserProfile
     identity: Annotated[
         HRStaffIdentity | TechnicalSupportStaffIdentity,
         Field(discriminator="identity_type"),

@@ -11,9 +11,10 @@ from app.schemas.staff_auth import (
     SessionTokenType,
     StaffAuthenticationResponse,
     StaffIdentityType,
-    StaffLoginContext,
     StaffLoginRequest,
+    StaffRole,
     StaffSession,
+    StaffUserProfile,
     TechnicalSupportStaffIdentity,
 )
 
@@ -22,7 +23,6 @@ def login_data(**overrides):
     data = {
         "username": "hr.reception",
         "password": "a-strong-password",
-        "login_context": "HR_PORTAL",
     }
     data.update(overrides)
     return data
@@ -60,67 +60,35 @@ def technical_support_identity(**overrides):
     return data
 
 
+def user_profile_data(**overrides):
+    data = {
+        "id": 12,
+        "username": "hr.reception",
+        "first_name": "Sara",
+        "last_name": "Ahmadi",
+        "display_name": None,
+        "position": "Recruiter",
+        "role": "HR",
+        "profile_image_reference": None,
+    }
+    data.update(overrides)
+    return data
+
+
 def test_login_accepts_valid_credentials_and_trims_username():
     request = StaffLoginRequest(**login_data(username="  hr.reception  "))
     assert request.username == "hr.reception"
     assert request.password.get_secret_value() == "a-strong-password"
-    assert request.login_context is StaffLoginContext.HR_PORTAL
 
 
-@pytest.mark.parametrize("context", ["HR_PORTAL", "HR_MANAGEMENT_PORTAL"])
-def test_login_accepts_both_contexts_with_the_same_credentials(context):
-    request = StaffLoginRequest(**login_data(login_context=context))
-    assert request.login_context.value == context
-    assert request.username == "hr.reception"
-    assert request.password.get_secret_value() == "a-strong-password"
+def test_login_request_contains_only_username_and_password():
+    request = StaffLoginRequest(**login_data())
+    assert set(request.model_dump()) == {"username", "password"}
 
 
-def test_login_context_values_are_exact():
-    assert {member.value for member in StaffLoginContext} == {
-        "HR_PORTAL",
-        "HR_MANAGEMENT_PORTAL",
-    }
-
-
-def test_login_context_documentation_matches_the_product_entry_rules():
-    documentation = StaffLoginContext.__doc__ or ""
-
-    normalized = " ".join(documentation.split())
-    assert "first-page HR Login button" in normalized
-    assert "HR, HRAdmin, HRManagement, and Technical Support" in normalized
-    assert "Technical Support" in normalized
-    assert "HR Management button" in documentation
-    assert "trusted backend role is HRAdmin or HRManagement" in documentation
-    assert "Ordinary HR and Technical Support" in documentation
-    assert "same username/password form" in documentation
-    assert "same backend" in documentation
-    assert "never grants access by itself" in documentation
-
-
-@pytest.mark.parametrize(
-    "context",
-    [
-        "HR",
-        "HRAdmin",
-        "HRManagement",
-        "TECHNICAL_SUPPORT",
-        "hr_portal",
-        "",
-        "   ",
-        None,
-        1,
-    ],
-)
-def test_login_rejects_invalid_or_role_like_contexts(context):
+def test_login_rejects_legacy_login_context():
     with pytest.raises(ValidationError):
-        StaffLoginRequest(**login_data(login_context=context))
-
-
-def test_login_requires_context():
-    payload = login_data()
-    del payload["login_context"]
-    with pytest.raises(ValidationError):
-        StaffLoginRequest(**payload)
+        StaffLoginRequest(**login_data(login_context="HR_PORTAL"))
 
 
 @pytest.mark.parametrize(
@@ -283,6 +251,7 @@ def test_issued_at_rejects_naive_datetime_objects_and_strings():
 def test_hr_response_serialization_distinguishes_identity_without_secrets():
     response = StaffAuthenticationResponse(
         session=StaffSession(**session_data()),
+        user=StaffUserProfile(**user_profile_data(role="HRManagement")),
         identity=HRStaffIdentity(**hr_identity(hr_role="HRManagement")),
     )
     payload = response.model_dump(mode="json")
@@ -292,13 +261,16 @@ def test_hr_response_serialization_distinguishes_identity_without_secrets():
     assert payload["session"]["token_type"] == "bearer"
     assert payload["session"]["expires_in_seconds"] == 900
     assert payload["session"]["session_token"] == "opaque-server-issued-handle"
+    assert payload["user"]["role"] == "HRManagement"
+    assert payload["user"]["id"] == 12
     assert datetime.fromisoformat(
         payload["session"]["issued_at"].replace("Z", "+00:00")
     ).tzinfo is not None
 
     serialized = str(payload).lower()
-    for forbidden in ("password", "password_hash", "user_id", "role_id"):
+    for forbidden in ("password", "password_hash", "role_id"):
         assert forbidden not in serialized
+    assert "password_hash" not in payload["user"]
     assert "id" not in payload["identity"]
     assert "id" not in payload["session"]
 
@@ -306,6 +278,7 @@ def test_hr_response_serialization_distinguishes_identity_without_secrets():
 def test_technical_support_response_serialization_has_no_hr_role():
     response = StaffAuthenticationResponse(
         session=StaffSession(**session_data()),
+        user=StaffUserProfile(**user_profile_data(role="TechnicalSupport")),
         identity=TechnicalSupportStaffIdentity(**technical_support_identity()),
     )
     payload = response.model_dump(mode="json")
@@ -317,18 +290,29 @@ def test_technical_support_response_serialization_has_no_hr_role():
     "payload",
     [
         {"session": session_data(), "identity": hr_identity(hr_role="NotARole")},
-        {"session": session_data(), "identity": hr_identity(identity_type="UNKNOWN")},
         {
             "session": session_data(),
+            "user": user_profile_data(),
+            "identity": hr_identity(identity_type="UNKNOWN"),
+        },
+        {
+            "session": session_data(),
+            "user": user_profile_data(),
             "identity": hr_identity(user_id=42),
         },
         {
             "session": session_data(),
+            "user": user_profile_data(),
             "identity": hr_identity(),
             "extra": "not allowed",
         },
-        {"session": session_data(), "identity": {}},
-        {"session": {}, "identity": hr_identity()},
+        {"session": session_data(), "user": user_profile_data(), "identity": {}},
+        {"session": {}, "user": user_profile_data(), "identity": hr_identity()},
+        {
+            "session": session_data(),
+            "identity": hr_identity(),
+            "user": user_profile_data(role="candidate"),
+        },
     ],
 )
 def test_response_rejects_invalid_or_untrusted_payloads(payload):
@@ -339,10 +323,12 @@ def test_response_rejects_invalid_or_untrusted_payloads(payload):
 def test_response_validates_identity_variants_by_discriminator():
     hr_response = StaffAuthenticationResponse(
         session=StaffSession(**session_data()),
+        user=StaffUserProfile(**user_profile_data(role="HRAdmin")),
         identity=hr_identity(hr_role="HRAdmin"),
     )
     support_response = StaffAuthenticationResponse(
         session=StaffSession(**session_data()),
+        user=StaffUserProfile(**user_profile_data(role="TechnicalSupport")),
         identity=technical_support_identity(),
     )
     assert hr_response.identity.identity_type is StaffIdentityType.HR
@@ -364,6 +350,7 @@ def test_response_rejects_invalid_discriminator_values(identity):
     with pytest.raises(ValidationError):
         StaffAuthenticationResponse(
             session=StaffSession(**session_data()),
+            user=StaffUserProfile(**user_profile_data()),
             identity=identity,
         )
 
@@ -378,12 +365,15 @@ def test_json_schema_exposes_identity_discriminator():
     }
 
 
-def test_response_rejects_password_and_internal_database_ids():
+def test_response_rejects_password_fields():
     with pytest.raises(ValidationError):
         StaffAuthenticationResponse(
             session=StaffSession(**session_data()),
+            user=StaffUserProfile(**user_profile_data()),
             identity=hr_identity(id=42, password_hash="hash"),
         )
+    with pytest.raises(ValidationError):
+        StaffUserProfile(**user_profile_data(password_hash="hash"))
 
 
 def test_request_and_response_models_are_importable_from_schemas_package():

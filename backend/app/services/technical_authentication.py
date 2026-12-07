@@ -18,7 +18,9 @@ from app.schemas.staff_auth import (
     StaffAuthenticationResponse,
     StaffIdentityType,
     StaffLoginRequest,
+    StaffRole,
     StaffSession,
+    StaffUserProfile,
     TechnicalSupportStaffIdentity,
 )
 from app.services.staff_authentication_errors import HRAuthenticationError
@@ -116,4 +118,16 @@ def authenticate_technical(
         ),
         issued_at=issued.session.issued_at,
     )
-    return StaffAuthenticationResponse(session=session, identity=identity)
+    profile = StaffUserProfile(
+        id=user.id,
+        username=user.username,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        display_name=user.display_name,
+        position=user.position,
+        role=StaffRole.TECHNICAL_SUPPORT,
+        profile_image_reference=user.profile_image_reference,
+    )
+    return StaffAuthenticationResponse(
+        session=session, user=profile, identity=identity
+    )

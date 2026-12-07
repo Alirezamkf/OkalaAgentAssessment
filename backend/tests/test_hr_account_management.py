@@ -137,7 +137,6 @@ def test_all_hr_roles_keep_the_same_assessment_role(client, db, role) -> None:
         json={
             "username": "actor",
             "password": PASSWORD,
-            "login_context": "HR_PORTAL",
         },
     )
     assert response.status_code == 200

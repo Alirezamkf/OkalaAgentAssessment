@@ -30,6 +30,12 @@ import type {
   UserRole,
 } from '../types';
 import { toFa } from '../utils/persian';
+import {
+  authenticateStaff,
+  clearStaffSessionToken,
+  getStaffLandingRoute,
+  mapBackendStaffRole,
+} from '../lib/staffAuth';
 
 const STORAGE_KEY = 'okala_assessment_v1';
 
@@ -39,7 +45,6 @@ interface PersistedState {
   selectedExamReportId: string;
   techOpsTab: TechOpsTab;
   activeCandidateToken: string;
-  currentUser: StaffUser | null;
   hrAccounts: HrAccount[];
   templates: ExamTemplate[];
   assignments: CandidateAssignment[];
@@ -56,37 +61,6 @@ export type AppRouteSnapshot = Pick<
   'route' | 'hrExamSection' | 'selectedExamReportId' | 'techOpsTab' | 'activeCandidateToken'
 >;
 
-function getDefaultUser(role: UserRole = 'HRManagement'): StaffUser {
-  if (role === 'TechnicalOps') {
-    return {
-      id: 'tech-1',
-      firstName: 'آرش',
-      lastName: 'کاظمی',
-      username: 'tech_ops_lead',
-      role: 'TechnicalOps',
-      roleTitle: 'مدیر فنی عملیات',
-    };
-  }
-  if (role === 'HR') {
-    return {
-      id: 'hr-3',
-      firstName: 'مریم',
-      lastName: 'صادقی',
-      username: 'm.sadeghi',
-      role: 'HR',
-      roleTitle: 'کارشناس سنجش شایستگی',
-    };
-  }
-  return {
-    id: 'hr-1',
-    firstName: 'سارا',
-    lastName: 'حسینی',
-    username: 's.hosseini',
-    role: 'HRManagement',
-    roleTitle: 'HRManagement',
-  };
-}
-
 function buildInitialState(): PersistedState {
   return {
     route: 'login',
@@ -94,7 +68,6 @@ function buildInitialState(): PersistedState {
     selectedExamReportId: 'rep-ops',
     techOpsTab: 'overview',
     activeCandidateToken: INITIAL_CANDIDATE_ASSIGNMENTS[0].inviteToken,
-    currentUser: getDefaultUser('HRManagement'),
     hrAccounts: INITIAL_HR_ACCOUNTS,
     templates: INITIAL_TEMPLATES,
     assignments: INITIAL_CANDIDATE_ASSIGNMENTS,
@@ -111,7 +84,10 @@ function loadState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return buildInitialState();
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const parsed = JSON.parse(raw) as Partial<PersistedState> & {
+      currentUser?: unknown;
+    };
+    delete parsed.currentUser;
     const defaults = buildInitialState();
     return {
       ...defaults,
@@ -213,7 +189,7 @@ interface AppContextValue {
   navigate: (route: PortalRoute, options?: { hrExamSection?: HrExamSection; examReportId?: string; techOpsTab?: TechOpsTab; candidateToken?: string }) => void;
   setHrExamSection: (section: HrExamSection, examReportId?: string) => void;
   setTechOpsTab: (tab: TechOpsTab) => void;
-  loginStaff: (username: string, role?: UserRole) => void;
+  loginStaff: (username: string, password: string) => Promise<void>;
   logoutStaff: () => void;
   toggleHrAdmin: (accountId: string) => void;
   createHrAccount: (payload: { firstName: string; lastName: string; username: string; roleTitle?: string }) => HrAccount;
@@ -255,6 +231,7 @@ export const AppProvider: React.FC<{
   onNavigate?: (snapshot: AppRouteSnapshot) => void;
 }> = ({ children, onNavigate }) => {
   const [state, setState] = useState<PersistedState>(loadState);
+  const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
@@ -322,46 +299,26 @@ export const AppProvider: React.FC<{
   }, [onNavigate, state]);
 
   const loginStaff = useCallback(
-    (username: string, explicitRole?: UserRole) => {
-      const normalized = username.trim().toLowerCase();
-      let role: UserRole = explicitRole ?? 'HR';
-      if (!explicitRole) {
-        if (normalized.includes('tech') || normalized.includes('ops') || normalized === 'arash.kazemi') {
-          role = 'TechnicalOps';
-        } else if (
-          normalized.includes('manage') ||
-          normalized.includes('admin') ||
-          normalized === 's.hosseini' ||
-          normalized === 'sara.hosseini'
-        ) {
-          role = 'HRManagement';
-        } else {
-          role = 'HR';
-        }
-      }
+    async (username: string, password: string) => {
+      const response = await authenticateStaff(username, password);
+      const { user: backendUser } = response;
+      const role: UserRole = mapBackendStaffRole(backendUser.role);
+      const user: StaffUser = {
+        id: String(backendUser.id),
+        firstName: backendUser.first_name,
+        lastName: backendUser.last_name,
+        username: backendUser.username,
+        role,
+        roleTitle: backendUser.position || role,
+        displayName: backendUser.display_name,
+        position: backendUser.position,
+        profileImageReference: backendUser.profile_image_reference,
+      };
+      const targetRoute = getStaffLandingRoute(backendUser.role);
 
-      const matchedHr = state.hrAccounts.find((h) => h.username.toLowerCase() === normalized);
-      const user: StaffUser = matchedHr
-        ? {
-            id: matchedHr.id,
-            firstName: matchedHr.firstName,
-            lastName: matchedHr.lastName,
-            username: matchedHr.username,
-            role: matchedHr.isImmutableRoot ? 'HRManagement' : matchedHr.isAdmin ? 'HRAdmin' : 'HR',
-            roleTitle: matchedHr.isImmutableRoot ? 'HRManagement' : matchedHr.roleTitle,
-          }
-        : getDefaultUser(role);
-
-      const targetRoute: PortalRoute =
-        role === 'TechnicalOps'
-          ? 'tech-ops'
-          : role === 'HRManagement' || role === 'HRAdmin'
-            ? 'portal-home'
-            : 'hr-exam';
-
+      setCurrentUser(user);
       setState((prev) => ({
         ...prev,
-        currentUser: user,
         route: targetRoute,
         hrExamSection: targetRoute === 'hr-exam' ? 'candidates' : prev.hrExamSection,
       }));
@@ -377,19 +334,19 @@ export const AppProvider: React.FC<{
     [
       onNavigate,
       showToast,
-      state.activeCandidateToken,
-      state.hrAccounts,
       state.hrExamSection,
       state.selectedExamReportId,
       state.techOpsTab,
+      state.activeCandidateToken,
     ],
   );
 
   const logoutStaff = useCallback(() => {
+    clearStaffSessionToken();
+    setCurrentUser(null);
     setState((prev) => ({
       ...prev,
       route: 'login',
-      currentUser: null,
     }));
     onNavigate?.({
       route: 'login',
@@ -400,6 +357,13 @@ export const AppProvider: React.FC<{
     });
     showToast('از حساب کاربری خارج شدید.', 'info');
   }, [onNavigate, showToast, state]);
+
+  useEffect(() => {
+    const handleInvalidSession = () => logoutStaff();
+    window.addEventListener('staff-session-invalid', handleInvalidSession);
+    return () =>
+      window.removeEventListener('staff-session-invalid', handleInvalidSession);
+  }, [logoutStaff]);
 
   const toggleHrAdmin = useCallback(
     (accountId: string) => {
@@ -735,6 +699,8 @@ export const AppProvider: React.FC<{
   );
 
   const resetDemoData = useCallback(() => {
+    clearStaffSessionToken();
+    setCurrentUser(null);
     const fresh = buildInitialState();
     setState(fresh);
     showToast('داده‌های سامانه به وضعیت اولیه بازنشانی شد.', 'info');
@@ -748,7 +714,7 @@ export const AppProvider: React.FC<{
     selectedExamReportId: state.selectedExamReportId,
     techOpsTab: state.techOpsTab,
     activeCandidateToken: state.activeCandidateToken,
-    currentUser: state.currentUser,
+    currentUser,
     hrAccounts: state.hrAccounts,
     templates: state.templates,
     assignments: state.assignments,

@@ -21,11 +21,11 @@ def staff_login(
     request: StaffLoginRequest,
     db: Session = Depends(get_db),
 ) -> StaffAuthenticationResponse:
-    """Authenticate a local staff login for either staff identity type.
+    """Authenticate staff using credentials and the persisted role.
 
     Identity and role are resolved by the backend from persisted account data.
-    Invalid credentials, unknown accounts, and context/identity mismatches all
-    return the same generic 401 without revealing account existence or type.
+    Invalid credentials, unknown accounts, and unsupported roles all return
+    the same generic 401 without revealing account existence or type.
     """
 
     try:

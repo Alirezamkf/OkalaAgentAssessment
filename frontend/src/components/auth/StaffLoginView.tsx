@@ -1,77 +1,58 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import { useApp } from "../../context/AppContext";
-import type { UserRole } from "../../types";
-import { formatTimeCountdownFa } from "../../utils/persian";
+import { StaffLoginError } from "../../lib/staffAuth";
 import okalaLoginIcon from "../../app/okala-logo.svg";
-
-type LoginPreviewMode = "default" | "error" | "lockout" | "loading";
 
 export const StaffLoginView: React.FC = () => {
   const { loginStaff } = useApp();
-  const [previewMode, setPreviewMode] = useState<LoginPreviewMode>("default");
-  const [username, setUsername] = useState("s.hosseini");
-  const [password, setPassword] = useState("Okala@2025");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [lockSeconds, setLockSeconds] = useState(54);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasError, setHasError] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  useEffect(() => {
-    if (previewMode !== "lockout") return;
-    const timer = window.setInterval(() => {
-      setLockSeconds((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [previewMode]);
-
-  const handleModeSwitch = (mode: LoginPreviewMode) => {
-    if (mode === "lockout") setLockSeconds(54);
-    setPreviewMode(mode);
-    setErrorMsg(
-      mode === "error"
-        ? "نام کاربری یا رمز عبور اشتباه است. لطفاً اطلاعات ورودی خود را بررسی کنید."
-        : "",
-    );
-    setIsSubmitting(mode === "loading");
-  };
-
-  const handleQuickFill = (uname: string, role: UserRole) => {
-    setUsername(uname);
-    setPassword("Okala@2025");
-    setPreviewMode("default");
-    setErrorMsg("");
-    loginStaff(uname, role);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (previewMode === "lockout" && lockSeconds > 0) return;
-
-    if (!username.trim() || !password.trim()) {
-      setPreviewMode("error");
+    if (!username.trim() || !password) {
+      setHasError(true);
       setErrorMsg("لطفاً نام کاربری سازمانی و رمز عبور را کامل وارد نمایید.");
       return;
     }
 
+    setHasError(false);
     setErrorMsg("");
     setIsSubmitting(true);
-    setPreviewMode("loading");
-    window.setTimeout(() => {
+    try {
+      await loginStaff(username.trim(), password);
+    } catch (error) {
+      setHasError(true);
+      if (error instanceof StaffLoginError) {
+        switch (error.kind) {
+          case "credentials":
+            setErrorMsg(
+              "نام کاربری یا رمز عبور اشتباه است. لطفاً اطلاعات ورودی خود را بررسی کنید.",
+            );
+            break;
+          case "unsupported-role":
+            setErrorMsg("نقش کاربری معتبر نیست و امکان ورود وجود ندارد.");
+            break;
+          case "network":
+            setErrorMsg("ارتباط با سامانه برقرار نشد. لطفاً دوباره تلاش کنید.");
+            break;
+          default:
+            setErrorMsg("ورود در حال حاضر امکان‌پذیر نیست. لطفاً بعداً تلاش کنید.");
+        }
+      } else {
+        setErrorMsg("ورود در حال حاضر امکان‌پذیر نیست. لطفاً بعداً تلاش کنید.");
+      }
+    } finally {
       setIsSubmitting(false);
-      setPreviewMode("default");
-      loginStaff(username);
-    }, 550);
+    }
   };
 
-  const isLocked = previewMode === "lockout" && lockSeconds > 0;
-  const loadingState = isSubmitting || previewMode === "loading";
+  const loadingState = isSubmitting;
 
   return (
     <div className="staff-login">
@@ -89,64 +70,6 @@ export const StaffLoginView: React.FC = () => {
             background: "radial-gradient(circle, #383541 0%, transparent 70%)",
           }}
         />
-      </div>
-
-      {/* State Preview Bar */}
-      <div className="staff-login__preview">
-        <div className="staff-login__preview-panel">
-          <div className="staff-login__preview-row">
-            <span className="staff-login__preview-label">حالت‌های صفحه:</span>
-            <div className="staff-login__preview-options">
-              {(
-                [
-                  { id: "default", label: "پیش‌فرض" },
-                  { id: "error", label: "خطای ورود" },
-                  { id: "lockout", label: "مسدودی موقت" },
-                  { id: "loading", label: "در حال پردازش" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleModeSwitch(tab.id)}
-                  className={`staff-login__mode-button ${
-                    previewMode === tab.id
-                      ? "staff-login__mode-button--active"
-                      : "staff-login__mode-button--idle"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="staff-login__preview-row staff-login__preview-row--quick-fill">
-            <span className="staff-login__preview-label">ورود سریع نقش:</span>
-            <div className="staff-login__preview-options">
-              <button
-                type="button"
-                onClick={() => handleQuickFill("s.hosseini", "HRManagement")}
-                className="staff-login__quick-fill staff-login__quick-fill--management"
-              >
-                HRManagement
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickFill("m.sadeghi", "HR")}
-                className="staff-login__quick-fill staff-login__quick-fill--hr"
-              >
-                کارشناس HR
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickFill("tech_ops_lead", "TechnicalOps")}
-                className="staff-login__quick-fill staff-login__quick-fill--technical"
-              >
-                TechnicalOps
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Main Centered Auth Card */}
@@ -185,35 +108,8 @@ export const StaffLoginView: React.FC = () => {
               </p>
             </div>
 
-            {/* Lockout State Banner */}
-            {isLocked && (
-              <div className="staff-login__alert staff-login__alert--lockout">
-                <span className="material-symbols-outlined staff-login__icon staff-login__icon--warning">
-                  timer_off
-                </span>
-                <div className="staff-login__alert-content">
-                  <h3 className="staff-login__lockout-title">
-                    محدودیت امنیتی موقت ورود
-                  </h3>
-                  <p className="staff-login__lockout-copy">
-                    تعداد تلاش‌های ناموفق بیش از حد مجاز بوده است. لطفاً پس از
-                    اتمام زمان انتظار مجدداً تلاش کنید.
-                  </p>
-                  <div className="staff-login__lockout-timer">
-                    <span className="material-symbols-outlined staff-login__icon staff-login__icon--small">
-                      schedule
-                    </span>
-                    <span>امکان تلاش مجدد تا:</span>
-                    <span className="tabular-nums staff-login__countdown">
-                      {formatTimeCountdownFa(lockSeconds)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Login Error Alert */}
-            {previewMode === "error" && errorMsg && (
+            {hasError && errorMsg && (
               <div className="staff-login__alert staff-login__alert--error">
                 <span className="material-symbols-outlined staff-login__icon staff-login__icon--error">
                   error
@@ -239,12 +135,16 @@ export const StaffLoginView: React.FC = () => {
                     id="staff-username"
                     type="text"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    disabled={isLocked || loadingState}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      setHasError(false);
+                      setErrorMsg("");
+                    }}
+                    disabled={loadingState}
                     placeholder="نام کاربری سازمانی (مثال: s.hosseini)"
                     dir="ltr"
                     className={`staff-login__input staff-login__input--username ${
-                      previewMode === "error"
+                      hasError
                         ? "staff-login__input--error"
                         : "staff-login__input--default"
                     }`}
@@ -267,12 +167,16 @@ export const StaffLoginView: React.FC = () => {
                     id="staff-password"
                     type={showPassword ? "text" : "password"}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    disabled={isLocked || loadingState}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setHasError(false);
+                      setErrorMsg("");
+                    }}
+                    disabled={loadingState}
                     placeholder="••••••••"
                     dir="ltr"
                     className={`staff-login__input staff-login__input--password ${
-                      previewMode === "error"
+                      hasError
                         ? "staff-login__input--error"
                         : "staff-login__input--default"
                     }`}
@@ -322,7 +226,7 @@ export const StaffLoginView: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isLocked || loadingState}
+                disabled={loadingState}
                 className="staff-login__submit"
               >
                 {loadingState ? (

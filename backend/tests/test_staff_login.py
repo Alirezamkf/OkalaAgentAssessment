@@ -1,8 +1,8 @@
 """Focused shared staff login tests (Issue #83).
 
 These exercise the real application route with an isolated SQLite database and
-the existing #82/#250 services. They cover identity resolution, collisions,
-context rules, generic failures, session isolation, and secret hygiene.
+the existing #82/#250 services. They cover role resolution, generic failures,
+session issuance, and secret hygiene.
 """
 
 import logging
@@ -19,7 +19,7 @@ from app.main import app
 from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
-from app.schemas.staff_auth import StaffLoginContext, StaffLoginRequest
+from app.schemas.staff_auth import StaffLoginRequest
 from app.services.staff_login import authenticate_staff
 
 PASSWORD = "a-very-strong-password"
@@ -46,7 +46,7 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport')))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE user_sessions ("
@@ -107,12 +107,8 @@ def make_technical(db: Session, username: str = "tech.user", password: str = PAS
     return user
 
 
-def payload(
-    username: str = "hr.user",
-    password: str = PASSWORD,
-    context: str = "HR_PORTAL",
-) -> dict:
-    return {"username": username, "password": password, "login_context": context}
+def payload(username: str = "hr.user", password: str = PASSWORD) -> dict:
+    return {"username": username, "password": password}
 
 
 def session_counts(db: Session) -> tuple[int, int]:
@@ -134,6 +130,16 @@ def test_hr_login_returns_hr_identity_and_authoritative_role(client, db) -> None
     assert body["identity"]["hr_role"] == "HRAdmin"
     assert body["identity"]["display_name"] == "Sara Ahmadi"
     assert body["session"]["token_type"] == "bearer"
+    assert body["user"] == {
+        "id": body["user"]["id"],
+        "username": "hr.user",
+        "first_name": "Sara",
+        "last_name": "Ahmadi",
+        "display_name": None,
+        "position": "Recruiter",
+        "role": "HRAdmin",
+        "profile_image_reference": None,
+    }
     assert session_counts(db) == (1, 0)
 
 
@@ -147,6 +153,7 @@ def test_technical_login_returns_technical_identity_without_hr_role(client, db) 
     assert body["identity"]["identity_type"] == "TECHNICAL_SUPPORT"
     assert "hr_role" not in body["identity"]
     assert body["identity"]["display_name"] == "Tech User"
+    assert body["user"]["role"] == "TechnicalSupport"
     assert session_counts(db) == (0, 1)
 
 
@@ -159,6 +166,7 @@ def test_hr_role_is_read_from_persisted_data(client, db, role) -> None:
     body = client.post(LOGIN_PATH, json=payload()).json()
 
     assert body["identity"]["hr_role"] == role.value
+    assert body["user"]["role"] == role.value
 
 
 # 5-8: generic failures
@@ -209,11 +217,9 @@ def test_all_failures_are_indistinguishable(client, db) -> None:
     [
         {},
         {"username": "hr.user"},
-        {"username": "", "password": PASSWORD, "login_context": "HR_PORTAL"},
-        {"username": "hr.user", "password": "", "login_context": "HR_PORTAL"},
-        {"username": "hr.user", "password": PASSWORD, "login_context": "HR"},
-        {"username": "hr.user", "password": PASSWORD, "login_context": None},
-        {"username": "hr.user", "password": PASSWORD},
+        {"username": "", "password": PASSWORD},
+        {"username": "hr.user", "password": ""},
+        {"username": "hr.user", "password": PASSWORD, "login_context": "HR_PORTAL"},
     ],
 )
 def test_malformed_requests_are_rejected_safely(client, db, body) -> None:
@@ -269,57 +275,21 @@ def test_wrong_hr_password_does_not_authenticate_another_user(client, db) -> Non
     assert session_counts(db) == (0, 0)
 
 
-# 13-15: context rules
-def test_technical_support_cannot_use_hr_management_context(client, db) -> None:
-    make_technical(db)
+# 13: missing and unsupported persisted roles fail closed
+@pytest.mark.parametrize("role", [None, "candidate", "NotAStaffRole"])
+def test_missing_candidate_and_unsupported_roles_are_rejected(client, db, role) -> None:
+    user = make_hr(db, role=None)
+    if role is not None:
+        db.execute(text("PRAGMA ignore_check_constraints = ON"))
+        user.role = role
+        db.flush()
+        db.execute(text("PRAGMA ignore_check_constraints = OFF"))
 
-    response = client.post(
-        LOGIN_PATH,
-        json=payload(username="tech.user", context="HR_MANAGEMENT_PORTAL"),
-    )
+    response = client.post(LOGIN_PATH, json=payload())
 
     assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid authentication credentials"}
     assert session_counts(db) == (0, 0)
-
-
-def test_technical_support_can_use_hr_portal(client, db) -> None:
-    make_technical(db)
-
-    response = client.post(LOGIN_PATH, json=payload(username="tech.user"))
-
-    assert response.status_code == 200
-    assert response.json()["identity"]["identity_type"] == "TECHNICAL_SUPPORT"
-
-
-@pytest.mark.parametrize(
-    "role,expected",
-    [
-        (HRRole.HR, 401),
-        (HRRole.HR_ADMIN, 200),
-        (HRRole.HR_MANAGEMENT, 200),
-    ],
-)
-def test_hr_management_context_follows_issue245_role_matrix(
-    client, db, role, expected
-) -> None:
-    make_hr(db, role=role)
-
-    response = client.post(
-        LOGIN_PATH, json=payload(context="HR_MANAGEMENT_PORTAL")
-    )
-
-    assert response.status_code == expected
-    assert session_counts(db) == (1 if expected == 200 else 0, 0)
-
-
-def test_context_cannot_change_resolved_role(client, db) -> None:
-    make_hr(db, role=HRRole.HR)
-
-    response = client.post(
-        LOGIN_PATH, json=payload(context="HR_MANAGEMENT_PORTAL")
-    )
-
-    assert response.status_code == 401
 
 
 # 16-17: no session/secret leakage
@@ -329,10 +299,7 @@ def test_failed_authentication_leaves_no_session(client, db) -> None:
 
     client.post(LOGIN_PATH, json=payload(username="nobody"))
     client.post(LOGIN_PATH, json=payload(password="wrong-password"))
-    client.post(
-        LOGIN_PATH,
-        json=payload(username="tech.user", context="HR_MANAGEMENT_PORTAL"),
-    )
+    client.post(LOGIN_PATH, json=payload(username="tech.user", password="wrong"))
 
     assert session_counts(db) == (0, 0)
 
@@ -354,7 +321,7 @@ def test_no_credentials_or_tokens_in_logs_or_errors(client, db, caplog) -> None:
     assert success.json()["session"]["session_token"] not in caplog.text
 
 
-# 18-20: isolation and regressions
+# 17-19: isolation and regressions
 def test_candidate_routes_are_unchanged(client) -> None:
     paths = {
         route.path for route in app.routes if getattr(route, "path", "").startswith("/api/v1/candidates")
@@ -404,4 +371,5 @@ def test_service_delegates_to_existing_services(client, db) -> None:
     response = authenticate_staff(db, StaffLoginRequest(**payload()))
 
     assert response.identity.hr_role is HRRole.HR_MANAGEMENT
+    assert response.user.role.value == "HRManagement"
     assert db.scalar(text("SELECT COUNT(*) FROM user_sessions")) == 1

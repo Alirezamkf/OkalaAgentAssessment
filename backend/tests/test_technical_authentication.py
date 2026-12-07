@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password
 from app.models.hr_user import HRUser
 from app.models.user_session import UserSession
-from app.schemas.staff_auth import StaffLoginContext, StaffLoginRequest
+from app.schemas.staff_auth import StaffLoginRequest
 from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.technical_authentication import (
     TechnicalUsernameConflictError,
@@ -88,7 +88,6 @@ def login(username: str, password: str = PASSWORD) -> StaffLoginRequest:
     return StaffLoginRequest(
         username=username,
         password=password,
-        login_context=StaffLoginContext.HR_PORTAL,
     )
 
 
@@ -114,6 +113,8 @@ def test_technical_login_issues_and_validates_shared_session(db: Session) -> Non
     assert response.identity.identity_type.value == "TECHNICAL_SUPPORT"
     assert response.identity.display_name == "Tech One"
     assert response.identity.profile_image_reference == "images/tech.png"
+    assert response.user.role.value == "TechnicalSupport"
+    assert response.user.username == "tech.one"
     assert db.scalar(select(UserSession)).user_id == user.id
     authenticated = validate_user_session(db, response.session.session_token)
     assert authenticated.user.id == user.id

@@ -22,7 +22,7 @@ class HRUser(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
-            "role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')",
+            "role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport')",
             name="ck_users_role_allowed",
         ),
     )

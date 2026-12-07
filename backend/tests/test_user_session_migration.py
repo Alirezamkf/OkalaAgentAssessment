@@ -56,7 +56,7 @@ def test_migration_chain_has_one_head_after_session_revision():
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261203_0000"]
+    assert scripts.get_heads() == ["20261207_0000"]
     revision = scripts.get_revision("20261129_0800")
     assert revision.down_revision == "20261120_0710"
 
@@ -124,5 +124,4 @@ def test_downgrade_removes_only_session_table(migration_db):
         assert connection.execute(
             text("SELECT username FROM users")
         ).scalar_one() == "existing"
-
 

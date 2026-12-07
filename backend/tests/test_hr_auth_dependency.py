@@ -15,7 +15,7 @@ from app.database.connection import get_db
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
 from app.services.hr_authentication import authenticate_hr
-from app.schemas.staff_auth import StaffLoginContext, StaffLoginRequest
+from app.schemas.staff_auth import StaffLoginRequest
 from app.services.user_session import issue_session
 
 
@@ -94,7 +94,6 @@ def login_token(db):
         StaffLoginRequest(
             username="hr.user",
             password=PASSWORD,
-            login_context=StaffLoginContext.HR_PORTAL,
         ),
     )
     return response.session.session_token
