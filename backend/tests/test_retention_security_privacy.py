@@ -851,6 +851,17 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # or return media content, public URLs, or storage references, and it
         # does not start the assessment attempt.
         "/api/v1/candidates/recording-session",
+        # Issue #125: candidate current-question retrieval. It accepts the
+        # invitation token only and returns the single question at the attempt's
+        # persisted current position, mapped through the Issue #121
+        # CandidateQuestion contract: question text, optional image reference,
+        # position, and option text/position. It exposes no answer key,
+        # correctness flag, score, template metadata, or invitation, candidate,
+        # exam, or attempt identifier, and it mutates nothing. The position is
+        # read from AssessmentAttempt.current_question_position by the Issue #124
+        # service; the route never accepts one from the client and never
+        # advances it.
+        "/api/v1/candidates/current-question",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
