@@ -2,13 +2,15 @@
 
 Issue #86 exposes invitation-token validation here. Issue #91 exposes candidate
 identity verification. Issue #98 exposes recording-consent submission. Issue #125
-exposes retrieval of the attempt's persisted current question. All token,
-exam-status, link-window, expiry, and attempt-status rules stay in the Issue #85
-service, all identity matching and lockout rules stay in the Issue #88 and Issue
-#90 services, the one-time consent decision stays in the Issue #97 service, and
-the position-based question read stays in the Issue #124 service; this module
-only adapts the HTTP request to those services and returns their privacy-safe
-responses.
+exposes retrieval of the attempt's persisted current question. Issue #129 exposes
+candidate answer auto-save. All token, exam-status, link-window, expiry, and
+attempt-status rules stay in the Issue #85 service, all identity matching and
+lockout rules stay in the Issue #88 and Issue #90 services, the one-time consent
+decision stays in the Issue #97 service, the position-based question read stays
+in the Issue #124 service, and every answer-save rule (current question, option
+membership, terminal-state refusal, active-interruption refusal, persistence)
+stays in the Issue #128 service; this module only adapts the HTTP request to
+those services and returns their privacy-safe responses.
 """
 
 import logging
@@ -19,6 +21,12 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus
+from app.schemas.candidate_answer_auto_save import (
+    CandidateAnswerAutoSaveInputError,
+    CandidateAnswerAutoSaveRequest,
+    validate_candidate_answer_auto_save_request,
+)
+from app.schemas.candidate_answer_submission import CandidateAnswerSubmissionResponse
 from app.schemas.candidate_consent import (
     CandidateConsentInputError,
     CandidateConsentSubmissionRequest,
@@ -38,6 +46,10 @@ from app.schemas.invitation_validation import (
 from app.services.candidate_consent import (
     ConsentSubmissionStatus,
     record_candidate_consent,
+)
+from app.services.candidate_answer_auto_save import (
+    CandidateAnswerAutoSaveError,
+    save_candidate_answer,
 )
 from app.services.candidate_current_question_retrieval import (
     CandidateQuestionRetrievalError,
@@ -187,6 +199,75 @@ def _current_question_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Current question could not be retrieved",
+    )
+
+
+def _invalid_answer_input() -> HTTPException:
+    """Return a fresh 400 for a structurally unusable answer submission.
+
+    Fixed detail that never echoes the token, an option identifier, question or
+    option text, or a correctness flag. It is the same wording the Issue #129
+    contract tests pin, so the transport layer cannot become a second, looser
+    contract.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid answer submission",
+    )
+
+
+def _answer_not_writable() -> HTTPException:
+    """Return a fresh 409 when the attempt cannot accept an answer right now.
+
+    One fixed detail covers every reason the write is refused: an unknown,
+    expired, out-of-window, cancelled, or not-yet-started invitation; an attempt
+    that has not started or has already reached a terminal state; an attempt
+    paused by an active internet, webcam, or screen-sharing interruption; an
+    attempt whose persisted current position is missing; a persisted order that
+    does not cover that position; and an option that is not an option of the
+    current question.
+
+    Collapsing them is the privacy requirement the consent and current-question
+    routes already document. Section 9 (page 12) requires an invalid link to
+    produce one uniform message "without asking whether a candidate exists", and
+    FR-12 keeps the identity route's refusals indistinguishable. Separate codes
+    here would let a caller with a guessed token learn whether the invitation is
+    real, whether the exam was cancelled, whether the attempt already ended, and
+    whether an option identifier exists at all.
+
+    The active-interruption refusal is deliberately *not* distinguished from a
+    terminal one. Issue #128 raises the same ``AnswerNotWritableError`` for both,
+    because both are lifecycle refusals with the same effect: nothing is written
+    and an existing answer is left as it was. Telling them apart here would mean
+    either splitting a merged service's exception contract or re-deriving
+    interruption state in the route, and the second is exactly the duplicated
+    business logic this route must not contain. The candidate's interruption
+    state already has its own surface (Issue #117's recording-session route).
+
+    409 rather than 403 for the same reason as the sibling routes: the request is
+    well formed and the credential may well be genuine, and what fails is the
+    state of the resource. The candidate's next step is to wait for recovery,
+    reload, or contact HR, not to retry differently.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Answer cannot be saved for this invitation",
+    )
+
+
+def _answer_save_failed() -> HTTPException:
+    """Return a fresh 500 for an unexpected failure while saving an answer.
+
+    Fixed and generic: no database, constraint, statement, driver, or stack
+    detail reaches the client, and nothing about the attempt, the invitation, the
+    question, or the selection is echoed back.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Answer could not be saved",
     )
 
 
@@ -484,3 +565,111 @@ def get_current_question(
         # decides what the client sees. The rollback still runs first.
         db.rollback()
         raise
+
+
+@router.post(
+    "/answer",
+    response_model=CandidateAnswerSubmissionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def save_answer(
+    request: CandidateAnswerAutoSaveRequest,
+    db: Session = Depends(get_db),
+) -> CandidateAnswerSubmissionResponse:
+    """Save, update, or clear the candidate's answer for the current question.
+
+    ``POST`` because the action writes. It is *idempotent in effect* but not in
+    response: repeating the same selection updates the one stored row rather than
+    creating a second, and each accepted write returns the server instant it was
+    stored at, which is what makes a retried request after a dropped connection
+    safe (NFR-04).
+
+    The invitation bearer token is the only credential, so no HR authentication
+    is required and none is accepted. The body is exactly ``{"token": ...,
+    "answer": {...}}``: ``CandidateAnswerAutoSaveRequest`` is a ``StrictModel``
+    with ``extra="forbid"`` at both levels, so a candidate-supplied
+    ``attempt_id``, ``exam_question_id``, ``position``, ``candidate_id``,
+    ``is_correct``, or ``score`` is rejected with 422 before this handler runs.
+    That is the mechanical reason a client cannot steer the write: there is no
+    field to put a target in.
+
+    This route owns no business rule. Issue #128's ``save_candidate_answer`` is
+    the entire decision, and it is called with the parsed #127 submission
+    unchanged:
+
+    * it validates the token under lock (Issue #85) and requires the resolved
+      attempt to be ``In Progress``, which refuses every terminal state (FR-22);
+    * it refuses a write while any required signal is down, using Issue #140's
+      read-only interruption state, which is the in-budget window FR-23 says must
+      stop accepting new answers while the status is still ``In Progress``;
+    * it reads ``AssessmentAttempt.current_question_position`` and the attempt's
+      own ``AttemptQuestionOrder`` row at that position, so the question is the
+      one the server assigned and never one the caller named (FR-06);
+    * it refuses an option that is not an option of that exact question, which
+      makes a foreign question's option, another exam's option, and a reusable
+      bank identifier indistinguishable from a missing row;
+    * it writes exactly one ``CandidateAnswer`` row, stamped from the server
+      clock (FR-26), and never advances the position.
+
+    Nothing about the current question, the interruption budget, or the attempt
+    lifecycle is re-derived here. A second check in this handler would be a
+    looser copy that could drift from the service's rules, which is precisely
+    what the merged contracts forbid.
+
+    The response is Issue #127's contract unchanged: the stored snapshot option
+    identifier (``null`` after a clear) and the timezone-aware server instant. No
+    correctness flag, answer key, score, question text, option text, question
+    identifier, attempt identifier, or invitation token is representable in it,
+    so a successful save confirms persistence without disclosing anything FR-03,
+    FR-13, or DD-19 keeps from the candidate.
+
+    Transaction ownership follows the established convention: the service flushes
+    and never commits, rolls back, or begins, and this route commits once after a
+    successful return. The commit is required, because the flushed row *is* the
+    FR-19 evidence and a response that confirmed a save the database never
+    accepted would be a lie. Every failure path rolls back explicitly, so a
+    refused or failed request cannot leave a partial answer row behind.
+
+    The raw token is never logged. The one log line below records only whether the
+    answer was cleared, as a boolean derived from the stored selection, and carries
+    no part of the credential, no option identifier, and no question or option text
+    (NFR-08).
+    """
+
+    try:
+        token = validate_candidate_answer_auto_save_request(request)
+        response = save_candidate_answer(db, token, request.answer)
+        # The service flushed but did not commit; the route owns the commit.
+        # This persists the answer row the response is confirming.
+        db.commit()
+    except CandidateAnswerAutoSaveInputError:
+        # Raised before any state is read, so no answer was written and no
+        # attempt was touched. The rollback still runs to leave the session clean.
+        db.rollback()
+        raise _invalid_answer_input() from None
+    except CandidateAnswerAutoSaveError:
+        # Every refusal from Issue #128 (an invitation that does not resolve to
+        # an In Progress attempt, an active interruption, a missing or unusable
+        # current position, an order row that does not cover it, an option that
+        # is not the current question's) is mapped to the same generic 409. The
+        # specific reason stays in the service's own log line and never reaches
+        # the candidate.
+        db.rollback()
+        raise _answer_not_writable() from None
+    except SQLAlchemyError:
+        # A failed commit lands here too, so the rollback discards any partially
+        # applied answer row.
+        db.rollback()
+        raise _answer_save_failed() from None
+    except Exception:
+        # An unrecognized defect is not translated into an HTTP response: the
+        # exception propagates unchanged and the server's own error handling
+        # decides what the client sees. The rollback still runs first.
+        db.rollback()
+        raise
+
+    logger.info(
+        "candidate_answer_saved_via_api cleared=%s",
+        response.selected_option_id is None,
+    )
+    return response
