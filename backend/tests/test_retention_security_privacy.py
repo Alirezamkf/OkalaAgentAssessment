@@ -872,6 +872,17 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # refusal are all decided by the Issue #128 service; the route only
         # adapts the request, commits once, and maps outcomes to HTTP.
         "/api/v1/candidates/answer",
+        # Issue #131: candidate next-question navigation. It accepts the
+        # invitation token only, advances the attempt's persisted current
+        # position by exactly one, and returns that new position, whether the
+        # question is the final one, and the candidate-safe question at the new
+        # position. It exposes no answer key, correctness flag, score, or HR
+        # metadata, and no invitation, candidate, exam, or attempt identifier.
+        # The lifecycle gate, the interruption gate, the one-way advance, and
+        # the final-question refusal are all decided by the Issue #130 service,
+        # and the question read by Issue #124; the route only adapts the two,
+        # commits once, and maps outcomes to HTTP.
+        "/api/v1/candidates/next-question",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
