@@ -862,6 +862,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # service; the route never accepts one from the client and never
         # advances it.
         "/api/v1/candidates/current-question",
+        # Issue #129: candidate answer auto-save. It accepts the invitation
+        # token and either one snapshot ExamQuestionOption identifier or an
+        # explicit clear, and returns the stored option identifier and the
+        # server instant only. It exposes no answer key, correctness flag,
+        # score, question or option text, and no invitation, candidate, exam,
+        # attempt, or question identifier. The current question, the option
+        # membership, the terminal-state refusal, and the active-interruption
+        # refusal are all decided by the Issue #128 service; the route only
+        # adapts the request, commits once, and maps outcomes to HTTP.
+        "/api/v1/candidates/answer",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
