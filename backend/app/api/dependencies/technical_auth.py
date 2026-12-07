@@ -10,12 +10,8 @@ from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.domain.technical_identity import StaffIdentityKind
-from app.services.technical_session import (
-    AuthenticatedTechnical,
-    TechnicalAuthenticationError,
-    validate_session,
-)
+from app.services.staff_authentication_errors import HRAuthenticationError
+from app.services.user_session import AuthenticatedUser, validate_user_session
 
 
 def _unauthorized() -> HTTPException:
@@ -31,7 +27,7 @@ def _unauthorized() -> HTTPException:
 def get_authenticated_technical(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
-) -> AuthenticatedTechnical:
+) -> AuthenticatedUser:
     """Resolve a bearer session to a trusted Technical Team identity."""
 
     if authorization is None:
@@ -40,9 +36,9 @@ def get_authenticated_technical(
     if scheme.lower() != "bearer" or not token or " " in token:
         raise _unauthorized()
     try:
-        identity = validate_session(db, token)
-    except TechnicalAuthenticationError:
+        identity = validate_user_session(db, token)
+    except HRAuthenticationError:
         raise _unauthorized() from None
-    if identity.identity_kind is not StaffIdentityKind.TECHNICAL_TEAM:
+    if identity.role != "TechnicalSupport":
         raise _unauthorized()
     return identity

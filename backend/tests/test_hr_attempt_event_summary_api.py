@@ -1,4 +1,4 @@
-"""API tests for the Issue #37 HR attempt event summary endpoint.
+﻿"""API tests for the Issue #37 HR attempt event summary endpoint.
 
 The endpoint is exercised through a real ``TestClient`` over the production
 router, with only the database session and the Agent Service client replaced by
@@ -46,12 +46,7 @@ from app.integrations.agents.contracts import (  # noqa: E402
     AttemptEventType as WireAttemptEventType,
 )
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.hr_user_role import HRUserRole  # noqa: E402
-from app.models.technical_user import TechnicalUser  # noqa: E402
-from app.services.hr_session import issue_session  # noqa: E402
-from app.services.technical_session import (  # noqa: E402
-    issue_session as issue_technical_session,
-)
+from app.services.user_session import issue_session  # noqa: E402
 
 PASSWORD = "CorrectHorseBatteryStaple1!"
 SERVICE_SECRET = "agent-service-test-secret"
@@ -79,35 +74,22 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500))",
-    "CREATE TABLE hr_user_roles ("
-    "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-    "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))",
-    "CREATE TABLE hr_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
-    "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
-    "CREATE TABLE technical_users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "username VARCHAR(100) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
-    "display_name VARCHAR(255) NOT NULL, profile_image_reference VARCHAR(500))",
-    "CREATE TABLE technical_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "token_digest VARCHAR(64) NOT NULL UNIQUE, technical_user_id INTEGER NOT NULL, "
-    "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
+    "CREATE TABLE user_sessions ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
+    "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, revoked_at DATETIME)",
     "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-    "started_at DATETIME, completed_at DATETIME, deadline_at DATETIME NOT NULL, "
-    "current_question_position INTEGER, official_score NUMERIC(10,2), "
-    "max_score NUMERIC(10,2), hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME)",
+    "id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, candidate_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'Submitted', "
+    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
+    "completed_at DATETIME, deadline_at DATETIME, current_question_position INTEGER, "
+    "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
+    "hr_decision VARCHAR(32) NOT NULL DEFAULT 'Unset', hr_decided_by_id INTEGER, "
+    "hr_decision_updated_at DATETIME)",
     "CREATE TABLE attempt_events ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "event_type VARCHAR(24) NOT NULL, "
-    "occurred_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, "
+    "event_type VARCHAR(64) NOT NULL, occurred_at DATETIME NOT NULL, "
     "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
 ]
 
@@ -147,7 +129,7 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.commit()
     return user
 
@@ -158,14 +140,18 @@ def hr_token(db: Session, role: HRRole = HRRole.HR_ADMIN) -> str:
 
 
 def technical_token(db: Session) -> str:
-    user = TechnicalUser(
+    user = HRUser(
         username="tech.user",
         password_hash=hash_password(PASSWORD),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
         display_name="Technical User",
     )
     db.add(user)
     db.flush()
-    token = issue_technical_session(db, user.id).raw_token
+    token = issue_session(db, user.id).raw_token
     db.commit()
     return token
 
@@ -372,7 +358,7 @@ def test_missing_or_malformed_credentials_are_401(db, client_factory, headers):
 def test_revoked_session_is_401(db, client_factory):
     token = hr_token(db)
     attempt_id = seed_two_events(db)
-    db.execute(text("UPDATE hr_sessions SET revoked_at = '2026-11-30 09:00:00'"))
+    db.execute(text("UPDATE user_sessions SET revoked_at = '2026-11-30 09:00:00'"))
     db.commit()
     client = client_factory(_ForbiddenClient())
 
@@ -384,7 +370,7 @@ def test_revoked_session_is_401(db, client_factory):
 def test_expired_session_is_401(db, client_factory):
     token = hr_token(db)
     attempt_id = seed_two_events(db)
-    db.execute(text("UPDATE hr_sessions SET expires_at = '2020-01-01 00:00:00'"))
+    db.execute(text("UPDATE user_sessions SET expires_at = '2020-01-01 00:00:00'"))
     db.commit()
     client = client_factory(_ForbiddenClient())
 

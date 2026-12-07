@@ -1,4 +1,4 @@
-"""Update one question and its options inside a reusable ExamTemplate (Issue #70).
+﻿"""Update one question and its options inside a reusable ExamTemplate (Issue #70).
 
 A template question is reusable content owned by exactly one ``ExamTemplate``.
 This service edits that content and nothing else.
@@ -63,7 +63,7 @@ from app.services.exam_template_question_creation import (
     ExamTemplateQuestionValidationError,
     require_template_management_access,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 logger = logging.getLogger(__name__)
 

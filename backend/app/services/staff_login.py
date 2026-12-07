@@ -1,14 +1,9 @@
-"""Shared staff login orchestration for HR and Technical Support (Issue #83).
+﻿"""Shared staff login orchestration for HR and Technical Support (Issue #83).
 
-This service resolves which local account store owns a submitted username from
-trusted database state, then delegates credential verification and session
-issuance to the existing Issue #82 and Issue #250 services. It never verifies a
-password itself, never accepts an identity or role from the client, and never
-logs credentials or tokens.
-
-Resolution is deterministic: an HR account wins a username collision. A
-Technical Support account is considered only when no HR account owns the
-username, and a failed HR authentication never falls back to Technical Support.
+This service reads the single account selected by a globally unique username
+and delegates credential verification and session issuance to the shared
+services. It never verifies a password itself, never accepts an identity or
+role from the client, and never logs credentials or tokens.
 """
 
 from sqlalchemy import select
@@ -27,7 +22,7 @@ from app.services.hr_role_resolution import (
     HRRoleResolutionError,
     resolve_hr_role_for_user,
 )
-from app.services.hr_session import HRAuthenticationError
+from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.technical_authentication import authenticate_technical
 
 
@@ -78,18 +73,15 @@ def authenticate_staff(
     """
 
     username = request.username
-
-    hr_user_id = db.scalar(select(HRUser.id).where(HRUser.username == username))
+    user = db.scalar(select(HRUser).where(HRUser.username == username))
 
     try:
-        if hr_user_id is not None:
-            # HR owns this username: authenticate only through #82. No fallback.
-            response = authenticate_hr(db, request)
-        else:
-            # No HR account owns the username: delegate to #250, which itself
-            # rejects any cross-store collision and uses a dummy hash for
-            # unknown accounts.
+        if user is not None and user.role == "TechnicalSupport":
             response = authenticate_technical(db, request)
+        else:
+            # HR roles and unsupported/missing users follow the HR verifier;
+            # unsupported roles fail closed after password verification.
+            response = authenticate_hr(db, request)
     except HRAuthenticationError:
         raise _unauthorized() from None
 
@@ -99,7 +91,7 @@ def authenticate_staff(
         # for an unauthenticated request. If the identity is not an authorized
         # HR management account, roll back to discard the issued session.
         hr_user = (
-            db.get(HRUser, hr_user_id)
+            user
             if response.identity.identity_type is StaffIdentityType.HR
             else None
         )

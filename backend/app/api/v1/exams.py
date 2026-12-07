@@ -106,7 +106,7 @@ from app.services.exam_update import (
     ExamUpdateWindowError,
     update_exam,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 from app.services.invitation_token import InvitationTokenUnavailableError
 
 router = APIRouter(prefix="/api/v1", tags=["exams"])

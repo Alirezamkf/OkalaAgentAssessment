@@ -1,4 +1,4 @@
-"""Issue, validate, and revoke opaque HR login sessions (Issue #82).
+﻿"""Issue, validate, and revoke opaque HR login sessions (Issue #82).
 
 The raw token is returned only to the caller that issues it. The database holds
 only its SHA-256 digest. Validation fails closed for every unusable session and
@@ -14,17 +14,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import (
-    load_hr_session_lifetime_seconds,
-)
+from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
 from app.domain.hr_roles import HRRole
-from app.services.hr_role_resolution import (
-    HRRoleResolutionError,
-    resolve_hr_role_for_user,
-)
+from app.services.staff_authentication_errors import HRAuthenticationError
 
 
 TOKEN_ENTROPY_BYTES = 32
@@ -33,19 +28,12 @@ MAX_TOKEN_LENGTH = 512
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-class HRAuthenticationError(Exception):
-    """Generic authentication failure with a fixed, non-revealing message."""
-
-    def __init__(self) -> None:
-        super().__init__("Invalid authentication credentials")
-
-
 @dataclass(frozen=True)
 class IssuedSession:
     """Raw token for the response plus the persisted session record."""
 
     raw_token: str
-    session: HRSession
+    session: UserSession
 
 
 @dataclass(frozen=True)
@@ -54,7 +42,16 @@ class AuthenticatedHR:
 
     hr_user: HRUser
     role: HRRole
-    session: HRSession
+    session: UserSession
+
+
+@dataclass(frozen=True)
+class AuthenticatedUser:
+    """Trusted identity with its authoritative persisted system role."""
+
+    user: HRUser
+    role: str
+    session: UserSession
 
 
 def _utc_now() -> datetime:
@@ -81,7 +78,7 @@ def is_well_formed_token(token: object) -> bool:
 
 def issue_session(
     db: Session,
-    hr_user_id: int,
+    user_id: int,
     *,
     lifetime_seconds: int | None = None,
 ) -> IssuedSession:
@@ -101,9 +98,9 @@ def issue_session(
 
     raw_token = generate_session_token()
     issued_at = _utc_now()
-    session = HRSession(
+    session = UserSession(
         token_digest=token_digest(raw_token),
-        hr_user_id=hr_user_id,
+        user_id=user_id,
         issued_at=issued_at,
         expires_at=issued_at + timedelta(seconds=lifetime),
         revoked_at=None,
@@ -113,14 +110,14 @@ def issue_session(
     return IssuedSession(raw_token=raw_token, session=session)
 
 
-def validate_session(db: Session, token: object) -> AuthenticatedHR:
-    """Resolve a bearer token to a trusted HR identity, or fail closed."""
+def validate_user_session(db: Session, token: object) -> AuthenticatedUser:
+    """Resolve any supported staff role from one shared user session."""
 
     if not is_well_formed_token(token):
         raise HRAuthenticationError()
 
     digest = token_digest(token)
-    session = db.scalar(select(HRSession).where(HRSession.token_digest == digest))
+    session = db.scalar(select(UserSession).where(UserSession.token_digest == digest))
     if session is None or not hmac.compare_digest(session.token_digest, digest):
         raise HRAuthenticationError()
 
@@ -133,19 +130,27 @@ def validate_session(db: Session, token: object) -> AuthenticatedHR:
     if expires_at <= now:
         raise HRAuthenticationError()
 
-    hr_user = db.get(HRUser, session.hr_user_id)
-    if hr_user is None:
+    user = db.get(HRUser, session.user_id)
+    if user is None:
         raise HRAuthenticationError()
-
-    try:
-        role = resolve_hr_role_for_user(db, hr_user)
-    except (HRRoleResolutionError, LookupError, ValueError):
-        # A missing or unsupported persisted role must never become access.
-        # SQLAlchemy raises LookupError while loading a corrupt Enum value,
-        # before the resolver can translate it, so that is caught here too.
+    role = user.role.strip() if isinstance(user.role, str) else ""
+    if role not in {member.value for member in HRRole} | {"TechnicalSupport"}:
         raise HRAuthenticationError() from None
 
-    return AuthenticatedHR(hr_user=hr_user, role=role, session=session)
+    return AuthenticatedUser(user=user, role=role, session=session)
+
+
+def validate_session(db: Session, token: object) -> AuthenticatedHR:
+    """Resolve a bearer token to an HR identity, refusing other user roles."""
+
+    authenticated = validate_user_session(db, token)
+    try:
+        role = HRRole(authenticated.role)
+    except ValueError:
+        raise HRAuthenticationError() from None
+    return AuthenticatedHR(
+        hr_user=authenticated.user, role=role, session=authenticated.session
+    )
 
 
 def revoke_session(db: Session, token: object) -> None:
@@ -154,9 +159,11 @@ def revoke_session(db: Session, token: object) -> None:
     if not is_well_formed_token(token):
         return
     digest = token_digest(token)
-    session = db.scalar(select(HRSession).where(HRSession.token_digest == digest))
+    session = db.scalar(select(UserSession).where(UserSession.token_digest == digest))
     if session is None or not hmac.compare_digest(session.token_digest, digest):
         return
     if session.revoked_at is None:
         session.revoked_at = _utc_now()
         db.flush()
+
+

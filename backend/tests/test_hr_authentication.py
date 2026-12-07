@@ -1,4 +1,4 @@
-"""Focused HR authentication service tests (Issue #82)."""
+﻿"""Focused HR authentication service tests (Issue #82)."""
 
 import logging
 
@@ -7,9 +7,9 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.core.password import hash_password
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
+from app.domain.hr_roles import HRRole
 from app.schemas.staff_auth import (
     HRStaffIdentity,
     StaffAuthenticationResponse,
@@ -18,7 +18,7 @@ from app.schemas.staff_auth import (
     StaffLoginRequest,
 )
 from app.services.hr_authentication import authenticate_hr
-from app.services.hr_session import HRAuthenticationError, validate_session
+from app.services.user_session import HRAuthenticationError, validate_session
 
 
 PASSWORD = "a-very-strong-password"
@@ -33,18 +33,13 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -56,9 +51,9 @@ def db():
         engine.dispose()
 
 
-def make_hr(db, user_id=1, username="hr.user", password=PASSWORD, role=HRRole.HR):
+def make_hr(db, hr_user_id=1, username="hr.user", password=PASSWORD, role=HRRole.HR):
     user = HRUser(
-        id=user_id,
+        id=hr_user_id,
         username=username,
         password_hash=hash_password(password) if password is not None else "bad",
         first_name="Sara",
@@ -68,7 +63,7 @@ def make_hr(db, user_id=1, username="hr.user", password=PASSWORD, role=HRRole.HR
     db.add(user)
     db.flush()
     if role is not None:
-        db.add(HRUserRole(hr_user_id=user.id, role=role))
+        user.role = role.value
         db.flush()
     return user
 
@@ -95,9 +90,9 @@ def test_valid_credentials_authenticate_and_return_issue81_response(db):
 def test_successful_login_issues_one_persistent_session(db):
     user = make_hr(db)
     response = authenticate_hr(db, login())
-    sessions = list(db.scalars(select(HRSession)))
+    sessions = list(db.scalars(select(UserSession)))
     assert len(sessions) == 1
-    assert sessions[0].hr_user_id == user.id
+    assert sessions[0].user_id == user.id
     assert validate_session(db, response.session.session_token).hr_user.id == user.id
 
 
@@ -128,7 +123,7 @@ def test_no_session_is_issued_on_failed_authentication(db):
     make_hr(db)
     with pytest.raises(HRAuthenticationError):
         authenticate_hr(db, login(password="wrong"))
-    assert db.scalar(select(HRSession)) is None
+    assert db.scalar(select(UserSession)) is None
 
 
 @pytest.mark.parametrize(
@@ -147,21 +142,16 @@ def test_unsupported_stored_hash_fails_closed(db, stored_hash):
 def test_missing_or_invalid_role_fails_closed(db, role):
     user = make_hr(db, role=None)
     if role is HRRole:
-        db.execute(text("DROP TABLE hr_user_roles"))
+        db.execute(text("PRAGMA ignore_check_constraints = ON"))
         db.execute(
-            text(
-                "CREATE TABLE hr_user_roles ("
-                "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL)"
-            )
-        )
-        db.execute(
-            text("INSERT INTO hr_user_roles (hr_user_id, role) VALUES (:id, 'Bogus')"),
+            text("UPDATE users SET role = 'Bogus' WHERE id = :id"),
             {"id": user.id},
         )
+        db.execute(text("PRAGMA ignore_check_constraints = OFF"))
         db.flush()
     with pytest.raises(HRAuthenticationError):
         authenticate_hr(db, login())
-    assert db.scalar(select(HRSession)) is None
+    assert db.scalar(select(UserSession)) is None
 
 
 def test_credentials_and_tokens_are_not_logged(db, caplog):

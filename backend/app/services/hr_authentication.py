@@ -1,4 +1,4 @@
-"""HR username/password authentication service (Issue #82).
+﻿"""HR username/password authentication service (Issue #82).
 
 The service verifies locally provisioned HR accounts, resolves the authoritative
 role through the Issue #249 resolver, issues a persistent opaque session, and
@@ -25,7 +25,7 @@ from app.services.hr_role_resolution import (
     HRRoleResolutionError,
     resolve_hr_role_for_user,
 )
-from app.services.hr_session import (
+from app.services.user_session import (
     HRAuthenticationError,
     issue_session,
 )

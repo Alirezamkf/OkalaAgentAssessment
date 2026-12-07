@@ -1,4 +1,4 @@
-"""Focused persistent HR session tests (Issue #82)."""
+﻿"""Focused persistent HR session tests (Issue #82)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
-from app.services.hr_session import (
+from app.domain.hr_roles import HRRole
+from app.services.user_session import (
     HRAuthenticationError,
     generate_session_token,
     is_well_formed_token,
@@ -19,6 +19,15 @@ from app.services.hr_session import (
     revoke_session,
     validate_session,
 )
+
+
+def test_model_relationship_and_foreign_key_are_generic_user_links():
+    assert UserSession.user.property.back_populates == "sessions"
+    assert HRUser.sessions.property.back_populates == "user"
+    assert next(iter(UserSession.__table__.c.user_id.foreign_keys)).target_fullname == "users.id"
+    assert "ix_user_sessions_user_id" in {
+        index.name for index in UserSession.__table__.indexes
+    }
 
 
 @pytest.fixture
@@ -30,18 +39,13 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
+            "CREATE TABLE user_sessions ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "token_digest VARCHAR(64) NOT NULL UNIQUE, "
-            "hr_user_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, "
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
@@ -67,8 +71,9 @@ def make_hr(db, user_id=1, username="hr.user"):
     return user
 
 
-def assign_role(db, hr_user_id, role=HRRole.HR):
-    db.add(HRUserRole(hr_user_id=hr_user_id, role=role))
+def assign_role(db, user_id, role=HRRole.HR):
+    user = db.get(HRUser, user_id)
+    user.role = role.value
     db.flush()
 
 
@@ -89,13 +94,13 @@ def test_issue_session_persists_only_digest_and_returns_raw_token_once(db):
     user = make_hr(db)
     issued = issue_session(db, user.id, lifetime_seconds=900)
 
-    stored = db.scalar(select(HRSession))
+    stored = db.scalar(select(UserSession))
     assert stored.token_digest == token_digest(issued.raw_token)
     assert stored.token_digest != issued.raw_token
     assert issued.raw_token not in [c for c in stored.__dict__.values()]
-    assert stored.hr_user_id == user.id
+    assert stored.user_id == user.id
     assert stored.revoked_at is None
-    row = db.execute(text("SELECT token_digest FROM hr_sessions")).scalar_one()
+    row = db.execute(text("SELECT token_digest FROM user_sessions")).scalar_one()
     assert row == token_digest(issued.raw_token)
 
 
@@ -129,7 +134,7 @@ def test_default_lifetime_is_900_seconds(db):
 def test_none_lifetime_uses_validated_configuration(db, monkeypatch):
     user = make_hr(db)
     monkeypatch.setattr(
-        "app.services.hr_session.load_hr_session_lifetime_seconds", lambda: 120
+        "app.services.user_session.load_hr_session_lifetime_seconds", lambda: 120
     )
     issued = issue_session(db, user.id)
     assert issued.session.expires_at - issued.session.issued_at == timedelta(
@@ -202,17 +207,12 @@ def test_invalid_role_value_is_rejected(db):
     user = make_hr(db)
     # Simulate a corrupt persisted value that the application never writes; the
     # resolver must still fail closed instead of authenticating the account.
-    db.execute(text("DROP TABLE hr_user_roles"))
+    db.execute(text("PRAGMA ignore_check_constraints = ON"))
     db.execute(
-        text(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL)"
-        )
-    )
-    db.execute(
-        text("INSERT INTO hr_user_roles (hr_user_id, role) VALUES (:id, 'NotARole')"),
+        text("UPDATE users SET role = 'NotARole' WHERE id = :id"),
         {"id": user.id},
     )
+    db.execute(text("PRAGMA ignore_check_constraints = OFF"))
     db.flush()
     issued = issue_session(db, user.id, lifetime_seconds=900)
     with pytest.raises(HRAuthenticationError):
@@ -221,4 +221,7 @@ def test_invalid_role_value_is_rejected(db):
 
 def test_revoke_unknown_token_is_a_noop(db):
     revoke_session(db, generate_session_token())
-    assert db.scalar(select(HRSession)) is None
+    assert db.scalar(select(UserSession)) is None
+
+
+

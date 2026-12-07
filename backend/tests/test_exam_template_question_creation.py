@@ -1,4 +1,4 @@
-"""Service tests for the Issue #68 template question creation.
+﻿"""Service tests for the Issue #68 template question creation.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
 the established exam-service test pattern: the schema is created from explicit
@@ -36,7 +36,6 @@ from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.hr_user_role import HRUserRole  # noqa: E402
 from app.schemas.exam_template_question import (  # noqa: E402
     ExamTemplateQuestionCreate,
     TemplateQuestionOptionCreate,
@@ -50,17 +49,14 @@ from app.services.exam_template_question_creation import (  # noqa: E402
     create_template_question,
     require_template_management_access,
 )
-from app.services.hr_session import AuthenticatedHR  # noqa: E402
+from app.services.user_session import AuthenticatedHR  # noqa: E402
 
 DDL = [
     "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500))",
-    "CREATE TABLE hr_user_roles ("
-    "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-    "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))",
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
     "CREATE TABLE exam_templates ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL, "
@@ -127,9 +123,9 @@ def db():
         engine.dispose()
 
 
-def make_hr(db: Session, username: str, role: HRRole, *, hr_user_id: int | None = None) -> HRUser:
+def make_hr(db: Session, username: str, role: HRRole, *, user_id: int | None = None) -> HRUser:
     user = HRUser(
-        id=hr_user_id,
+        id=user_id,
         username=username,
         password_hash="hash",
         first_name="Sara",
@@ -138,7 +134,7 @@ def make_hr(db: Session, username: str, role: HRRole, *, hr_user_id: int | None 
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.commit()
     return user
 
@@ -449,7 +445,6 @@ def test_no_global_question_bank_record_is_created(db) -> None:
     tables.discard("sqlite_sequence")
     assert tables == {
         "users",
-        "hr_user_roles",
         "exam_templates",
         "exam_template_questions",
         "exam_template_question_options",

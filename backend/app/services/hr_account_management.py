@@ -1,4 +1,4 @@
-"""HR account creation and HRAdmin grant/revoke (Issue #245).
+﻿"""HR account creation and HRAdmin grant/revoke (Issue #245).
 
 Authorization is decided only from the authenticated identity and its persisted
 role, never from the request. The approved matrix is:
@@ -24,18 +24,13 @@ from sqlalchemy.orm import Session
 from app.core.password import hash_password
 from app.domain.hr_roles import HRRole
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRUserRole
 from app.services.hr_role_resolution import (
     HRManagementAssignmentError,
     HRRoleResolutionError,
     assign_hr_role,
     resolve_hr_role_for_user,
 )
-from app.services.hr_session import AuthenticatedHR
-from app.services.staff_username import (
-    StaffUsernameConflictError,
-    reserve_staff_username,
-)
+from app.services.user_session import AuthenticatedHR
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +104,8 @@ def create_hr_account(
     ``HRAdmin`` account is itself an HRAdmin grant. ``HRManagement`` may create
     ``HR`` or ``HRAdmin``. Nothing here can create ``HRManagement``.
 
-    The username is claimed in the shared reservation table inside the same
-    transaction as the account row, so a concurrent HR or Technical Support
-    request for the same username cannot both succeed.
+    The users table's unique username constraint is authoritative, so a
+    concurrent account creation cannot claim the same username twice.
     """
 
     actor_role = require_hr_management_access(actor)
@@ -141,6 +135,7 @@ def create_hr_account(
         first_name=first_name.strip(),
         last_name=last_name.strip(),
         position=position.strip(),
+        role=role.value,
         profile_image_reference=None,
     )
     db.add(user)
@@ -149,31 +144,6 @@ def create_hr_account(
     except IntegrityError as exc:
         db.rollback()
         raise HRUsernameConflictError("username is already in use") from exc
-
-    try:
-        reserve_staff_username(
-            db,
-            username=username,
-            owner="HR",
-            hr_user_id=user.id,
-        )
-    except StaffUsernameConflictError as exc:
-        # The reservation is the cross-store authority: a Technical Support
-        # account already owns this username. Roll back the account row too.
-        db.rollback()
-        raise HRUsernameConflictError("username is already in use") from exc
-
-    try:
-        assign_hr_role(db, user.id, role)
-    except HRManagementAssignmentError as exc:
-        db.rollback()
-        raise HRManagementOperationError(str(exc)) from exc
-    except HRRoleResolutionError as exc:
-        db.rollback()
-        raise HRManagementOperationError("role assignment failed") from exc
-    except IntegrityError as exc:
-        db.rollback()
-        raise HRManagementOperationError("role assignment conflict") from exc
 
     logger.info(
         "hr_account_created actor_hr_user_id=%s created_hr_user_id=%s role=%s",
@@ -201,7 +171,7 @@ def grant_hr_admin(
     db: Session,
     actor: AuthenticatedHR,
     target_hr_user_id: int,
-) -> HRUserRole:
+) -> HRUser:
     """Grant HRAdmin to an existing HR account. HRManagement only.
 
     Repeating a grant for an account that already holds HRAdmin is a no-op that
@@ -217,10 +187,7 @@ def grant_hr_admin(
         )
 
     if current_role is HRRole.HR_ADMIN:
-        assignment = db.get(HRUserRole, target.id)
-        if assignment is None:
-            raise HRTargetNotFoundError("HR account has no usable role")
-        return assignment
+        return target
 
     try:
         assignment = assign_hr_role(db, target.id, HRRole.HR_ADMIN)
@@ -240,7 +207,7 @@ def revoke_hr_admin(
     db: Session,
     actor: AuthenticatedHR,
     target_hr_user_id: int,
-) -> HRUserRole:
+) -> HRUser:
     """Revoke HRAdmin, returning the account to ordinary HR. HRManagement only.
 
     Repeating a revoke for an account that is already ordinary HR is a no-op.
@@ -257,10 +224,7 @@ def revoke_hr_admin(
         )
 
     if current_role is HRRole.HR:
-        assignment = db.get(HRUserRole, target.id)
-        if assignment is None:
-            raise HRTargetNotFoundError("HR account has no usable role")
-        return assignment
+        return target
 
     try:
         assignment = assign_hr_role(db, target.id, HRRole.HR)

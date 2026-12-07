@@ -1,4 +1,4 @@
-"""HR management endpoints for account creation and HRAdmin changes (Issue #245).
+﻿"""HR management endpoints for account creation and HRAdmin changes (Issue #245).
 
 All routes require an authenticated HR actor with the persisted role required by
 the approved matrix. Handlers stay thin: authorization and state changes live in
@@ -30,7 +30,7 @@ from app.services.hr_account_management import (
     revoke_hr_admin,
     require_hr_management_role,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1/hr", tags=["hr-management"])
 

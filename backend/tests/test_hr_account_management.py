@@ -16,12 +16,10 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password, verify_password
 from app.database.connection import get_db
 from app.main import app
-from app.models.hr_session import HRSession
+from app.models.user_session import UserSession
+from app.domain.hr_roles import HRRole
 from app.models.hr_user import HRUser
-from app.models.hr_user_role import HRRole, HRUserRole
-from app.models.staff_username_reservation import StaffUsernameReservation
-from app.models.technical_user import TechnicalUser
-from app.services.hr_session import issue_session
+from app.services.user_session import issue_session
 
 PASSWORD = "a-very-strong-password"
 
@@ -46,38 +44,13 @@ def db():
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
-            "CREATE TABLE hr_user_roles ("
-            "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-            "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE hr_sessions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, hr_user_id INTEGER NOT NULL, "
-            "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE technical_users ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "username VARCHAR(100) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
-            "display_name VARCHAR(255) NOT NULL, profile_image_reference VARCHAR(500))"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE technical_sessions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "token_digest VARCHAR(64) NOT NULL UNIQUE, technical_user_id INTEGER NOT NULL, "
-            "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "CREATE TABLE staff_username_reservations ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "username VARCHAR(100) NOT NULL, "
-            "normalized_username VARCHAR(100) NOT NULL UNIQUE, "
-            "owner VARCHAR(20) NOT NULL CHECK (owner IN ('HR', 'TECHNICAL_SUPPORT')), "
-            "hr_user_id INTEGER, technical_user_id INTEGER)"
+            "CREATE TABLE user_sessions ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
+            "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
+            "expires_at DATETIME NOT NULL, revoked_at DATETIME)"
         )
     session = Session(engine)
     try:
@@ -106,35 +79,22 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
-    db.add(
-        StaffUsernameReservation(
-            username=username,
-            normalized_username=username.casefold(),
-            owner="HR",
-            hr_user_id=user.id,
-        )
-    )
+    user.role = role.value
     db.commit()
     return user
 
 
-def make_technical(db: Session, username: str) -> TechnicalUser:
-    user = TechnicalUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
+    user = HRUser(
         username=username,
-        password_hash=hash_password(PASSWORD),
+        password_hash=hash_password(password),
+        first_name="Technical User",
+        last_name="",
+        position="Technical Support",
+        role="TechnicalSupport",
         display_name="Technical User",
     )
     db.add(user)
-    db.flush()
-    db.add(
-        StaffUsernameReservation(
-            username=username,
-            normalized_username=username.casefold(),
-            owner="TECHNICAL_SUPPORT",
-            technical_user_id=user.id,
-        )
-    )
     db.commit()
     return user
 
@@ -162,7 +122,7 @@ def create_payload(username: str = "new.hr", role: str = "HR") -> dict:
 
 def roles(db: Session) -> dict[str, str]:
     return {
-        user.username: db.get(HRUserRole, user.id).role.value
+        user.username: user.role
         for user in db.scalars(select(HRUser))
     }
 
@@ -278,7 +238,8 @@ def test_technical_username_blocks_hr_creation(client, db) -> None:
         headers=auth_header(db, "actor"),
     )
     assert response.status_code == 409
-    assert db.scalar(select(HRUser).where(HRUser.username == "tech.only")) is None
+    technical_user = db.scalar(select(HRUser).where(HRUser.username == "tech.only"))
+    assert technical_user.role == "TechnicalSupport"
 
 
 def test_invalid_request_fields_are_rejected(client, db) -> None:
@@ -293,21 +254,9 @@ def test_client_cannot_choose_identity_or_account_source(client, db) -> None:
     make_hr(db, "actor", HRRole.HR_ADMIN)
     payload = create_payload()
     payload["identity_type"] = "TECHNICAL_SUPPORT"
-    payload["account_source"] = "technical_users"
+    payload["account_source"] = "TechnicalSupport"
     response = client.post(CREATE_PATH, json=payload, headers=auth_header(db, "actor"))
     assert response.status_code == 422
-
-
-def test_failed_creation_leaves_no_reservation(client, db) -> None:
-    make_hr(db, "actor", HRRole.HR_ADMIN)
-    make_technical(db, "tech.only")
-    before = len(list(db.scalars(select(StaffUsernameReservation))))
-    client.post(
-        CREATE_PATH,
-        json=create_payload("tech.only"),
-        headers=auth_header(db, "actor"),
-    )
-    assert len(list(db.scalars(select(StaffUsernameReservation)))) == before
 
 
 # HRAdmin grant/revoke authorization.
@@ -375,10 +324,8 @@ def test_nonexistent_target_is_404(client, db) -> None:
 
 def test_technical_session_cannot_access_hr_management(client, db) -> None:
     make_technical(db, "tech.only")
-    from app.services.technical_session import issue_session as issue_technical
-
-    user = db.scalar(select(TechnicalUser).where(TechnicalUser.username == "tech.only"))
-    issued = issue_technical(db, user.id)
+    user = db.scalar(select(HRUser).where(HRUser.username == "tech.only"))
+    issued = issue_session(db, user.id)
     db.commit()
     headers = {"Authorization": f"Bearer {issued.raw_token}"}
     assert client.post(CREATE_PATH, json=create_payload(), headers=headers).status_code == 401

@@ -1,4 +1,4 @@
-"""Service tests for the Issue #73 template question deletion.
+﻿"""Service tests for the Issue #73 template question deletion.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
 the established exam-service test pattern: the schema is created from explicit
@@ -43,7 +43,6 @@ from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
 from app.models.hr_user import HRUser  # noqa: E402
-from app.models.hr_user_role import HRUserRole  # noqa: E402
 from app.services.exam_name import create_exam_from_template  # noqa: E402
 from app.services.exam_template_question_creation import (  # noqa: E402
     ExamTemplateAuthorizationError,
@@ -55,17 +54,14 @@ from app.services.exam_template_question_deletion import (  # noqa: E402
 from app.services.exam_template_question_update import (  # noqa: E402
     ExamTemplateQuestionNotFoundError,
 )
-from app.services.hr_session import AuthenticatedHR  # noqa: E402
+from app.services.user_session import AuthenticatedHR  # noqa: E402
 
 DDL = [
     "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "profile_image_reference VARCHAR(500))",
-    "CREATE TABLE hr_user_roles ("
-    "hr_user_id INTEGER PRIMARY KEY, role VARCHAR(20) NOT NULL "
-    "CHECK (role IN ('HR', 'HRAdmin', 'HRManagement')))",
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
     "CREATE TABLE exam_templates ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL, "
@@ -167,10 +163,10 @@ def db():
 
 
 def make_hr(
-    db: Session, username: str, role: HRRole, *, hr_user_id: int | None = None
+    db: Session, username: str, role: HRRole, *, user_id: int | None = None
 ) -> HRUser:
     user = HRUser(
-        id=hr_user_id,
+        id=user_id,
         username=username,
         password_hash="hash",
         first_name="Sara",
@@ -179,7 +175,7 @@ def make_hr(
     )
     db.add(user)
     db.flush()
-    db.add(HRUserRole(hr_user_id=user.id, role=role))
+    user.role = role.value
     db.commit()
     return user
 
@@ -1002,5 +998,3 @@ def test_the_deleted_position_becomes_reusable(db):
 
     assert created.position == 1
     assert question_count(db) == 1
-
-

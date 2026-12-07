@@ -1,4 +1,4 @@
-"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
+﻿"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
 
 import importlib.util
 from pathlib import Path
@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, inspect, text
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_PATH = (
-    BACKEND_ROOT / "alembic" / "versions" / "20261129_0800_add_hr_sessions.py"
+    BACKEND_ROOT / "alembic" / "versions" / "20261129_0800_add_user_sessions.py"
 )
 
 
@@ -26,7 +26,7 @@ def migration_db(tmp_path):
             "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-            "profile_image_reference VARCHAR(500))"
+            "profile_image_reference VARCHAR(500), role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(
             "INSERT INTO users "
@@ -38,7 +38,7 @@ def migration_db(tmp_path):
 
 
 def _migration_module():
-    spec = importlib.util.spec_from_file_location("hr_session_migration", MIGRATION_PATH)
+    spec = importlib.util.spec_from_file_location("user_session_migration", MIGRATION_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -58,7 +58,7 @@ def test_migration_chain_has_one_head_after_session_revision():
 
     assert scripts.get_heads() == ["20261203_0000"]
     revision = scripts.get_revision("20261129_0800")
-    assert revision.down_revision == "20261128_0700"
+    assert revision.down_revision == "20261120_0710"
 
 
 def test_upgrade_creates_session_table_and_preserves_users(migration_db):
@@ -74,29 +74,36 @@ def test_upgrade_creates_session_table_and_preserves_users(migration_db):
         "last_name",
         "position",
         "profile_image_reference",
+        "role",
     ]
-    assert [c["name"] for c in inspector.get_columns("hr_sessions")] == [
+    assert [c["name"] for c in inspector.get_columns("user_sessions")] == [
         "id",
         "token_digest",
-        "hr_user_id",
+        "user_id",
         "issued_at",
         "expires_at",
         "revoked_at",
     ]
-    primary_key = inspector.get_pk_constraint("hr_sessions")
+    primary_key = inspector.get_pk_constraint("user_sessions")
     assert primary_key["constrained_columns"] == ["id"]
 
-    foreign_keys = inspector.get_foreign_keys("hr_sessions")
+    foreign_keys = inspector.get_foreign_keys("user_sessions")
     assert len(foreign_keys) == 1
     assert foreign_keys[0]["referred_table"] == "users"
     assert foreign_keys[0]["options"].get("ondelete") == "CASCADE"
 
-    uniques = inspector.get_unique_constraints("hr_sessions")
+    uniques = inspector.get_unique_constraints("user_sessions")
     assert any(u["column_names"] == ["token_digest"] for u in uniques)
+    indexes = inspector.get_indexes("user_sessions")
+    assert any(
+        index["name"] == "ix_user_sessions_user_id"
+        and index["column_names"] == ["user_id"]
+        for index in indexes
+    )
 
     with migration_db.connect() as connection:
         assert connection.execute(
-            text("SELECT COUNT(*) FROM hr_sessions")
+            text("SELECT COUNT(*) FROM user_sessions")
         ).scalar_one() == 0
         assert connection.execute(
             text("SELECT username FROM users")
@@ -111,9 +118,11 @@ def test_downgrade_removes_only_session_table(migration_db):
     )
 
     inspector = inspect(migration_db)
-    assert "hr_sessions" not in inspector.get_table_names()
+    assert "user_sessions" not in inspector.get_table_names()
     assert "users" in inspector.get_table_names()
     with migration_db.connect() as connection:
         assert connection.execute(
             text("SELECT username FROM users")
         ).scalar_one() == "existing"
+
+

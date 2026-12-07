@@ -24,10 +24,9 @@ implement a login endpoint. Those belong to the authentication implementation
 issue. The response model is strict, so a client cannot supply identity or role
 fields and have them echoed back as authoritative data.
 
-The HR role is a separate typed value and is not a column on ``HRUser``. The
-authentication implementation must resolve it from trusted persisted account
-data (for example a separate HR role assignment store), never from the login
-request or from the seven-column ``HRUser`` table. ``HRRole`` is imported from
+The HR role is a separate typed value from ``HRUser.position`` and is
+resolved from the trusted ``HRUser.role`` database column, never from the login
+request. ``HRRole`` is imported from
 ``app.domain.hr_roles`` so the API contract and the persistence layer use the
 same enum definition; it is re-exported here for existing callers.
 """

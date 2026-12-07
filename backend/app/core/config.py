@@ -1,4 +1,4 @@
-import os
+﻿import os
 import math
 from typing import Mapping
 
@@ -8,8 +8,8 @@ from pydantic import SecretStr
 DEFAULT_AGENT_SERVICE_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 
-# Engineering default for opaque HR session lifetime. Not a product-approved
-# number; override with HR_SESSION_LIFETIME_SECONDS in deployment.
+# Keep the existing setting name so Technical Support session behavior and
+# deployments remain unchanged. It currently configures both independent stores.
 DEFAULT_HR_SESSION_LIFETIME_SECONDS = 900
 HR_SESSION_LIFETIME_SECONDS_ENV = "HR_SESSION_LIFETIME_SECONDS"
 
@@ -66,7 +66,7 @@ def _positive_setting(
 def load_hr_session_lifetime_seconds(
     environ: Mapping[str, str] | None = None,
 ) -> int:
-    """Load a strictly positive HR session lifetime from the supplied mapping."""
+    """Load the configured session lifetime from the supplied mapping."""
 
     source = os.environ if environ is None else environ
     return _positive_setting(

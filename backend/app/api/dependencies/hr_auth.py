@@ -1,4 +1,4 @@
-"""Reusable authenticated-HR FastAPI dependency (Issue #82).
+﻿"""Reusable authenticated-HR FastAPI dependency (Issue #82).
 
 Protected routes can depend on ``get_authenticated_hr`` to obtain a trusted
 identity and authoritative role resolved from persisted server-side state.
@@ -10,7 +10,7 @@ from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.services.hr_session import (
+from app.services.user_session import (
     AuthenticatedHR,
     HRAuthenticationError,
     validate_session,

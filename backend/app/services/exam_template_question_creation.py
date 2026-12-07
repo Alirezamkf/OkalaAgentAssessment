@@ -1,4 +1,4 @@
-"""Create a question and its options inside a reusable ExamTemplate (Issue #68).
+﻿"""Create a question and its options inside a reusable ExamTemplate (Issue #68).
 
 A template question is reusable content. It belongs to exactly one
 ``ExamTemplate`` and never to an ``Exam``: the ``exam_template_questions`` table
@@ -41,7 +41,7 @@ from app.schemas.exam_template_question import (
     MIN_OPTIONS,
     ExamTemplateQuestionCreate,
 )
-from app.services.hr_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR
 
 logger = logging.getLogger(__name__)
 
