@@ -511,6 +511,218 @@ def test_output_rejects_missing_added_or_changed_numbers() -> None:
             )
 
 
+def test_output_rejects_status_counts_swapped_between_statuses() -> None:
+    source = NaturalLanguageReportingInput.model_validate(attempt_counts_input())
+
+    with pytest.raises(ReportingOutputValidationError):
+        validate_natural_language_reporting_output(
+            {
+                "category": "attempt_counts_by_status",
+                "result_state": "available",
+                "explanation": (
+                    "In Progress 0, Not Started 1, Submitted 2, Timed Out 3, "
+                    "Interrupted 4, Cancelled 5."
+                ),
+            },
+            source,
+        )
+
+
+def test_output_accepts_status_values_before_their_labels() -> None:
+    source = NaturalLanguageReportingInput.model_validate(attempt_counts_input())
+    output = validate_natural_language_reporting_output(
+        {
+            "category": "attempt_counts_by_status",
+            "result_state": "available",
+            "explanation": (
+                "\u06af\u0632\u0627\u0631\u0634: 0 Not Started; 1 In Progress; "
+                "2 Submitted; 3 Timed Out; 4 Interrupted; 5 Cancelled."
+            ),
+        },
+        source,
+    )
+
+    assert output.result_state is ReportResultState.AVAILABLE
+
+
+def test_output_rejects_score_values_swapped_between_facts() -> None:
+    source = NaturalLanguageReportingInput.model_validate(exam_score_input())
+
+    with pytest.raises(ReportingOutputValidationError):
+        validate_natural_language_reporting_output(
+            {
+                "category": "exam_score_statistics",
+                "result_state": "available",
+                "explanation": (
+                    "4 \u0646\u0645\u0631\u0647 \u0646\u0647\u0627\u06cc\u06cc; "
+                    "\u0645\u06cc\u0627\u0646\u06af\u06cc\u0646 10, "
+                    "\u06a9\u0645\u06cc\u0646\u0647 12.5, "
+                    "\u0628\u06cc\u0634\u06cc\u0646\u0647 15."
+                ),
+            },
+            source,
+        )
+
+
+def test_output_accepts_score_values_before_their_labels() -> None:
+    source = NaturalLanguageReportingInput.model_validate(exam_score_input())
+    output = validate_natural_language_reporting_output(
+        {
+            "category": "exam_score_statistics",
+            "result_state": "available",
+            "explanation": (
+                "\u06af\u0632\u0627\u0631\u0634: 4; "
+                "12.50 Average score; 10 Minimum score; 15 Maximum score."
+            ),
+        },
+        source,
+    )
+
+    assert output.result_state is ReportResultState.AVAILABLE
+
+
+@pytest.mark.parametrize(
+    "explanation",
+    [
+        "\u06af\u0632\u0627\u0631\u0634: 4; 15, Average score; "
+        "Minimum score: 10; Maximum score: 20.",
+        "\u06af\u0632\u0627\u0631\u0634: 4; 15\u060c \u0645\u06cc\u0627\u0646\u06af\u06cc\u0646; "
+        "\u06a9\u0645\u06cc\u0646\u0647: 10; \u0628\u06cc\u0634\u06cc\u0646\u0647: 20.",
+        "\u06af\u0632\u0627\u0631\u0634: 4; Average score, 15; "
+        "Minimum score: 10; Maximum score: 20.",
+        "\u06af\u0632\u0627\u0631\u0634: 4; \u0645\u06cc\u0627\u0646\u06af\u06cc\u0646\u060c 15; "
+        "\u06a9\u0645\u06cc\u0646\u0647: 10; \u0628\u06cc\u0634\u06cc\u0646\u0647: 20.",
+    ],
+)
+def test_output_accepts_ascii_and_persian_commas_around_labeled_values(
+    explanation: str,
+) -> None:
+    payload = exam_score_input()
+    payload["result"]["data"].update(
+        {"average_score": 15, "minimum_score": 10, "maximum_score": 20}
+    )
+    source = NaturalLanguageReportingInput.model_validate(payload)
+
+    output = validate_natural_language_reporting_output(
+        {
+            "category": "exam_score_statistics",
+            "result_state": "available",
+            "explanation": explanation,
+        },
+        source,
+    )
+
+    assert output.result_state is ReportResultState.AVAILABLE
+
+
+def test_output_rejects_ambiguous_label_to_number_pairing() -> None:
+    source = NaturalLanguageReportingInput.model_validate(exam_score_input())
+
+    with pytest.raises(ReportingOutputValidationError) as raised:
+        validate_natural_language_reporting_output(
+            {
+                "category": "exam_score_statistics",
+                "result_state": "available",
+                "explanation": (
+                    "\u06af\u0632\u0627\u0631\u0634: 4 Average score 10; "
+                    "Minimum score: 12.5; Maximum score: 15."
+                ),
+            },
+            source,
+        )
+
+    assert "ambiguous" in str(raised.value)
+
+
+def test_output_rejects_one_number_assigned_to_multiple_labels() -> None:
+    source = NaturalLanguageReportingInput.model_validate(exam_score_input())
+
+    with pytest.raises(ReportingOutputValidationError) as raised:
+        validate_natural_language_reporting_output(
+            {
+                "category": "exam_score_statistics",
+                "result_state": "available",
+                "explanation": (
+                    "\u06af\u0632\u0627\u0631\u0634: 4; 12.5 Average score "
+                    "Minimum score; 10 Maximum score; 15."
+                ),
+            },
+            source,
+        )
+
+    assert "multiple report facts" in str(raised.value)
+
+
+def test_output_rejects_distinct_large_numbers_rounded_by_decimal_context() -> None:
+    first = 10**30
+    values = [first + offset * 2 for offset in range(6)]
+    source = NaturalLanguageReportingInput.model_validate(
+        attempt_counts_input(values=values)
+    )
+    altered = [first + 1, *values[1:]]
+
+    with pytest.raises(ReportingOutputValidationError):
+        validate_natural_language_reporting_output(
+            {
+                "category": "attempt_counts_by_status",
+                "result_state": "available",
+                "explanation": "\u06af\u0632\u0627\u0631\u0634: "
+                + ", ".join(map(str, altered)),
+            },
+            source,
+        )
+
+
+@pytest.mark.parametrize(
+    ("source_payload", "explanation"),
+    [
+        (
+            attempt_counts_input(),
+            "\u06af\u0632\u0627\u0631\u0634: 0, 1, 2, 3, 4, 5.",
+        ),
+        (
+            attempt_counts_input(),
+            "5 Cancelled; 2 Submitted; 1 In Progress; 4 Interrupted; "
+            "3 Timed Out; 0 Not Started.",
+        ),
+        (
+            exam_score_input(),
+            (
+                "15 \u0628\u06cc\u0634\u06cc\u0646\u0647; "
+                "4 \u0646\u0645\u0631\u0647 \u0646\u0647\u0627\u06cc\u06cc; "
+                "10 \u06a9\u0645\u06cc\u0646\u0647; "
+                "12.50 \u0645\u06cc\u0627\u0646\u06af\u06cc\u0646."
+            ),
+        ),
+        (
+            exam_score_input(),
+            "\u06af\u0632\u0627\u0631\u0634: 4; 12.50 Average score; "
+            "10 Minimum score; 15 Maximum score.",
+        ),
+        (
+            exam_score_input(),
+            "\u06af\u0632\u0627\u0631\u0634: 4; Average score: 12.5; "
+            "Minimum score: 10; Maximum score: 15.",
+        ),
+    ],
+)
+def test_output_accepts_unchanged_fact_associations_and_equivalent_decimal_format(
+    source_payload: dict[str, object], explanation: str
+) -> None:
+    source = NaturalLanguageReportingInput.model_validate(source_payload)
+
+    output = validate_natural_language_reporting_output(
+        {
+            "category": source.root.category,
+            "result_state": "available",
+            "explanation": explanation,
+        },
+        source,
+    )
+
+    assert output.result_state is ReportResultState.AVAILABLE
+
+
 def test_empty_output_does_not_need_a_fabricated_number() -> None:
     source = NaturalLanguageReportingInput.model_validate(exam_score_input(empty=True))
     output = validate_natural_language_reporting_output(

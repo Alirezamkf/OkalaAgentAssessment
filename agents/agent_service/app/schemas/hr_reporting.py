@@ -1,6 +1,5 @@
 """Strict input and output schemas for the AI-FR-04 HR reporting contract."""
 
-from collections import Counter
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 import math
@@ -44,6 +43,9 @@ class ReportingCategory(str, Enum):
 class ReportResultState(str, Enum):
     AVAILABLE = "available"
     EMPTY = "empty"
+
+
+EMPTY_REPORT_EXPLANATION = "برای این گزارش نتیجه‌ای در دسترس نیست."
 
 
 class RecordingCompletenessStatus(str, Enum):
@@ -337,13 +339,16 @@ def _canonical_number(value: int | float | Decimal | str) -> Decimal:
         raise ReportingOutputValidationError("invalid numeric source value") from exc
     if not number.is_finite():
         raise ReportingOutputValidationError("numeric source value must be finite")
-    return number.normalize()
+    # Decimal equality is exact and already treats equivalent forms such as
+    # 12.5 and 12.50 as equal. normalize() applies the active decimal context
+    # and can round distinct values with more digits than its precision.
+    return number
 
 
-def _source_numbers(report: ReportingInputVariant) -> Counter[Decimal]:
+def _source_numbers(report: ReportingInputVariant) -> list[Decimal]:
     result = report.result
     if result.state == "empty":
-        return Counter()
+        return []
 
     data = result.data
     if isinstance(report, AttemptCountsByStatusInput):
@@ -359,7 +364,129 @@ def _source_numbers(report: ReportingInputVariant) -> Counter[Decimal]:
         values = [data.maximum_recorded_event_count, data.tied_attempt_count]
     else:
         values = [item.count for item in data.recording_counts]
-    return Counter(_canonical_number(value) for value in values)
+    return [_canonical_number(value) for value in values]
+
+
+def _labeled_fact_numbers(
+    report: ReportingInputVariant, explanation: str
+) -> dict[str, Decimal] | None:
+    """Extract values attached to stable labels when the explanation names them.
+
+    Existing contract examples may present unlabeled numbers in schema order;
+    those continue to use ordered comparison. When stable source labels are
+    present, validate the value attached to each label so prose may reorder
+    facts without silently reassigning their numbers.
+    """
+
+    if report.result.state == "empty":
+        return None
+
+    if isinstance(report, AttemptCountsByStatusInput):
+        facts = {
+            item.status.value: ((item.status.value,), _canonical_number(item.count))
+            for item in report.result.data.status_counts
+        }
+    elif isinstance(report, RecordingCompletenessInput):
+        facts = {
+            item.status.value: ((item.status.value,), _canonical_number(item.count))
+            for item in report.result.data.recording_counts
+        }
+    elif isinstance(report, ExamScoreStatisticsInput):
+        facts = {
+            "average_score": (
+                ("میانگین", "Average score"),
+                _canonical_number(report.result.data.average_score),
+            ),
+            "minimum_score": (
+                ("کمینه", "Minimum score"),
+                _canonical_number(report.result.data.minimum_score),
+            ),
+            "maximum_score": (
+                ("بیشینه", "Maximum score"),
+                _canonical_number(report.result.data.maximum_score),
+            ),
+        }
+    else:
+        return None
+
+    label_matches: dict[str, list[re.Match[str]]] = {}
+    for fact, (aliases, _) in facts.items():
+        matches = [
+            match
+            for alias in aliases
+            for match in re.finditer(
+                rf"(?<!\w){re.escape(alias)}(?!\w)",
+                explanation,
+                flags=(
+                    re.IGNORECASE
+                    if isinstance(report, ExamScoreStatisticsInput) and alias.isascii()
+                    else 0
+                ),
+            )
+        ]
+        label_matches[fact] = sorted(matches, key=lambda match: match.start())
+
+    if not any(label_matches.values()):
+        return None
+    if any(len(matches) != 1 for matches in label_matches.values()):
+        raise ReportingOutputValidationError(
+            "labeled report facts must each appear exactly once"
+        )
+
+    associated: dict[str, Decimal] = {}
+    used_number_indexes: set[int] = set()
+    number_matches = list(_NUMBER_PATTERN.finditer(explanation))
+    # Keep the gap narrow: list punctuation can otherwise make one fact's
+    # trailing number appear adjacent to the next fact's label.
+    label_gap = re.compile(r"[\s:=：,،\-]*")
+    for fact, (_, expected_value) in facts.items():
+        label_match = label_matches[fact][0]
+        adjacent_numbers: list[tuple[tuple[int, int], int, re.Match[str]]] = []
+        for number_index, number_match in enumerate(number_matches):
+            before_gap = explanation[number_match.end() : label_match.start()]
+            after_gap = explanation[label_match.end() : number_match.start()]
+            gap = None
+            if number_match.end() <= label_match.start() and label_gap.fullmatch(
+                before_gap
+            ):
+                gap = before_gap
+            elif label_match.end() <= number_match.start() and label_gap.fullmatch(
+                after_gap
+            ):
+                gap = after_gap
+            if gap is not None:
+                # Prefer a colon-marked label/value pair, then the closest
+                # pair. Equally plausible neighbors remain ambiguous.
+                priority = (int(":" in gap or "：" in gap), -len(gap))
+                adjacent_numbers.append((priority, number_index, number_match))
+
+        if not adjacent_numbers:
+            raise ReportingOutputValidationError(
+                "each labeled report fact must have one adjacent numeric value"
+            )
+        best_priority = max(priority for priority, _, _ in adjacent_numbers)
+        best_numbers = [
+            (index, match)
+            for priority, index, match in adjacent_numbers
+            if priority == best_priority
+        ]
+        if len(best_numbers) != 1:
+            raise ReportingOutputValidationError(
+                "labeled report fact has ambiguous adjacent numeric values"
+            )
+        number_index, number_match = best_numbers[0]
+        if number_index in used_number_indexes:
+            raise ReportingOutputValidationError(
+                "a numeric value cannot be assigned to multiple report facts"
+            )
+        used_number_indexes.add(number_index)
+        associated[fact] = _canonical_number(number_match.group())
+
+        if associated[fact] != expected_value:
+            raise ReportingOutputValidationError(
+                "explanation must preserve each labeled Backend fact"
+            )
+    return associated
 
 
 def validate_natural_language_reporting_output(
@@ -376,11 +503,17 @@ def validate_natural_language_reporting_output(
         raise ReportingOutputValidationError("output result_state must match input")
 
     supplied = _source_numbers(report)
-    stated = Counter(
+    stated = [
         _canonical_number(token)
         for token in _NUMBER_PATTERN.findall(validated.explanation)
+    ]
+    labeled_facts = _labeled_fact_numbers(report, validated.explanation)
+    numbers_match = (
+        sorted(stated) == sorted(supplied)
+        if labeled_facts is not None
+        else stated == supplied
     )
-    if stated != supplied:
+    if not numbers_match:
         raise ReportingOutputValidationError(
             "explanation must preserve exactly the Backend-supplied numbers"
         )

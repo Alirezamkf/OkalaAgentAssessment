@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.api.v1.attempt_event_summary import router as attempt_event_summary_router
+from app.api.v1.hr_reporting import router as hr_reporting_router
 from app.core.authentication import require_backend_service_auth
 
 
@@ -14,6 +15,7 @@ def create_protected_workflow_router() -> APIRouter:
         dependencies=[Depends(require_backend_service_auth)],
     )
     router.include_router(attempt_event_summary_router)
+    router.include_router(hr_reporting_router)
     return router
 
 

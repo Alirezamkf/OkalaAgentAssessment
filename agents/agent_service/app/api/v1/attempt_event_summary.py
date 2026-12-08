@@ -1,13 +1,10 @@
 """HTTP endpoint for the AI-FR-01 Attempt Event Summary workflow."""
 
-from typing import TypeVar
-
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
 
+from app.api.dependencies.llm_provider import get_llm_provider
 from app.core.correlation import request_correlation_id
-from app.integrations.llm.provider_adapter import OpenAICompatibleProvider
-from app.integrations.llm.protocol import LLMProvider, LLMResult
+from app.integrations.llm.protocol import LLMProvider
 from app.schemas.attempt_event_summary import (
     AttemptEventSummaryInput,
     AttemptEventSummaryOutput,
@@ -18,31 +15,6 @@ from app.services.workflows.attempt_event_summary import (
 
 
 router = APIRouter()
-OutputT = TypeVar("OutputT", bound=BaseModel)
-
-
-class _ConfiguredLLMProvider:
-    """Load configured provider settings only when generation is requested."""
-
-    async def generate(
-        self,
-        prompt: str,
-        *,
-        response_model: type[OutputT],
-        correlation_id: str | None = None,
-    ) -> LLMResult[OutputT]:
-        provider = OpenAICompatibleProvider()
-        return await provider.generate(
-            prompt,
-            response_model=response_model,
-            correlation_id=correlation_id,
-        )
-
-
-def get_llm_provider() -> LLMProvider:
-    """Return a provider that loads centralized settings on first generation."""
-
-    return _ConfiguredLLMProvider()
 
 
 @router.post(
