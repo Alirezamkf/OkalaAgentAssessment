@@ -1,3 +1,4 @@
+import json
 from typing import Any, TypeVar
 
 import pytest
@@ -77,25 +78,134 @@ def authorized_headers(**headers: str) -> dict[str, str]:
     return {"Authorization": f"AgentService {SERVICE_SECRET}", **headers}
 
 
+@pytest.mark.parametrize(
+    ("request_payload", "expected"),
+    [
+        (
+            {
+                "category": "attempt_counts_by_status",
+                "result": {
+                    "state": "available",
+                    "data": {
+                        "status_counts": [
+                            {"status": status, "count": count}
+                            for status, count in zip(
+                                (
+                                    "Not Started",
+                                    "In Progress",
+                                    "Submitted",
+                                    "Timed Out",
+                                    "Interrupted",
+                                    "Cancelled",
+                                ),
+                                range(6),
+                                strict=True,
+                            )
+                        ]
+                    },
+                },
+            },
+            {
+                "category": "attempt_counts_by_status",
+                "result_state": "available",
+                "explanation": (
+                    "وضعیت‌ها: Not Started 0، In Progress 1، Submitted 2، "
+                    "Timed Out 3، Interrupted 4، Cancelled 5."
+                ),
+            },
+        ),
+        (
+            REQUEST,
+            SUCCESS,
+        ),
+        (
+            {
+                "category": "attempts_with_highest_event_count",
+                "result": {
+                    "state": "available",
+                    "data": {
+                        "maximum_recorded_event_count": 7,
+                        "tied_attempt_count": 2,
+                    },
+                },
+            },
+            {
+                "category": "attempts_with_highest_event_count",
+                "result_state": "available",
+                "explanation": "بیشترین رخداد 7 و تعداد تلاش‌های برابر 2 است.",
+            },
+        ),
+        (
+            {
+                "category": "recording_completeness",
+                "result": {
+                    "state": "available",
+                    "data": {
+                        "recording_counts": [
+                            {"status": "Complete", "count": 3},
+                            {"status": "No Recording", "count": 0},
+                            {"status": "Incomplete", "count": 2},
+                        ]
+                    },
+                },
+            },
+            {
+                "category": "recording_completeness",
+                "result_state": "available",
+                "explanation": (
+                    "وضعیت ضبط: Complete 3، No Recording 0، Incomplete 2."
+                ),
+            },
+        ),
+    ],
+)
 def test_authenticated_reporting_request_returns_validated_output_and_correlation(
     client: TestClient,
+    request_payload: dict[str, object],
+    expected: dict[str, str],
 ) -> None:
-    provider = FakeProvider()
+    provider = FakeProvider(output=expected)
     app.dependency_overrides[get_llm_provider] = lambda: provider
     correlation_id = "hr-report-api-correlation"
 
     response = client.post(
         "/api/v1/workflows/hr-reporting",
-        json=REQUEST,
+        json=request_payload,
         headers=authorized_headers(**{CORRELATION_ID_HEADER: correlation_id}),
     )
 
     assert response.status_code == 200
-    assert response.json() == SUCCESS
+    assert response.json() == expected
     assert response.headers[CORRELATION_ID_HEADER] == correlation_id
     assert len(provider.calls) == 1
     assert provider.calls[0]["response_model"] is NaturalLanguageReportingOutput
     assert provider.calls[0]["correlation_id"] == correlation_id
+    prompt = str(provider.calls[0]["prompt"])
+    marker = "Backend-calculated input (the only source of facts):\n"
+    supplied = json.loads(prompt.split(marker, maxsplit=1)[1])
+    assert supplied == request_payload
+    assert set(supplied) == {"category", "result"}
+
+
+def test_raw_hr_query_is_rejected_for_supported_category_before_provider_call(
+    client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = FakeProvider()
+    app.dependency_overrides[get_llm_provider] = lambda: provider
+    private_query = "private-original-hr-query-sentinel"
+
+    response = client.post(
+        "/api/v1/workflows/hr-reporting",
+        json={**REQUEST, "query": private_query},
+        headers=authorized_headers(),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "request_validation_error"
+    assert private_query not in response.text
+    assert private_query not in caplog.text
+    assert provider.calls == []
 
 
 def test_provider_unavailability_returns_safe_error_without_explanation(
