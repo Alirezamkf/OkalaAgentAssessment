@@ -103,6 +103,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      INITIAL_HR_MANAGEMENT_USERNAME: ${{ secrets.INITIAL_HR_MANAGEMENT_USERNAME }}
+      INITIAL_HR_MANAGEMENT_PASSWORD: ${{ secrets.INITIAL_HR_MANAGEMENT_PASSWORD }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
