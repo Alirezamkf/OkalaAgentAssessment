@@ -883,6 +883,17 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and the question read by Issue #124; the route only adapts the two,
         # commits once, and maps outcomes to HTTP.
         "/api/v1/candidates/next-question",
+        # Issue #134: candidate final assessment submission. It accepts the
+        # invitation token only and returns the attempt status, the
+        # server-recorded submission instant, and the number of questions left
+        # unanswered. It exposes no answer key, correctness flag, score, HR
+        # metadata, per-question detail, and no invitation, candidate, exam, or
+        # attempt identifier, and it neither reads nor returns recording data.
+        # The attempt resolution, the eligibility gate, the In Progress ->
+        # Submitted transition, the server completion instant, and the
+        # unanswered count are all decided by the Issue #133 service; the route
+        # only adapts the request, commits once, and maps outcomes to HTTP.
+        "/api/v1/candidates/submission",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
