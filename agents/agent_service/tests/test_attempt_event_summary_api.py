@@ -5,7 +5,10 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from app.core.correlation import CORRELATION_ID_HEADER
-from app.integrations.llm.errors import LLMProviderTimeoutError
+from app.integrations.llm.errors import (
+    LLMProviderConnectionError,
+    LLMProviderTimeoutError,
+)
 from app.integrations.llm.protocol import LLMResult
 from app.main import app
 from app.api.v1.attempt_event_summary import get_llm_provider
@@ -200,6 +203,37 @@ def test_unauthorized_request_is_rejected(client: TestClient) -> None:
     assert response.headers["WWW-Authenticate"] == "AgentService"
 
 
+def test_provider_unavailability_uses_safe_error_without_fabricated_summary(
+    client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    payload = request_events(
+        event("TabHidden", "2026-11-25T10:15:30Z"),
+        event("TabVisible", "2026-11-25T10:15:34Z"),
+    )
+    private_detail = "private-provider-connection-sentinel"
+    provider = FakeProvider(error=LLMProviderConnectionError(private_detail))
+    app.dependency_overrides[get_llm_provider] = lambda: provider
+
+    response = client.post(
+        "/api/v1/workflows/attempt-event-summary",
+        json=payload,
+        headers=authorized_headers(),
+    )
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"] == {
+        "code": "provider_connection_error",
+        "message": "The AI provider is temporarily unavailable.",
+    }
+    assert "correlation_id" in body
+    assert "summary" not in body
+    assert private_detail not in response.text
+    assert private_detail not in caplog.text
+    assert len(provider.calls) == 1
+
+
 def test_provider_failure_uses_shared_error_response(client: TestClient) -> None:
     payload = request_events(
         event("TabHidden", "2026-11-25T10:15:30Z"),
@@ -215,20 +249,29 @@ def test_provider_failure_uses_shared_error_response(client: TestClient) -> None
     )
 
     assert response.status_code == 504
-    assert response.json()["error"]["code"] == "provider_timeout"
+    body = response.json()
+    assert body["error"] == {
+        "code": "provider_timeout",
+        "message": "The AI provider request timed out.",
+    }
+    assert "correlation_id" in body
+    assert "summary" not in body
+    assert len(provider.calls) == 1
 
 
 def test_invalid_provider_output_uses_shared_output_validation_error(
     client: TestClient,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     payload = request_events(
         event("TabHidden", "2026-11-25T10:15:30Z"),
         event("TabVisible", "2026-11-25T10:15:34Z"),
     )
+    private_provider_output = "private-fabricated-summary-sentinel"
     provider = FakeProvider(
         {
             "status": "success",
-            "summary": "This is not a Persian factual summary.",
+            "summary": private_provider_output,
             "events": payload["events"],
         }
     )
@@ -241,4 +284,13 @@ def test_invalid_provider_output_uses_shared_output_validation_error(
     )
 
     assert response.status_code == 502
-    assert response.json()["error"]["code"] == "workflow_output_invalid"
+    body = response.json()
+    assert body["error"] == {
+        "code": "workflow_output_invalid",
+        "message": "The AI provider returned an unusable result.",
+    }
+    assert "correlation_id" in body
+    assert "summary" not in body
+    assert private_provider_output not in response.text
+    assert private_provider_output not in caplog.text
+    assert len(provider.calls) == 1

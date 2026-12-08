@@ -32,11 +32,7 @@ function StatusIndicator({
 
 export default async function Home() {
   const backendUrl = process.env.BACKEND_URL ?? "http://localhost:8000";
-  const agentUrl = process.env.AGENT_SERVICE_URL ?? "http://localhost:8001";
-  const [backendStatus, agentStatus] = await Promise.all([
-    getServiceStatus(`${backendUrl}/api/v1/health`),
-    getServiceStatus(`${agentUrl}/health`),
-  ]);
+  const backendStatus = await getServiceStatus(`${backendUrl}/api/v1/health`);
 
   return (
     <main className="container py-5">
@@ -46,7 +42,6 @@ export default async function Home() {
         <ul className="list-group shadow-sm">
           <StatusIndicator label="Frontend" status="running" />
           <StatusIndicator label="Backend API" status={backendStatus} />
-          <StatusIndicator label="Agent Service" status={agentStatus} />
         </ul>
       </div>
     </main>

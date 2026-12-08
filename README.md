@@ -50,7 +50,8 @@ Docker Compose passes this credential only to Backend and Agent Service. Leave
 it unset to keep the Backend available without Agent Service calls; the Agent
 health endpoint remains public, while protected AI requests fail safely until
 the shared credential is configured. The Frontend must never receive this
-credential.
+credential and communicates only with the Backend; an unavailable Agent Service
+does not prevent the Frontend or Backend from starting.
 
 Keep `.env` local and never commit it. Docker Compose uses `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` for both PostgreSQL and the Backend `DATABASE_URL`. Each developer should use a separate local `.env` and may therefore have an independent local database volume and credentials.
 
@@ -121,4 +122,4 @@ GET http://localhost:8000/api/v1/health
 GET http://localhost:8001/health
 ```
 
-Expected responses are `{"status":"healthy","service":"backend"}` and `{"status":"healthy","service":"agent"}` respectively. The frontend homepage displays all three service states and remains usable when either API is unavailable.
+Expected responses are `{"status":"healthy","service":"backend"}` and `{"status":"healthy","service":"agent"}` respectively. The frontend homepage displays its own and the Backend status. Assessment workflows remain available when the Agent Service is unavailable.

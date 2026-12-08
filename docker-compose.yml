@@ -3,13 +3,10 @@ services:
     build: ./frontend
     environment:
       BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
-      AGENT_SERVICE_URL: ${AGENT_SERVICE_URL:-http://agent-service:8001}
     ports:
       - "3000:3000"
     depends_on:
       backend:
-        condition: service_healthy
-      agent-service:
         condition: service_healthy
     networks: [okala]
 
