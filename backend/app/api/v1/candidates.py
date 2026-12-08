@@ -3,14 +3,17 @@
 Issue #86 exposes invitation-token validation here. Issue #91 exposes candidate
 identity verification. Issue #98 exposes recording-consent submission. Issue #125
 exposes retrieval of the attempt's persisted current question. Issue #129 exposes
-candidate answer auto-save. All token, exam-status, link-window, expiry, and
-attempt-status rules stay in the Issue #85 service, all identity matching and
-lockout rules stay in the Issue #88 and Issue #90 services, the one-time consent
-decision stays in the Issue #97 service, the position-based question read stays
-in the Issue #124 service, and every answer-save rule (current question, option
-membership, terminal-state refusal, active-interruption refusal, persistence)
-stays in the Issue #128 service; this module only adapts the HTTP request to
-those services and returns their privacy-safe responses.
+candidate answer auto-save. Issue #134 exposes the candidate's explicit final
+submission. All token, exam-status, link-window, expiry, and attempt-status rules
+stay in the Issue #85 service, all identity matching and lockout rules stay in the
+Issue #88 and Issue #90 services, the one-time consent decision stays in the
+Issue #97 service, the position-based question read stays in the Issue #124
+service, every answer-save rule (current question, option membership,
+terminal-state refusal, active-interruption refusal, persistence) stays in the
+Issue #128 service, and every submission rule (attempt resolution, eligibility,
+the `In Progress` -> `Submitted` transition, the server completion instant, and
+the unanswered count) stays in the Issue #133 service; this module only adapts the
+HTTP request to those services and returns their privacy-safe responses.
 """
 
 import logging
@@ -27,6 +30,9 @@ from app.schemas.candidate_answer_auto_save import (
     validate_candidate_answer_auto_save_request,
 )
 from app.schemas.candidate_answer_submission import CandidateAnswerSubmissionResponse
+from app.schemas.candidate_assessment_submission import (
+    CandidateAssessmentSubmissionResponse,
+)
 from app.schemas.candidate_consent import (
     CandidateConsentInputError,
     CandidateConsentSubmissionRequest,
@@ -55,6 +61,12 @@ from app.services.candidate_answer_auto_save import (
 from app.services.candidate_current_question_retrieval import (
     CandidateQuestionRetrievalError,
     get_candidate_current_question,
+)
+from app.services.candidate_assessment_submission import (
+    AttemptExpiredError,
+    InconsistentSubmissionStateError,
+    SubmissionNotAllowedError,
+    submit_candidate_assessment,
 )
 from app.services.candidate_next_question_navigation import (
     CandidateNavigationError,
@@ -335,6 +347,78 @@ def _next_question_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Next question could not be retrieved",
+    )
+
+
+def _submission_not_allowed() -> HTTPException:
+    """Return a fresh 409 when the attempt cannot be submitted right now.
+
+    One fixed detail covers every ordinary refusal: an unusable nonblank token, an
+    invitation with no attempt, an attempt that has not started, an attempt already
+    in a terminal state other than ``Submitted``, and an attempt whose own deadline
+    has passed while it is still ``In Progress``.
+
+    A blank or whitespace-only token is *not* in this list, and never reaches this
+    helper. ``InvitationValidationRequest.token`` carries its own non-blank
+    validator, so ``""`` and ``"   "`` are refused by request validation with a
+    422 before the handler runs. The 409 here is for a token that is well formed
+    as input but names nothing usable: an unknown digest, an over-long value, or a
+    value containing whitespace or control characters, all of which
+    ``validate_invitation_token`` rejects as unusable. The two outcomes are
+    therefore different by construction, not by wording.
+
+    Collapsing the ordinary refusals is the privacy requirement the consent,
+    current-question, answer, and next-question routes already document. Section 9
+    (page 12) requires an invalid link to produce one uniform message "without
+    asking whether a candidate exists", and FR-12 keeps the identity route's
+    refusals indistinguishable. Separate codes here would let a caller with a
+    guessed token learn whether the invitation is real, whether the exam was
+    cancelled, whether the attempt ever started, and whether it has already ended.
+
+    The expired case is deliberately *not* distinguished from the others. Issue
+    #133 raises ``AttemptExpiredError`` for an ``In Progress`` attempt past its
+    deadline, and it is the same kind of outcome from the candidate's side:
+    nothing is written, the attempt keeps its status, and the timeout transition
+    belongs to its own issue. Telling them apart here would also confirm that a
+    guessed token names a live attempt that has merely run out of time.
+
+    409 rather than 403 for the same reason as the sibling routes: the request is
+    well formed and the credential may well be genuine, and what fails is the
+    state of the resource. The candidate's next step is to contact HR, not to
+    retry differently.
+
+    ``InconsistentSubmissionStateError`` is deliberately absent: a corrupt stored
+    row is not a refusal, and it is mapped to the generic 500 instead.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Assessment cannot be submitted for this invitation",
+    )
+
+
+def _submission_failed() -> HTTPException:
+    """Return a fresh 500 for a failure that is not an ordinary refusal.
+
+    Two distinct causes share this response, and neither one's detail is exposed:
+
+    * a persistence failure, including a failed commit;
+    * ``InconsistentSubmissionStateError``, which Issue #133 raises when the
+      stored rows contradict each other: the attempt does not belong to the
+      resolved invitation, or it is already ``Submitted`` without a
+      ``completed_at``. That is a corrupt state rather than a candidate-facing
+      refusal, so it must not be reported as a 409 the candidate could act on.
+
+    Fixed and generic: no database, constraint, statement, driver, or stack
+    detail reaches the client, and nothing about the attempt, the invitation, the
+    exam, the answers, or the unanswered count is echoed back. The two causes are
+    indistinguishable in the response on purpose, so a caller cannot use the
+    status code to probe for internal inconsistency.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Assessment submission could not be completed",
     )
 
 
@@ -872,3 +956,164 @@ def navigate_to_next_question_endpoint(
         is_final=navigation.is_final,
         question=question,
     )
+
+
+@router.post(
+    "/submission",
+    response_model=CandidateAssessmentSubmissionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def submit_assessment(
+    request: InvitationValidationRequest,
+    db: Session = Depends(get_db),
+) -> CandidateAssessmentSubmissionResponse:
+    """Submit the candidate's attempt, or confirm it was already submitted.
+
+    ``POST`` because the action writes. It is idempotent in effect: the attempt
+    has one terminal state and one completion instant, so a retried request, a
+    double-clicked button, and two concurrent requests all converge on the instant
+    the first one recorded rather than moving it. That is what makes a retry after
+    a dropped connection safe (NFR-04).
+
+    The invitation bearer token is the only credential, so no HR authentication is
+    required and none is accepted. The body is exactly ``{"token": ...}``:
+    ``InvitationValidationRequest`` is a ``StrictModel`` with ``extra="forbid"``,
+    so a candidate-supplied ``attempt_id``, ``candidate_id``, ``exam_id``,
+    ``status``, ``submitted_at``, ``completed_at``, ``official_score``,
+    ``max_score``, or ``unanswered_question_count`` is rejected with 422 before
+    this handler runs. That is the mechanical reason a client cannot choose which
+    attempt is submitted or when: there is no field to put either in.
+
+    The two failure classes are different, and the docstring for each helper above
+    is the authority on the boundary:
+
+    * A **blank or whitespace-only token** (``""``, ``"   "``) is malformed input.
+      The envelope's own non-blank validator refuses it, FastAPI answers 422, and
+      this handler is never entered. A missing ``token`` field is the same 422.
+    * An **unusable nonblank token** is well-formed input that names nothing
+      usable: an unknown digest, an over-long value, or a value carrying
+      whitespace or control characters. That reaches the service, which refuses
+      it, and this route answers the generic 409.
+
+    So 422 means "the request was not a valid request" and 409 means "the request
+    was valid and the answer is no". Collapsing the two in prose would misdescribe
+    which layer refuses what.
+
+    The envelope is the one every token-bearing route in this module already uses,
+    and the Issue #132 payload type is not involved at all. That type declares no
+    fields and is left exactly as merged: the act of submitting is the request, so
+    there is nothing for it to carry, and adding a token field to it would have
+    been a second way to present the same credential. Reusing
+    ``InvitationValidationRequest`` keeps one credential contract across
+    ``/invitations/validate``, ``/identity-verification``, ``/consent``,
+    ``/current-question``, ``/answer``, and ``/next-question``.
+
+    This route owns no business rule. Issue #133's ``submit_candidate_assessment``
+    is the entire submission decision:
+
+    * it validates the token under lock (Issue #85) and resolves the attempt
+      strictly through the invitation, so no caller-named attempt is reachable;
+    * it re-reads the attempt under ``SELECT ... FOR UPDATE`` with
+      ``populate_existing``, so the status it decides on is the locked row rather
+      than a stale identity-map copy, and the lock order stays invitation ->
+      attempt;
+    * it accepts only ``In Progress`` (transition) and ``Submitted`` (idempotent
+      repeat), refusing ``Not Started``, ``Timed Out``, ``Interrupted``, and
+      ``Cancelled`` without reporting them as a successful submission;
+    * it refuses an ``In Progress`` attempt whose own deadline has passed and does
+      not write ``Timed Out``, because the timeout transition belongs to its own
+      issue;
+    * it stamps ``assessment_attempts.completed_at`` from the server clock (FR-17)
+      and never from the request, and preserves the original instant on a repeat;
+    * it counts the unanswered questions over the attempt's full persisted
+      ``AttemptQuestionOrder`` snapshot, so a question never presented counts
+      exactly like one the candidate skipped, and a cleared answer
+      (``selected_option_id IS NULL``) counts as unanswered;
+    * it writes no ``CandidateAnswer`` row, no order row, and no score, so
+      previously saved answers and the question snapshot survive untouched
+      (FR-19, NFR-04).
+
+    Reaching the final question never submits the attempt (FR-07, FR-22). This
+    route is only ever reached by an explicit candidate request; the
+    next-question flow refuses to advance past the last position and leaves the
+    status alone, and nothing in this module calls the submission service
+    implicitly.
+
+    The response is Issue #132's contract unchanged: ``status`` pinned to
+    ``Submitted``, the timezone-aware server instant, and the unanswered count. No
+    identifier of the attempt, candidate, exam, or invitation, no answer key, no
+    correctness flag, no ``official_score`` or ``max_score``, and no per-question
+    detail is representable in it (FR-03, FR-13, DD-19).
+
+    Transaction ownership follows the established convention: the service flushes
+    and never commits, rolls back, or begins, and this route commits once after a
+    successful return. The commit is required, because the status transition and
+    the completion instant *are* the submission: a response confirming a
+    submission the database never accepted would be a lie, and the next request
+    would find the attempt still ``In Progress``. Every failure path rolls back
+    explicitly, so a refused or failed request cannot leave the attempt
+    half-submitted.
+
+    Three failure classes are mapped, and the mapping is the whole of this route's
+    error policy:
+
+    * ``SubmissionNotAllowedError`` and ``AttemptExpiredError`` are ordinary
+      refusals: the attempt may not be submitted, or it ran out of time. Both are
+      the generic 409, indistinguishable from each other.
+    * ``InconsistentSubmissionStateError`` is not a refusal. The stored rows
+      contradict each other, so there is no correct answer to give the candidate
+      and nothing they could do about it. It is the generic 500, which is also what
+      a persistence failure returns, so the two cannot be told apart from outside.
+    * Any other exception is not translated at all: it propagates unchanged after
+      the rollback, and the server's own error handling decides what the client
+      sees.
+
+    Every one of those paths rolls back before it returns or re-raises.
+
+    The raw token is never logged, and neither is the response body. The one log
+    line below carries the status and the unanswered count, both server-resolved,
+    and no part of the credential (NFR-08).
+    """
+
+    try:
+        response = submit_candidate_assessment(db, request.token)
+        # The service flushed but did not commit; the route owns the commit. This
+        # persists the transition and the completion instant the response is
+        # confirming.
+        db.commit()
+    except (SubmissionNotAllowedError, AttemptExpiredError):
+        # Ordinary refusals from Issue #133: an unusable nonblank token, an
+        # invitation with no attempt, a Not Started attempt, a terminal status
+        # other than Submitted, and an expired In Progress attempt. All are the
+        # same generic 409. A blank token never arrives here; request validation
+        # answered 422 before the handler ran. The specific reason stays in the
+        # service's own log line and never reaches the candidate.
+        db.rollback()
+        raise _submission_not_allowed() from None
+    except InconsistentSubmissionStateError:
+        # The rows contradict each other: the attempt does not belong to the
+        # resolved invitation, or it is Submitted with no completion instant.
+        # That is a corrupt state, not a refusal, so it must not be reported as a
+        # 409 the candidate could act on. It shares the generic 500 with a
+        # persistence failure, and its detail is never exposed.
+        db.rollback()
+        raise _submission_failed() from None
+    except SQLAlchemyError:
+        # A failed commit lands here too, so the rollback discards a partially
+        # applied transition.
+        db.rollback()
+        raise _submission_failed() from None
+    except Exception:
+        # An unrecognized defect is not translated into an HTTP response: the
+        # exception propagates unchanged and the server's own error handling
+        # decides what the client sees. The rollback still runs first.
+        db.rollback()
+        raise
+
+    logger.info(
+        "candidate_assessment_submitted_via_api status=%s unanswered=%s",
+        response.status,
+        response.unanswered_question_count,
+    )
+
+    return response
