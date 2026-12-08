@@ -686,7 +686,7 @@ def test_output_rejects_distinct_large_numbers_rounded_by_decimal_context() -> N
         ),
         (
             attempt_counts_input(),
-            "5 Cancelled; 2 Submitted; 1 In Progress; 4 Interrupted; "
+            "شمار وضعیت‌ها: 5 Cancelled; 2 Submitted; 1 In Progress; 4 Interrupted; "
             "3 Timed Out; 0 Not Started.",
         ),
         (
