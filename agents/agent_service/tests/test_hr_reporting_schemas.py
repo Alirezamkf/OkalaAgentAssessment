@@ -520,7 +520,8 @@ def test_output_rejects_status_counts_swapped_between_statuses() -> None:
                 "category": "attempt_counts_by_status",
                 "result_state": "available",
                 "explanation": (
-                    "In Progress 0, Not Started 1, Submitted 2, Timed Out 3, "
+                    "\u06af\u0632\u0627\u0631\u0634: In Progress 0, "
+                    "Not Started 1, Submitted 2, Timed Out 3, "
                     "Interrupted 4, Cancelled 5."
                 ),
             },
@@ -554,7 +555,8 @@ def test_output_rejects_score_values_swapped_between_facts() -> None:
                 "category": "exam_score_statistics",
                 "result_state": "available",
                 "explanation": (
-                    "4 \u0646\u0645\u0631\u0647 \u0646\u0647\u0627\u06cc\u06cc; "
+                    "\u06af\u0632\u0627\u0631\u0634: 4 "
+                    "\u0646\u0645\u0631\u0647 \u0646\u0647\u0627\u06cc\u06cc; "
                     "\u0645\u06cc\u0627\u0646\u06af\u06cc\u0646 10, "
                     "\u06a9\u0645\u06cc\u0646\u0647 12.5, "
                     "\u0628\u06cc\u0634\u06cc\u0646\u0647 15."
@@ -643,14 +645,16 @@ def test_output_rejects_one_number_assigned_to_multiple_labels() -> None:
                 "category": "exam_score_statistics",
                 "result_state": "available",
                 "explanation": (
-                    "\u06af\u0632\u0627\u0631\u0634: 4; 12.5 Average score "
-                    "Minimum score; 10 Maximum score; 15."
+                    "\u06af\u0632\u0627\u0631\u0634: 4; Average score "
+                    "12.5 Minimum score; 10; Maximum score: 15."
                 ),
             },
             source,
         )
 
-    assert "multiple report facts" in str(raised.value)
+    assert str(raised.value) == (
+        "a numeric value cannot be assigned to multiple report facts"
+    )
 
 
 def test_output_rejects_distinct_large_numbers_rounded_by_decimal_context() -> None:
