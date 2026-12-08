@@ -1,12 +1,22 @@
 ﻿"""Shared staff login endpoint for HR and Technical Support (Issue #83)."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
-from app.schemas.staff_auth import StaffAuthenticationResponse, StaffLoginRequest
+from app.schemas.staff_auth import (
+    StaffAuthenticationResponse,
+    StaffLoginRequest,
+    StaffPasswordChangeRequest,
+)
 from app.services.staff_authentication_errors import HRAuthenticationError
+from app.services.staff_password import (
+    StaffPasswordChangeError,
+    change_staff_password,
+)
 from app.services.staff_login import authenticate_staff
+from app.services.user_session import AuthenticatedHR
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -36,3 +46,32 @@ def staff_login(
             detail="Invalid authentication credentials",
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
+
+
+@router.post(
+    "/change-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def change_password(
+    request: StaffPasswordChangeRequest,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Change the authenticated user's password after re-verifying it."""
+
+    try:
+        change_staff_password(
+            db,
+            actor,
+            current_password=request.current_password.get_secret_value(),
+            new_password=request.new_password.get_secret_value(),
+        )
+        db.commit()
+    except StaffPasswordChangeError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to change password",
+        ) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -827,6 +827,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     paths = {route.path for route in app.routes}
     assert paths == {
         ENDPOINT,
+        "/api/v1/auth/change-password",
         # Issue #91: candidate identity verification. It accepts an invitation
         # token and the candidate's own contact identifiers and returns one
         # generic outcome. It resolves the Candidate only through the validated

@@ -53,18 +53,19 @@ the shared credential is configured. The Frontend must never receive this
 credential and communicates only with the Backend; an unavailable Agent Service
 does not prevent the Frontend or Backend from starting.
 
-Keep `.env` local and never commit it. Docker Compose uses `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` for both PostgreSQL and the Backend `DATABASE_URL`. Each developer should use a separate local `.env` and may therefore have an independent local database volume and credentials.
+Keep `.env` local and never commit it. Docker Compose uses `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` for both PostgreSQL and the Backend `DATABASE_URL`. It also requires `INITIAL_HR_MANAGEMENT_USERNAME` and `INITIAL_HR_MANAGEMENT_PASSWORD` to provision the initial system account. Choose a unique username and a strong password, keep both values local, and never put them in `.env.example` or logs. Each developer should use a separate local `.env` and may therefore have an independent local database volume and credentials.
 
 For database URL compatibility, use URL-safe characters in the local PostgreSQL password because the password is placed in the Compose-generated SQLAlchemy URL. Characters such as `/`, `@`, `#`, `?`, and `%` can require URL encoding.
 
-Start the stack and apply the shared Alembic migrations:
+Start the stack:
 
 ```powershell
 docker compose up --build
-docker compose exec backend alembic upgrade head
 ```
 
-A developer who already has a running volume can use the same migrations to update its local schema; do not share or delete another developer's volume.
+The backend startup command applies Alembic migrations before provisioning the initial HRManagement system account. Provisioning is idempotent and does not replace an existing account's password or profile. A configured username already owned by a non-system account stops backend startup without changing that account. The protected account can change its password using the authenticated `POST /api/v1/auth/change-password` endpoint, providing its current password and the new password.
+
+To run the backend outside Docker, set `DATABASE_URL`, `INITIAL_HR_MANAGEMENT_USERNAME`, and `INITIAL_HR_MANAGEMENT_PASSWORD`, then start it from the `backend` directory with `python -m app.startup`. Do not launch it with `uvicorn` directly because that bypasses the migration and bootstrap sequence.
 
 Do not commit `.env` or real secrets.
 

@@ -90,6 +90,20 @@ class StaffLoginRequest(StrictModel):
         return value
 
 
+class StaffPasswordChangeRequest(StrictModel):
+    """Re-authenticate the current user before changing their own password."""
+
+    current_password: SecretStr = Field(min_length=1, max_length=255)
+    new_password: SecretStr = Field(min_length=1, max_length=255)
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def password_must_not_be_blank(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("Password must not be blank")
+        return value
+
+
 class SessionTokenType(str, Enum):
     """How the client presents the opaque session handle."""
 

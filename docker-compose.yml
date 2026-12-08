@@ -18,6 +18,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-okala}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-okala_assessment}
       AGENT_SERVICE_URL: http://agent-service:8001
       AGENT_SERVICE_SHARED_SECRET: ${AGENT_SERVICE_SHARED_SECRET:-}
+      INITIAL_HR_MANAGEMENT_USERNAME: ${INITIAL_HR_MANAGEMENT_USERNAME:?Set INITIAL_HR_MANAGEMENT_USERNAME in the root .env file}
+      INITIAL_HR_MANAGEMENT_PASSWORD: ${INITIAL_HR_MANAGEMENT_PASSWORD:?Set INITIAL_HR_MANAGEMENT_PASSWORD in the root .env file}
     ports:
       - "8000:8000"
     depends_on:

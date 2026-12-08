@@ -1,0 +1,289 @@
+"""Initial system-account bootstrap, protection, and password-change tests."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, delete, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import load_initial_hr_management_credentials
+from app.core.password import verify_password
+from app.database.connection import get_db
+from app.domain.hr_roles import HRRole
+from app.main import app
+from app.models.hr_user import HRUser
+from app.services.initial_hr_management import (
+    InitialHRManagementError,
+    bootstrap_initial_hr_management,
+)
+from app.services.staff_password import (
+    StaffPasswordChangeError,
+    change_staff_password,
+)
+from app.services.user_session import AuthenticatedHR, issue_session
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+MIGRATION_PATH = (
+    BACKEND_ROOT
+    / "alembic"
+    / "versions"
+    / "20261208_0000_protect_initial_hr_management.py"
+)
+
+
+def _migration_module():
+    spec = importlib.util.spec_from_file_location(
+        "protect_initial_hr_management", MIGRATION_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def db_session(tmp_path):
+    engine = create_engine(
+        f"sqlite+pysqlite:///{tmp_path / 'initial-hr-management.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE users ("
+            "id INTEGER PRIMARY KEY, "
+            "username VARCHAR(100) NOT NULL UNIQUE, "
+            "password_hash VARCHAR(255) NOT NULL, "
+            "first_name VARCHAR(100) NOT NULL, "
+            "last_name VARCHAR(100) NOT NULL, "
+            "position VARCHAR(150) NOT NULL, "
+            "display_name VARCHAR(255), "
+            "role VARCHAR(32), "
+            "profile_image_reference VARCHAR(500), "
+            "CONSTRAINT ck_users_role_allowed CHECK "
+            "(role IS NULL OR role IN "
+            "('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport')))"
+        )
+        connection.exec_driver_sql(
+            "CREATE TABLE user_sessions ("
+            "id INTEGER PRIMARY KEY, "
+            "token_digest VARCHAR(64) NOT NULL UNIQUE, "
+            "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+            "issued_at DATETIME NOT NULL, "
+            "expires_at DATETIME NOT NULL, "
+            "revoked_at DATETIME)"
+        )
+
+    with engine.begin() as connection:
+        migration_context = MigrationContext.configure(connection)
+        with Operations.context(migration_context):
+            _migration_module().upgrade()
+
+    session_factory = sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+    with session_factory() as session:
+        yield session
+    engine.dispose()
+
+
+def test_bootstrap_creates_argon2id_system_account(db_session: Session):
+    password = "bootstrap-password-not-stored"
+
+    account = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password=password
+    )
+    db_session.commit()
+    stored = db_session.get(HRUser, account.id)
+
+    assert stored is not None
+    assert stored.username == "initial-hr"
+    assert stored.first_name == "علیرضا"
+    assert stored.last_name == "فراهانی"
+    assert stored.position == "مدیر سیستم"
+    assert stored.role == "HRManagement"
+    assert stored.is_system_account is True
+    assert stored.password_hash.startswith("$argon2id$")
+    assert password not in stored.password_hash
+    assert verify_password(password, stored.password_hash)
+
+
+def test_bootstrap_is_idempotent_and_does_not_overwrite_account(db_session: Session):
+    original = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="original-password"
+    )
+    db_session.commit()
+    original.password_hash = "preserved-hash"
+    original.position = "Preserved position"
+    db_session.commit()
+
+    repeated = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="replacement-password"
+    )
+
+    assert repeated.id == original.id
+    assert repeated.password_hash == "preserved-hash"
+    assert repeated.position == "Preserved position"
+
+
+def test_bootstrap_refuses_to_take_over_existing_non_system_username(
+    db_session: Session,
+):
+    db_session.add(
+        HRUser(
+            id=5,
+            username="claimed",
+            password_hash="$argon2id$existing",
+            first_name="Existing",
+            last_name="User",
+            position="HR",
+            role="HR",
+            is_system_account=False,
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(InitialHRManagementError, match="non-system"):
+        bootstrap_initial_hr_management(
+            db_session, username="claimed", password="new-password"
+        )
+
+    owner = db_session.query(HRUser).filter_by(username="claimed").one()
+    assert owner.role == "HR"
+    assert owner.is_system_account is False
+
+
+def test_migration_protects_system_account_from_delete_or_role_change(
+    db_session: Session,
+):
+    account = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="initial-password"
+    )
+    db_session.commit()
+
+    with pytest.raises(IntegrityError):
+        db_session.execute(delete(HRUser).where(HRUser.id == account.id))
+    db_session.rollback()
+
+    account = db_session.get(HRUser, account.id)
+    assert account is not None
+    with pytest.raises(IntegrityError):
+        db_session.execute(
+            update(HRUser).where(HRUser.id == account.id).values(role="HR")
+        )
+    db_session.rollback()
+    with pytest.raises(IntegrityError):
+        db_session.execute(
+            update(HRUser).where(HRUser.id == account.id).values(role=None)
+        )
+    db_session.rollback()
+
+    preserved = db_session.get(HRUser, account.id)
+    assert preserved is not None
+    assert preserved.role == "HRManagement"
+    assert preserved.is_system_account is True
+
+
+def test_system_account_password_can_be_changed_with_reauthentication(
+    db_session: Session,
+):
+    account = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="initial-password"
+    )
+    current_session = issue_session(db_session, account.id)
+    other_session = issue_session(db_session, account.id)
+    db_session.commit()
+    actor = AuthenticatedHR(
+        hr_user=account,
+        role=HRRole.HR_MANAGEMENT,
+        session=current_session.session,
+    )
+
+    change_staff_password(
+        db_session,
+        actor,
+        current_password="initial-password",
+        new_password="changed-password",
+    )
+    db_session.commit()
+
+    db_session.refresh(account)
+    db_session.refresh(current_session.session)
+    db_session.refresh(other_session.session)
+    assert verify_password("changed-password", account.password_hash)
+    assert not verify_password("initial-password", account.password_hash)
+    assert current_session.session.revoked_at is None
+    assert other_session.session.revoked_at is not None
+
+
+def test_password_change_requires_correct_current_password(db_session: Session):
+    account = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="initial-password"
+    )
+    current_session = issue_session(db_session, account.id)
+    db_session.commit()
+    actor = AuthenticatedHR(
+        hr_user=account,
+        role=HRRole.HR_MANAGEMENT,
+        session=current_session.session,
+    )
+
+    with pytest.raises(StaffPasswordChangeError):
+        change_staff_password(
+            db_session,
+            actor,
+            current_password="wrong-password",
+            new_password="changed-password",
+        )
+
+    assert verify_password("initial-password", account.password_hash)
+
+
+def test_authenticated_password_change_endpoint_updates_system_password(
+    db_session: Session,
+):
+    account = bootstrap_initial_hr_management(
+        db_session, username="initial-hr", password="initial-password"
+    )
+    issued = issue_session(db_session, account.id)
+    db_session.commit()
+    session_factory = sessionmaker(
+        bind=db_session.get_bind(), class_=Session, expire_on_commit=False
+    )
+
+    def override_get_db():
+        with session_factory() as request_session:
+            yield request_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        response = TestClient(app).post(
+            "/api/v1/auth/change-password",
+            headers={"Authorization": f"Bearer {issued.raw_token}"},
+            json={
+                "current_password": "initial-password",
+                "new_password": "updated-password",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 204
+    db_session.refresh(account)
+    assert verify_password("updated-password", account.password_hash)
+
+
+def test_initial_account_credentials_are_required_and_secret_safe():
+    with pytest.raises(RuntimeError, match="INITIAL_HR_MANAGEMENT_USERNAME"):
+        load_initial_hr_management_credentials({})
+
+    username, password = load_initial_hr_management_credentials(
+        {
+            "INITIAL_HR_MANAGEMENT_USERNAME": "initial-hr",
+            "INITIAL_HR_MANAGEMENT_PASSWORD": "do-not-print",
+        }
+    )
+    assert username == "initial-hr"
+    assert "do-not-print" not in repr(password)

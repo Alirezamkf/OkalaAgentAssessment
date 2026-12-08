@@ -42,6 +42,7 @@ def db():
             "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
             "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
             "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
+            "is_system_account BOOLEAN NOT NULL DEFAULT 0, "
             "role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))"
         )
         connection.exec_driver_sql(

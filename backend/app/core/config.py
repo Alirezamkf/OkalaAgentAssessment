@@ -5,6 +5,10 @@ from typing import Mapping
 from pydantic import SecretStr
 
 
+INITIAL_HR_MANAGEMENT_USERNAME_ENV = "INITIAL_HR_MANAGEMENT_USERNAME"
+INITIAL_HR_MANAGEMENT_PASSWORD_ENV = "INITIAL_HR_MANAGEMENT_PASSWORD"
+
+
 DEFAULT_AGENT_SERVICE_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 
@@ -27,6 +31,22 @@ def load_agent_service_shared_secret(
     source = os.environ if environ is None else environ
     value = source.get("AGENT_SERVICE_SHARED_SECRET", "").strip()
     return SecretStr(value) if value else None
+
+
+def load_initial_hr_management_credentials(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, SecretStr]:
+    """Load required bootstrap credentials without exposing the password."""
+
+    source = os.environ if environ is None else environ
+    username = source.get(INITIAL_HR_MANAGEMENT_USERNAME_ENV, "").strip()
+    password = source.get(INITIAL_HR_MANAGEMENT_PASSWORD_ENV, "")
+    if not username or not password.strip():
+        raise RuntimeError(
+            "INITIAL_HR_MANAGEMENT_USERNAME and "
+            "INITIAL_HR_MANAGEMENT_PASSWORD are required"
+        )
+    return username, SecretStr(password)
 
 
 class Settings:

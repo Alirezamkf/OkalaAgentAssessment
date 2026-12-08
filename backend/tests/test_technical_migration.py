@@ -16,7 +16,7 @@ def test_migration_chain_skips_removed_technical_account_revision():
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261207_0000"]
+    assert scripts.get_heads() == ["20261208_0000"]
     assert not list(
         (BACKEND_ROOT / "alembic" / "versions").glob("*technical_users*")
     )

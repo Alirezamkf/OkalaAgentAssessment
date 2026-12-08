@@ -16,6 +16,7 @@ def test_hr_user_has_exactly_the_approved_columns() -> None:
         "display_name",
         "role",
         "profile_image_reference",
+        "is_system_account",
     }
 
 
