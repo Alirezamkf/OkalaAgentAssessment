@@ -1,112 +1,25 @@
-"""Issue #140: recording interruption and recovery for one assessment attempt.
+"""PRD-aligned recording interruption and recovery for one assessment attempt.
 
-Scope
------
-This service owns the cumulative interruption budget of a running attempt. It
-records when a required signal becomes unavailable, records when it comes back,
-merges the resulting outage intervals into a union, keeps the attempt
-``In Progress`` while that union is within budget, transitions it to
-``Interrupted`` once the union exceeds the budget, and extends the attempt's
-server-controlled deadline by the union of each recovered incident.
+Only webcam and screen-sharing outages pause the assessment timer or stop new
+answer writes/navigation. Each source outage has its own server-measured
+120-second recovery window. Internet events are retained as connectivity
+telemetry only: they never pause the timer, consume a recording recovery window,
+extend the deadline, or cause the attempt to become Interrupted.
 
-It does not capture media, run the assessment timer, expose an endpoint, detect
-an expired budget in the background, deliver notifications, assemble or transcode
-media segments, or transition an attempt for any reason other than the budget.
-The final expired-interruption batch belongs to Issue #141 and is deliberately
-absent here.
+The event log remains the source of truth. The service uses the existing
+AttemptEvent and RecordingMetadata rows only; it introduces no schema, migration,
+enum, constraint, index, or persistent database change. The caller owns the
+transaction; this service flushes but never commits or rolls back.
 
-Authority
----------
-* FR-23 (page 8) and DD-09 (page 16): a camera or screen stop longer than 120
-  seconds marks the attempt ``Interrupted``.
-* Issue #140's product decision: the 120 seconds are **cumulative across the
-  whole attempt**, not per incident and not per source. Internet, webcam, and
-  screen all count, and overlapping outages count once.
-* Section 5.3: the server deadline is the authority for the end of a running
-  attempt, which is why a tolerated interruption extends it rather than being
-  ignored.
+The timer remains paused while at least one recording source is unavailable.
+When all recording sources recover, the persisted deadline is extended once by
+the union of their overlapping or touching outage intervals. A source that is
+not restored within its own 120-second window makes the attempt Interrupted;
+its recording metadata remains Interrupted to indicate incomplete recording.
 
-Why the union, and not a sum
-----------------------------
-Three sources can be down at the same instant. Summing per-source durations
-would charge the candidate three times for one second of wall time. The budget is
-therefore the measure of the *union* of the outage intervals: the total time
-during which at least one required signal was unavailable. ``_merge_spans``
-performs that merge, so overlapping intervals collapse instead of accumulating.
-
-Why nothing is cached
----------------------
-The cumulative figure is a pure function of the persisted ``AttemptEvent`` log,
-recomputed on every call. There is no counter to reset and no cache to
-invalidate, so re-entry, page reload, a fresh process, or a repeated recovery
-request all derive the same total from the same rows. "Reconnection must never
-reset the budget" therefore needs no special case: a reset would require deleting
-events, and this service never deletes.
-
-Representation, using existing fields only
-------------------------------------------
-No column, table, enum value, index, constraint, or migration is added. The
-approved ``AttemptEvent`` mapping carries everything:
-
-======================  ==========================  =====================  ==========================
-Moment                  ``event_type``              ``duration_seconds``   ``event_metadata``
-======================  ==========================  =====================  ==========================
-Internet lost           ``NetworkDisconnected``     ``NULL``               ``{}``
-Internet back           ``NetworkRestored``         ``NULL``               ``{}``
-Webcam lost             ``CameraStopped``           ``NULL``               ``{"source": "webcam"}``
-Screen lost             ``ScreenShareStopped``      ``NULL``               ``{"source": "screen"}``
-Source recovered        ``RecordingGap``            measured seconds       ``{"source": ...}``
-======================  ==========================  =====================  ==========================
-
-``occurred_at`` is always a server instant. The typed ``duration_seconds`` column
-holds the measured gap, never only JSON: ``NULL`` means "not measurable", ``0``
-is a real measured zero, and a negative value is refused by
-``ck_attempt_events_duration_seconds_non_negative``.
-
-Recording status coordination (Issue #113 / Issue #116)
--------------------------------------------------------
-Interruption is represented in the recording status exactly once, using the
-approved six values and the approved transitions:
-
-* a source going down transitions ``Recording -> Interrupted``;
-* a successful recovery transitions ``Interrupted -> Recording``;
-* recovery-window expiration and final termination are not handled here, so no
-  other transition is performed;
-* there is no second status dimension: the budget lives in the event log, not on
-  ``RecordingMetadata``;
-* a repeated loss report does not re-transition an already ``Interrupted``
-  source, and a repeated recovery report does not re-transition an already
-  ``Recording`` source, so neither can produce an invalid or duplicate
-  transition.
-
-Internet is a required readiness signal but is **not** a recording source. It is
-tracked in the event log only; ``RecordingMetadata`` keeps exactly the two
-sources ``webcam`` and ``screen``.
-
-One metadata row per source
----------------------------
-The existing row is updated in place. No interruption, reconnection, or recovery
-creates a second row, so ``uq_recording_metadata_attempt_source`` is never
-approached. Media-segment handling is explicitly outside this service.
-
-Transaction ownership and concurrency
--------------------------------------
-The caller owns the transaction: this service flushes but never commits and
-never rolls back. Every mutating operation takes ``SELECT ... FOR UPDATE`` on the
-``AssessmentAttempt`` row before reading or writing, matching
-``recording_session.py``. The attempt row is the last step of Issue #112's
-exam -> invitation -> attempt lock order, so this cannot deadlock against a
-caller holding the earlier locks.
-
-SQLite ignores ``FOR UPDATE``, so the SQLite tests prove the logic and the
-idempotency rules; true concurrent serialization would need the PostgreSQL
-suite, which is out of scope for this issue.
-
-Privacy
--------
-Nothing here reads or writes candidate answers, question content, recording
-bytes, storage references, or invitation tokens. Log lines, where any exist,
-carry only the attempt id, the source name, and a duration.
+The final processing of an outage that remains open after its recovery window is
+owned by Issue #141. This service exposes the per-source expiry state for that
+processor and rejects a late recovery without restoring the recording source.
 """
 
 from __future__ import annotations
@@ -122,10 +35,8 @@ from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_event import AttemptEvent, AttemptEventType
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
 
-# The cumulative interruption budget for the whole attempt, in seconds. Exactly
-# this many seconds is still within budget; anything beyond it is not. Kept as a
-# module constant so the boundary is stated once and tested from both sides.
-INTERRUPTION_BUDGET_SECONDS = 120
+# Each individual webcam or screen-sharing outage has its own recovery window.
+RECOVERY_WINDOW_SECONDS = 120
 
 
 class InterruptionSource(str, Enum):
@@ -229,11 +140,11 @@ class OutageInterval:
 
 @dataclass(frozen=True)
 class InterruptionState:
-    """The persisted interruption state of one attempt, as of one server instant.
+    """Recording pause and connectivity snapshot for one attempt.
 
-    ``cumulative_seconds`` is the union of every outage interval, with open
-    intervals closed at the instant of the read. ``remaining_seconds`` never goes
-    negative, so a caller cannot read a negative budget as credit.
+    cumulative_seconds is a historical reporting total of recording-only
+    outage time; it is not an attempt-wide recovery allowance. remaining_seconds
+    is the smallest remaining window among currently open recording sources.
     """
 
     attempt_id: int
@@ -245,10 +156,19 @@ class InterruptionState:
     deadline_at: datetime | None
 
     @property
-    def recovered(self) -> bool:
-        """Whether every required signal is currently available."""
+    def open_recording_sources(self) -> tuple[InterruptionSource, ...]:
+        """Currently unavailable webcam/screen sources; excludes Internet."""
+        return tuple(source for source in self.open_sources if source.is_recording_source)
 
-        return not self.open_sources
+    @property
+    def recording_paused(self) -> bool:
+        """Whether a webcam or screen-sharing outage currently pauses the timer."""
+        return bool(self.open_recording_sources)
+
+    @property
+    def recovered(self) -> bool:
+        """Whether all required recording sources are currently available."""
+        return not self.recording_paused
 
 
 @dataclass(frozen=True)
@@ -280,15 +200,14 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def exceeds_budget(union_seconds: int) -> bool:
-    """Whether a cumulative union has passed the budget.
+def exceeds_budget(elapsed_seconds: int) -> bool:
+    """Whether one recording source's own recovery window has been exceeded.
 
-    Strictly greater, never greater-or-equal: exactly 120 seconds is within
-    budget, and the next second is not. Stated as one predicate so the boundary
-    cannot drift between call sites.
+    Exactly 120 seconds remains recoverable. Only a single source interval longer
+    than 120 seconds is expired; separate incidents are never accumulated.
     """
 
-    return union_seconds > INTERRUPTION_BUDGET_SECONDS
+    return elapsed_seconds > RECOVERY_WINDOW_SECONDS
 
 
 def _merge_spans(
@@ -428,19 +347,19 @@ def cumulative_union_seconds(
     intervals: tuple[OutageInterval, ...],
     now: datetime,
 ) -> int:
-    """The union of every interval, with open intervals closed at ``now``.
+    """Historical union duration of webcam/screen outages only.
 
-    Closing an open interval at the current instant is what makes the threshold
-    reachable while a signal is still down: at 121 seconds of a live outage the
-    attempt is already over budget, without waiting for a recovery event that may
-    never arrive.
+    This is reporting data, not a recovery budget. Internet connectivity
+    intervals are excluded entirely.
     """
 
     spans = [
         (interval.started_at, interval.ended_at if interval.ended_at else now)
         for interval in intervals
+        if interval.source.is_recording_source
     ]
     return sum(_span_seconds(start, end) for start, end in _merge_spans(spans))
+
 
 
 def _state_from(
@@ -448,23 +367,43 @@ def _state_from(
     intervals: tuple[OutageInterval, ...],
     now: datetime,
 ) -> InterruptionState:
-    """Build the public state snapshot from the attempt and its intervals."""
+    """Build a state snapshot with per-source recovery windows."""
 
     cumulative = cumulative_union_seconds(intervals, now)
+    open_sources = tuple(
+        sorted(
+            (interval.source for interval in intervals if interval.open),
+            key=lambda source: source.value,
+        )
+    )
+    active_elapsed = [
+        _span_seconds(interval.started_at, now)
+        for interval in intervals
+        if interval.open and interval.source.is_recording_source
+    ]
+    all_recording_elapsed = [
+        _span_seconds(
+            interval.started_at,
+            interval.ended_at if interval.ended_at is not None else now,
+        )
+        for interval in intervals
+        if interval.source.is_recording_source
+    ]
+    remaining = (
+        max(0, RECOVERY_WINDOW_SECONDS - max(active_elapsed))
+        if active_elapsed
+        else RECOVERY_WINDOW_SECONDS
+    )
     return InterruptionState(
         attempt_id=attempt.id,
         attempt_status=attempt.status,
         cumulative_seconds=cumulative,
-        remaining_seconds=max(0, INTERRUPTION_BUDGET_SECONDS - cumulative),
-        over_budget=exceeds_budget(cumulative),
-        open_sources=tuple(
-            sorted(
-                (interval.source for interval in intervals if interval.open),
-                key=lambda source: source.value,
-            )
-        ),
+        remaining_seconds=remaining,
+        over_budget=any(exceeds_budget(seconds) for seconds in all_recording_elapsed),
+        open_sources=open_sources,
         deadline_at=attempt.deadline_at,
     )
+
 
 
 def _lock_running_attempt(db: Session, attempt_id: int) -> AssessmentAttempt:
@@ -544,15 +483,16 @@ def _apply_budget(
     intervals: tuple[OutageInterval, ...],
     now: datetime,
 ) -> None:
-    """Transition the attempt to ``Interrupted`` once the union exceeds budget.
+    """Interrupt only when an individual recording-source window has expired."""
 
-    Only the budget decides this. A detected or recovered source interruption
-    never changes the attempt status on its own, and ``Cancelled`` is never used
-    for this rule.
-    """
+    for interval in intervals:
+        if not interval.source.is_recording_source:
+            continue
+        end = interval.ended_at if interval.ended_at is not None else now
+        if exceeds_budget(_span_seconds(interval.started_at, end)):
+            attempt.status = AttemptStatus.INTERRUPTED
+            return
 
-    if exceeds_budget(cumulative_union_seconds(intervals, now)):
-        attempt.status = AttemptStatus.INTERRUPTED
 
 
 def report_source_unavailable(
@@ -560,18 +500,30 @@ def report_source_unavailable(
     attempt_id: int,
     source: InterruptionSource,
 ) -> InterruptionResult:
-    """Record that a required signal became unavailable.
+    """Record a signal outage; only recording sources pause the assessment.
 
-    Writes the approved start event, transitions the recording row to
-    ``Interrupted`` for a recording source, and re-evaluates the budget. A second
-    report for a signal that is already down is a no-op: it writes no event and
-    performs no transition, so it can neither open a second interval nor produce
-    an invalid ``Interrupted -> Interrupted`` change.
+    Internet is persisted as connectivity telemetry only. Webcam/screen sources
+    transition their existing metadata row to Interrupted and open an individual
+    120-second recovery window. Repeated loss reports are idempotent.
     """
 
     now = _utc_now()
     attempt = _lock_running_attempt(db, attempt_id)
     intervals = load_outage_intervals(db, attempt_id)
+
+    recording_pause_already_open = any(
+        interval.open and interval.source.is_recording_source
+        for interval in intervals
+    )
+    if source.is_recording_source and not recording_pause_already_open:
+        touching_pause_seconds = _recording_union_ending_at(intervals, now)
+        if touching_pause_seconds and attempt.deadline_at is not None:
+            # A source starts at the exact instant the previous recording pause
+            # ended. Defer the prior extension so the continuous touching union
+            # is extended once when the new pause finally recovers.
+            attempt.deadline_at = _as_utc(attempt.deadline_at) - timedelta(
+                seconds=touching_pause_seconds
+            )
 
     already_open = any(
         interval.open and interval.source is source for interval in intervals
@@ -614,21 +566,12 @@ def report_source_recovered(
     attempt_id: int,
     source: InterruptionSource,
 ) -> InterruptionResult:
-    """Record that a required signal is available again.
+    """Record recovery and enforce this source's own 120-second window.
 
-    Writes the approved recovery event with the measured gap in the typed
-    ``duration_seconds`` column, transitions the recording row back to
-    ``Recording``, and re-evaluates the budget.
-
-    The deadline is extended only when this recovery leaves **every** signal
-    available, because the issue defines the incident as recovered only then. The
-    extension is the union of the incident that just closed, found by merging the
-    now-complete interval set and taking the merged span that contains this
-    recovery. Extending by the merged span rather than by the individual source's
-    duration is what prevents a duplicate extension when two sources overlapped.
-
-    A second report for a signal that is already up is a no-op: no event, no
-    transition, no extension.
+    A late recording recovery is recorded for audit, but does not restore the
+    recording metadata, extend the deadline, or make the attempt resumable.
+    Internet recovery only closes connectivity telemetry and never affects the
+    assessment timer.
     """
 
     now = _utc_now()
@@ -651,6 +594,7 @@ def report_source_recovered(
         )
 
     gap_seconds = _span_seconds(open_interval.started_at, now)
+    expired = source.is_recording_source and exceeds_budget(gap_seconds)
 
     if source.is_recording_source:
         row = _recording_row(db, attempt_id, source)
@@ -669,13 +613,24 @@ def report_source_recovered(
     )
     db.flush()
 
-    if source.is_recording_source:
+    if expired:
+        # Keep RecordingMetadata.Interrupted: a late recovery cannot make an
+        # incomplete recording eligible for resumption.
+        attempt.status = AttemptStatus.INTERRUPTED
+    elif source.is_recording_source:
         _recording_row(db, attempt_id, source).transition_to(RecordingStatus.RECORDING)
 
     intervals = load_outage_intervals(db, attempt_id)
     extended_by = 0
 
-    if not any(interval.open for interval in intervals):
+    if (
+        not expired
+        and source.is_recording_source
+        and not any(
+            interval.open and interval.source.is_recording_source
+            for interval in intervals
+        )
+    ):
         extended_by = _incident_union_seconds(intervals, open_interval.started_at)
         if extended_by and attempt.deadline_at is not None:
             attempt.deadline_at = _as_utc(attempt.deadline_at) + timedelta(
@@ -686,7 +641,9 @@ def report_source_recovered(
     db.flush()
 
     return InterruptionResult(
-        outcome=InterruptionOutcome.RECOVERED,
+        outcome=(
+            InterruptionOutcome.INTERRUPTED if expired else InterruptionOutcome.RECOVERED
+        ),
         state=_state_from(attempt, intervals, now),
         deadline_extended_by=extended_by,
     )
@@ -732,7 +689,7 @@ def _incident_union_seconds(
     closed = [
         (_as_utc(interval.started_at), _as_utc(interval.ended_at))
         for interval in intervals
-        if interval.ended_at is not None
+        if interval.source.is_recording_source and interval.ended_at is not None
     ]
 
     # The seed is every interval that starts at the anchor. More than one can:
@@ -757,7 +714,7 @@ def _incident_union_seconds(
     while changed:
         changed = False
         for other_start, other_end in closed:
-            if other_start < end and other_end > start:
+            if other_start <= end and other_end >= start:
                 new_start = min(start, other_start)
                 new_end = max(end, other_end)
                 if (new_start, new_end) != (start, end):
@@ -767,15 +724,31 @@ def _incident_union_seconds(
     return _span_seconds(start, end)
 
 
+def _recording_union_ending_at(
+    intervals: tuple[OutageInterval, ...],
+    instant: datetime,
+) -> int:
+    """Duration of the closed recording-pause union ending at instant."""
+
+    spans = [
+        (_as_utc(interval.started_at), _as_utc(interval.ended_at))
+        for interval in intervals
+        if interval.source.is_recording_source and interval.ended_at is not None
+    ]
+    instant = _as_utc(instant)
+    for start, end in _merge_spans(spans):
+        if end == instant:
+            return _span_seconds(start, end)
+    return 0
+
+
 def get_interruption_state(
     db: Session,
     attempt_id: int,
 ) -> InterruptionState:
-    """Return the attempt's interruption state without writing anything.
+    """Return recording-pause and connectivity state without writing anything.
 
-    Read-only, and deliberately not restricted to ``In Progress``: a caller
-    inspecting an attempt that has already been interrupted must be able to see
-    the final cumulative figure.
+    Read-only and deliberately available for terminal attempts as well.
     """
 
     now = _utc_now()
