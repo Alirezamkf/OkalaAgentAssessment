@@ -1,0 +1,1 @@
+docker load -i .\docker-images\node-22-alpine.tar
