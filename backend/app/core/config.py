@@ -24,6 +24,13 @@ DEFAULT_QUESTION_IMAGE_MAX_PIXELS = 20_000_000
 QUESTION_IMAGE_MAX_BYTES_ENV = "QUESTION_IMAGE_MAX_BYTES"
 QUESTION_IMAGE_MAX_PIXELS_ENV = "QUESTION_IMAGE_MAX_PIXELS"
 
+# Engineering default, not an approved product requirement: the PRD specifies no
+# batch size. A bound is required so one run cannot load every expired attempt, and
+# the value is a deployment concern rather than a product rule. Change via
+# environment settings.
+DEFAULT_ASSESSMENT_TIMEOUT_BATCH_SIZE = 25
+ASSESSMENT_TIMEOUT_BATCH_SIZE_ENV = "ASSESSMENT_TIMEOUT_BATCH_SIZE"
+
 
 def load_agent_service_shared_secret(
     environ: Mapping[str, str] | None = None,
@@ -109,6 +116,25 @@ def load_question_image_limits(
         _positive_setting(
             source, QUESTION_IMAGE_MAX_PIXELS_ENV, DEFAULT_QUESTION_IMAGE_MAX_PIXELS
         ),
+    )
+
+
+def load_assessment_timeout_batch_size(
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    """Load the configured expired-attempt batch size.
+
+    The batch size bounds how many attempts one run may load, so it must be a
+    positive integer. A malformed or non-positive value is rejected rather than
+    silently replaced with the default: a deployment that asks for an unbounded
+    scan must be told the setting is invalid, not given a bound it did not ask for.
+    """
+
+    source = os.environ if environ is None else environ
+    return _positive_setting(
+        source,
+        ASSESSMENT_TIMEOUT_BATCH_SIZE_ENV,
+        DEFAULT_ASSESSMENT_TIMEOUT_BATCH_SIZE,
     )
 
 
