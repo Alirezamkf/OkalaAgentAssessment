@@ -240,7 +240,7 @@ def _answer_not_writable() -> HTTPException:
     One fixed detail covers every reason the write is refused: an unknown,
     expired, out-of-window, cancelled, or not-yet-started invitation; an attempt
     that has not started or has already reached a terminal state; an attempt
-    paused by an active internet, webcam, or screen-sharing interruption; an
+    paused by an active webcam or screen-sharing recording interruption; an
     attempt whose persisted current position is missing; a persisted order that
     does not cover that position; and an option that is not an option of the
     current question.
@@ -294,7 +294,7 @@ def _next_question_not_available() -> HTTPException:
     One fixed detail covers every reason a navigation is refused: an unknown,
     expired, out-of-window, cancelled, or not-yet-started invitation; an attempt
     that has not started or has already reached a terminal state; an attempt
-    paused by an active internet, webcam, or screen-sharing interruption; an
+    paused by an active webcam or screen-sharing recording interruption; an
     attempt whose persisted current position is missing or not a positive
     position; a persisted order that does not cover the current position; an
     attempt already sitting on its final question; and a concurrent request that
@@ -750,9 +750,12 @@ def save_answer(
 
     * it validates the token under lock (Issue #85) and requires the resolved
       attempt to be ``In Progress``, which refuses every terminal state (FR-22);
-    * it refuses a write while any required signal is down, using Issue #140's
-      read-only interruption state, which is the in-budget window FR-23 says must
-      stop accepting new answers while the status is still ``In Progress``;
+    * it refuses a write while a webcam or screen-sharing recording interruption
+      is open, using Issue #140's read-only interruption state, which is the
+      in-budget window FR-23 says must stop accepting new answers while the status
+      is still ``In Progress``. An open Internet connectivity event is not a gate:
+      a request that reached this handler proves the client is connected again
+      (Issue #313);
     * it reads ``AssessmentAttempt.current_question_position`` and the attempt's
       own ``AttemptQuestionOrder`` row at that position, so the question is the
       one the server assigned and never one the caller named (FR-06);
@@ -858,9 +861,12 @@ def navigate_to_next_question_endpoint(
 
     * it validates the token under lock (Issue #85) and requires the resolved
       attempt to be ``In Progress``, which refuses every terminal state (FR-22);
-    * it refuses to advance while any required signal is down, using Issue #140's
-      read-only interruption state, which is the in-budget window FR-23 says must
-      stop accepting new answers while the status is still ``In Progress``;
+    * it refuses to advance while a webcam or screen-sharing recording
+      interruption is open, using Issue #140's read-only interruption state, which
+      is the in-budget window FR-23 says must stop accepting new answers while the
+      status is still ``In Progress``. An open Internet connectivity event is not a
+      gate: a request that reached this handler proves the client is connected
+      again (Issue #313);
     * it advances the persisted ``current_question_position`` by exactly one,
       through a compare-and-swap against the position captured before its locks,
       so two concurrent requests cannot both advance and no request can skip a

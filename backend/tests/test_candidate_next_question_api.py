@@ -1072,7 +1072,7 @@ def test_an_attempt_that_does_not_exist_yet_is_refused(client, db):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source", ["internet", "webcam", "screen"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_an_active_interruption_refuses_navigation(client, db, source):
     world = seed(db, position=1)
     add_outage(db, world.attempt, source)
@@ -1082,6 +1082,18 @@ def test_an_active_interruption_refuses_navigation(client, db, source):
     assert response.status_code == 409
     assert response.json()["detail"] == UNAVAILABLE_DETAIL
     assert persisted_position(db, world.attempt.id) == 1
+
+
+def test_an_open_internet_outage_does_not_refuse_navigation(client, db):
+    """Issue #313: connectivity telemetry is not a timer pause."""
+
+    world = seed(db, position=1)
+    add_outage(db, world.attempt, "internet")
+
+    response = post(client, world.token)
+
+    assert response.status_code == 200
+    assert persisted_position(db, world.attempt.id) == 2
 
 
 @pytest.mark.parametrize("source", ["internet", "webcam", "screen"])
@@ -1118,10 +1130,12 @@ def test_overlapping_interruptions_block_until_all_are_recovered(client, db):
     assert persisted_position(db, world.attempt.id) == 2
 
 
-def test_an_over_budget_interruption_is_refused(client, db):
+def test_an_open_recording_interruption_is_refused(client, db):
     world = seed(db, position=1)
-    # Opened well beyond the 120 second cumulative budget and never recovered.
-    add_outage(db, world.attempt, "webcam", started_at=NOW - timedelta(seconds=200))
+    # A webcam outage that is still open and never recovered. Navigation is
+    # refused because a recording source is down, not because the budget is
+    # exceeded: 60 seconds is well inside the 120-second allowance.
+    add_outage(db, world.attempt, "webcam", started_at=NOW - timedelta(seconds=60))
 
     assert post(client, world.token).status_code == 409
 
