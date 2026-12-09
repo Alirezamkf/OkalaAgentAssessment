@@ -26,10 +26,9 @@ Authority
   and a navigation that failed cannot lose an answer that was already saved.
 * FR-22 (page 8): a terminal attempt accepts no further answer changes, and for
   the same reason it accepts no further navigation. Only ``In Progress`` advances.
-* FR-23 (page 8) and the approved interruption clarification: while a required
-  signal is down the timer and the acceptance of new answers stop. Navigation is
-  gated on the same authority, so a candidate cannot move forward while the exam
-  is paused, and the 120-second cumulative budget stays Issue #140's decision.
+* FR-23 (page 8): while webcam or screen recording is unavailable, the timer and
+  acceptance of new answers stop. Navigation is gated on the same recording-pause
+  authority. Internet loss is tracked separately and does not pause the timer.
 
 Why the token, and never a caller-supplied identifier
 ----------------------------------------------------
@@ -278,8 +277,8 @@ def _assert_navigation_permitted(db: Session, attempt: AssessmentAttempt) -> Non
     Two independent gates, because neither subsumes the other:
 
     * the status must be ``In Progress``, which refuses every terminal state;
-    * no required signal may currently be down, which refuses the in-budget
-      interruption window that leaves the status ``In Progress``.
+    * neither webcam nor screen sharing may currently be down, which refuses the
+      recording-pause window that leaves the status ``In Progress``.
 
     The interruption read is Issue #140's own read-only state function, so this
     service never re-derives the budget, the open intervals, or the event pairing.
@@ -294,7 +293,7 @@ def _assert_navigation_permitted(db: Session, attempt: AssessmentAttempt) -> Non
         )
 
     state = get_interruption_state(db, attempt.id)
-    if state.open_sources:
+    if state.open_recording_sources:
         raise NavigationNotPermittedError(
             f"Assessment attempt {attempt.id} is paused by an active interruption"
         )
@@ -407,8 +406,7 @@ def navigate_to_next_question(
 
     Raises:
         NavigationNotPermittedError: The invitation does not resolve to an
-            ``In Progress`` attempt, or the attempt is paused by an open
-            interruption.
+            ``In Progress`` attempt, or a webcam/screen recording pause is active.
         InvalidCurrentPositionError: The attempt has no persisted current
             question position.
         CurrentQuestionUnavailableError: The attempt's order has no question at
