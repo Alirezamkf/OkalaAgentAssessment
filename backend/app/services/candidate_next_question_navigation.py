@@ -26,10 +26,11 @@ Authority
   and a navigation that failed cannot lose an answer that was already saved.
 * FR-22 (page 8): a terminal attempt accepts no further answer changes, and for
   the same reason it accepts no further navigation. Only ``In Progress`` advances.
-* FR-23 (page 8) and the approved interruption clarification: while a required
-  signal is down the timer and the acceptance of new answers stop. Navigation is
-  gated on the same authority, so a candidate cannot move forward while the exam
-  is paused, and the 120-second cumulative budget stays Issue #140's decision.
+* FR-23 (page 8): while a recording source is down the timer and the acceptance
+  of new answers stop. Navigation is gated on the same authority, so a candidate
+  cannot move forward while the exam is paused. The 120-second cumulative
+  recording budget is one attempt-wide allowance shared by webcam and
+  screen-sharing. Internet connectivity is not part of that pause (Issue #313).
 
 Why the token, and never a caller-supplied identifier
 ----------------------------------------------------
@@ -278,8 +279,13 @@ def _assert_navigation_permitted(db: Session, attempt: AssessmentAttempt) -> Non
     Two independent gates, because neither subsumes the other:
 
     * the status must be ``In Progress``, which refuses every terminal state;
-    * no required signal may currently be down, which refuses the in-budget
-      interruption window that leaves the status ``In Progress``.
+    * no **recording** source may currently be unavailable, which refuses the
+      in-budget window FR-23 (page 8) says must stop acceptance of new answers.
+
+    An open Internet outage is deliberately not a gate. A request that has reached
+    the backend proves the client is currently connected, so a still-open
+    historical ``NetworkDisconnected`` event must not block navigation after
+    reconnection (Issue #313; Section 8, page 11).
 
     The interruption read is Issue #140's own read-only state function, so this
     service never re-derives the budget, the open intervals, or the event pairing.
@@ -294,9 +300,10 @@ def _assert_navigation_permitted(db: Session, attempt: AssessmentAttempt) -> Non
         )
 
     state = get_interruption_state(db, attempt.id)
-    if state.open_sources:
+    if state.recording_paused:
         raise NavigationNotPermittedError(
-            f"Assessment attempt {attempt.id} is paused by an active interruption"
+            f"Assessment attempt {attempt.id} is paused by an active recording "
+            "interruption"
         )
 
 

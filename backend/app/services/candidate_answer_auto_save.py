@@ -55,20 +55,26 @@ The position is read and never written. Advancing it belongs to the question
 navigation flow, not to saving an answer, and a save that moved the candidate
 forward would be a navigation side effect disguised as persistence.
 
-Why an active interruption is a second gate, not a status check
----------------------------------------------------------------
+Why an active recording interruption is a second gate, not a status check
+------------------------------------------------------------------------
 A terminal status is refused by requiring ``In Progress``. That is necessary and
 not sufficient. Issue #140 deliberately keeps an attempt ``In Progress`` while
-its cumulative outage is still within the 120-second budget, so an in-budget
-camera, screen, or internet outage leaves the status untouched. A status check
+its cumulative recording outage is still within the 120-second budget, so an
+in-budget camera or screen outage leaves the status untouched. A status check
 alone would therefore accept answers during exactly the window FR-23 says must
 stop accepting them.
 
+Internet connectivity is deliberately excluded from that gate (Issue #313). A
+request that has reached this service proves the client is currently connected,
+so a still-open historical ``NetworkDisconnected`` event must not refuse the
+write after reconnection. While the client is genuinely offline it cannot deliver
+a request at all, and answers already persisted remain preserved.
+
 The service consequently asks Issue #140's read-only
 :func:`~app.services.recording_interruption.get_interruption_state` after locking
-the attempt, and refuses while any source is still open. It creates no pause
-flag, no timer, and no second interruption authority: the event log stays the one
-source of truth, and recovery needs no new state either, because a closed
+the attempt, and refuses while a recording source is still open. It creates no
+pause flag, no timer, and no second interruption authority: the event log stays
+the one source of truth, and recovery needs no new state either, because a closed
 interval simply stops being reported as open.
 
 Why clearing keeps the row
@@ -282,8 +288,15 @@ def _assert_answer_writable(db: Session, attempt: AssessmentAttempt) -> None:
     Two independent gates, because neither subsumes the other:
 
     * the status must be ``In Progress``, which refuses every terminal state;
-    * no required signal may currently be down, which refuses the in-budget
-      interruption window that leaves the status ``In Progress``.
+    * no **recording** source may currently be unavailable, which refuses the
+      in-budget window FR-23 (page 8) says must stop accepting answers.
+
+    An open Internet outage is deliberately not a gate. A request that has reached
+    the backend proves the client is currently connected, so a still-open
+    historical ``NetworkDisconnected`` event must not block writes after
+    reconnection (Issue #313; Section 8, page 11). While the client is genuinely
+    offline it cannot deliver a request at all, and answers already persisted
+    remain preserved.
 
     The interruption read is Issue #140's own read-only state function, so this
     service never re-derives the budget or the event pairing.
@@ -296,9 +309,10 @@ def _assert_answer_writable(db: Session, attempt: AssessmentAttempt) -> None:
         )
 
     state = get_interruption_state(db, attempt.id)
-    if state.open_sources:
+    if state.recording_paused:
         raise AnswerNotWritableError(
-            f"Assessment attempt {attempt.id} is paused by an active interruption"
+            f"Assessment attempt {attempt.id} is paused by an active recording "
+            "interruption"
         )
 
 

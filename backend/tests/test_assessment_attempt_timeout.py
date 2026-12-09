@@ -49,7 +49,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from sqlalchemy.sql.sqltypes import BigInteger  # noqa: E402
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
-from app.models.attempt_event import AttemptEvent  # noqa: E402
+from app.models.attempt_event import AttemptEvent, AttemptEventType  # noqa: E402
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
 from app.models.candidate import Candidate  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
@@ -58,7 +58,10 @@ from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa:
 from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
-from app.models.recording_metadata import RecordingMetadata  # noqa: E402
+from app.models.recording_metadata import (  # noqa: E402
+    RecordingMetadata,
+    RecordingStatus,
+)
 from app.services import assessment_attempt_timeout as service  # noqa: E402
 from app.services import candidate_answer_auto_save as auto_save  # noqa: E402
 from app.services.assessment_attempt_timeout import (  # noqa: E402
@@ -72,6 +75,10 @@ from app.services.candidate_answer_auto_save import (  # noqa: E402
     save_candidate_answer,
 )
 from app.services.invitation_token import hash_invitation_token  # noqa: E402
+from app.services.recording_interruption import (  # noqa: E402
+    InterruptionSource,
+    report_source_recovered,
+)
 
 BASE = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 TOKEN = "issue137-timeout-token-value"
@@ -669,11 +676,14 @@ def test_the_clock_is_read_only_after_the_row_lock_is_acquired(db, engine):
     for a row another run held, so the expiration decision and the ``completed_at``
     stamp could be older than the state they were compared against.
 
-    The assertion is on the sequence, not on the presence of both events: the
-    first two entries must be the lock and then the clock, so the test fails if the
-    clock is read first, and also fails if the lock read never reached the driver.
-    A later ``lock`` entry is the scoring unit's own locked read, which happens
-    after the transition is durable and is therefore not part of this ordering.
+    The assertion is on the sequence, not on the presence of both events: every
+    entry before the clock must be a lock read, so the test fails if the clock is
+    read first, and also fails if the lock read never reached the driver. Issue
+    #313's recording-pause coordination adds a second locked read of the attempt
+    row (the read-only interruption state), which is why the prefix is asserted
+    rather than an exact two-element list. A later ``lock`` entry is the scoring
+    unit's own locked read, which happens after the transition is durable and is
+    therefore not part of this ordering.
     """
 
     world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
@@ -681,7 +691,10 @@ def test_the_clock_is_read_only_after_the_row_lock_is_acquired(db, engine):
     with _trace_ordering(engine) as order:
         result = timeout(db, world, _recording_clock(order, BASE))
 
-    assert order[:2] == ["lock", "clock"]
+    assert "clock" in order
+    first_clock = order.index("clock")
+    assert first_clock >= 1
+    assert set(order[:first_clock]) == {"lock"}
     assert order.count("clock") == 1
     assert result.transitioned is True
     assert stored_completed_at(db, world.attempt.id) == BASE
@@ -695,7 +708,11 @@ def test_a_future_deadline_also_reads_the_clock_after_the_lock(db, engine):
     with _trace_ordering(engine) as order:
         result = timeout(db, world, _recording_clock(order, BASE))
 
-    assert order == ["lock", "clock"]
+    assert "clock" in order
+    first_clock = order.index("clock")
+    assert first_clock >= 1
+    assert set(order[:first_clock]) == {"lock"}
+    assert order.count("clock") == 1
     assert result.transitioned is False
     assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
 
@@ -1478,7 +1495,181 @@ def test_the_service_leaves_no_open_transaction_on_a_scoring_failure(
 
 
 # ---------------------------------------------------------------------------
-# 9. Privacy
+# 9. Coordination with an open recording pause (Issue #313)
+# ---------------------------------------------------------------------------
+
+
+def record_outage(db, attempt_id, source, *, started_at=BASE, ended_at=None):
+    """Write the start event, and the recovery event when an end is given.
+
+    The event log is the only interruption authority, so a test drives the pause
+    through the same rows the service reads rather than through a flag.
+    """
+
+    metadata = {"source": source}
+    db.add(
+        AttemptEvent(
+            attempt_id=attempt_id,
+            event_type=(
+                AttemptEventType.CAMERA_STOPPED
+                if source == "webcam"
+                else AttemptEventType.SCREEN_SHARE_STOPPED
+            ),
+            occurred_at=started_at,
+            event_metadata=metadata,
+        )
+    )
+    if ended_at is not None:
+        db.add(
+            AttemptEvent(
+                attempt_id=attempt_id,
+                event_type=AttemptEventType.RECORDING_GAP,
+                occurred_at=ended_at,
+                duration_seconds=int((ended_at - started_at).total_seconds()),
+                event_metadata=metadata,
+            )
+        )
+    db.flush()
+
+
+def recording_row(db, attempt_id, source, *, status=RecordingStatus.RECORDING):
+    """The per-source metadata row a recording source needs to exist.
+
+    ``report_source_recovered`` transitions this row, so a recovery cannot be
+    reported for a source that was never initialized.
+    """
+
+    db.add(
+        RecordingMetadata(
+            attempt_id=attempt_id,
+            source=source,
+            status=status,
+            started_at=BASE,
+        )
+    )
+    db.flush()
+
+
+@pytest.mark.parametrize("source", ["webcam", "screen"])
+def test_an_open_recording_pause_does_not_time_out(db, clock, source):
+    """FR-23: the timer is paused, so an expired deadline is not yet reached.
+
+    The deadline has passed on the wall clock, but the recording pause has not
+    been credited to it yet. Timing the attempt out here would end it against a
+    deadline the PRD says is stopped.
+    """
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(db, world.attempt.id, source, started_at=BASE - timedelta(minutes=2))
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
+
+
+def test_an_open_recording_pause_writes_no_score(db, clock, monkeypatch):
+    """A paused attempt is not scored, because it has not ended."""
+
+    calls = []
+
+    def spy(*args, **kwargs):
+        calls.append((args, kwargs))
+        return None
+
+    monkeypatch.setattr(service, "calculate_official_score", spy)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(db, world.attempt.id, "webcam", started_at=BASE - timedelta(minutes=2))
+
+    timeout(db, world, clock)
+
+    assert calls == []
+
+
+def test_an_open_internet_outage_does_not_hold_the_timeout_back(db, clock):
+    """Issue #313: connectivity is not a pause, so the deadline still governs."""
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    db.add(
+        AttemptEvent(
+            attempt_id=world.attempt.id,
+            event_type=AttemptEventType.NETWORK_DISCONNECTED,
+            occurred_at=BASE - timedelta(minutes=2),
+            event_metadata={"source": "internet"},
+        )
+    )
+    db.flush()
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_a_recovered_recording_pause_times_out_against_the_extended_deadline(
+    db, clock, monkeypatch
+):
+    """After recovery the deadline is credited, and the ordinary rule resumes.
+
+    The attempt's base deadline is its server start plus the 25-minute exam
+    duration. A 90-second recording pause just before that deadline must move it
+    out by exactly 90 seconds, so the attempt is still running at the original
+    deadline and ends at the extended one. The recording service reads time
+    through its own ``_utc_now``, so that is patched to this test's clock.
+    """
+
+    from app.services import recording_interruption as interruption
+
+    monkeypatch.setattr(interruption, "_utc_now", clock)
+
+    base_deadline = BASE + timedelta(minutes=25)
+    world = seed_world(db, started_at=BASE, deadline_at=base_deadline)
+    recording_row(db, world.attempt.id, "webcam", status=RecordingStatus.INTERRUPTED)
+
+    clock.advance(25 * 60 - 90)
+    record_outage(db, world.attempt.id, "webcam", started_at=clock())
+    clock.advance(90)
+
+    recovered = report_source_recovered(
+        db, world.attempt.id, InterruptionSource.WEBCAM
+    )
+    assert recovered.deadline_extended_by == 90
+    assert stored_deadline(db, world.attempt.id) == base_deadline + timedelta(seconds=90)
+
+    at_original_deadline = timeout(db, world, clock)
+    assert at_original_deadline.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+    clock.advance(90)
+    at_extended_deadline = timeout(db, world, clock)
+    assert at_extended_deadline.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_a_paused_attempt_reads_no_clock(db, engine):
+    """A paused attempt decides from persisted state alone.
+
+    The clock is read on exactly one path: an ``In Progress`` attempt with a
+    deadline and no open recording pause. A pause refuses before that comparison,
+    so a paused run consumes no clock reading at all -- it cannot measure an
+    ending it is not allowed to make.
+    """
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(db, world.attempt.id, "webcam", started_at=BASE - timedelta(minutes=2))
+
+    with _trace_ordering(engine) as order:
+        result = timeout(db, world, _recording_clock(order, BASE))
+
+    assert "clock" not in order
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+
+# ---------------------------------------------------------------------------
+# 10. Privacy
 # ---------------------------------------------------------------------------
 
 

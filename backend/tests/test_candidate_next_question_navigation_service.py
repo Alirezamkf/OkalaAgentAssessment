@@ -997,9 +997,9 @@ def test_an_expired_invitation_cannot_navigate(db, clock):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source", ["internet", "webcam", "screen"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_each_individual_interruption_blocks_navigation(db, clock, source):
-    """FR-23: while any required signal is down, the candidate cannot advance."""
+    """FR-23: while a recording source is down, the candidate cannot advance."""
 
     world = seed_world(db, position=1, question_count=3)
     add_outage(db, world.attempt, source, started_at=BASE)
@@ -1010,12 +1010,23 @@ def test_each_individual_interruption_blocks_navigation(db, clock, source):
     assert persisted_position(db, world.attempt.id) == 1
 
 
-def test_overlapping_interruptions_block_navigation(db, clock):
-    """Two simultaneous outages are still one refusal, not a partial advance."""
+def test_an_open_internet_outage_does_not_block_navigation(db, clock):
+    """Issue #313: connectivity is not a timer pause, so it does not block."""
 
     world = seed_world(db, position=1, question_count=3)
     add_outage(db, world.attempt, "internet", started_at=BASE)
+
+    result = navigate(db, world, clock=clock)
+
+    assert result.position == 2
+
+
+def test_overlapping_recording_interruptions_block_navigation(db, clock):
+    """Two simultaneous recording outages are still one refusal."""
+
+    world = seed_world(db, position=1, question_count=3)
     add_outage(db, world.attempt, "webcam", started_at=BASE)
+    add_outage(db, world.attempt, "screen", started_at=BASE)
 
     with pytest.raises(NavigationNotPermittedError):
         navigate(db, world, clock=clock)
@@ -1023,16 +1034,16 @@ def test_overlapping_interruptions_block_navigation(db, clock):
     assert persisted_position(db, world.attempt.id) == 1
 
 
-def test_navigation_resumes_after_every_source_recovers(db, clock):
-    """Once all signals are healthy again, the same attempt can advance."""
+def test_navigation_resumes_after_every_recording_source_recovers(db, clock):
+    """Once all recording sources are healthy again, the attempt can advance."""
 
     world = seed_world(db, position=1, question_count=3)
-    add_outage(db, world.attempt, "internet", started_at=BASE)
     add_outage(db, world.attempt, "webcam", started_at=BASE)
+    add_outage(db, world.attempt, "screen", started_at=BASE)
 
     clock.advance(10)
-    close_outage(db, world.attempt, "internet", ended_at=clock())
     close_outage(db, world.attempt, "webcam", ended_at=clock())
+    close_outage(db, world.attempt, "screen", ended_at=clock())
 
     result = navigate(db, world, clock=clock)
 
@@ -1040,11 +1051,11 @@ def test_navigation_resumes_after_every_source_recovers(db, clock):
 
 
 def test_one_recovered_source_does_not_unblock_another(db, clock):
-    """Recovery is per signal: closing the camera gap leaves the network down."""
+    """Recovery is per source: closing the camera gap leaves the screen down."""
 
     world = seed_world(db, position=1, question_count=3)
-    add_outage(db, world.attempt, "internet", started_at=BASE)
     add_outage(db, world.attempt, "webcam", started_at=BASE)
+    add_outage(db, world.attempt, "screen", started_at=BASE)
 
     clock.advance(10)
     close_outage(db, world.attempt, "webcam", ended_at=clock())
@@ -1059,7 +1070,7 @@ def test_a_blocked_navigation_does_not_consume_the_interruption_budget(db, clock
     """A refused navigation writes no event, so it cannot extend the outage."""
 
     world = seed_world(db, position=1, question_count=3)
-    add_outage(db, world.attempt, "internet", started_at=BASE)
+    add_outage(db, world.attempt, "webcam", started_at=BASE)
     before = len(event_rows(db, world.attempt.id))
 
     with pytest.raises(NavigationNotPermittedError):

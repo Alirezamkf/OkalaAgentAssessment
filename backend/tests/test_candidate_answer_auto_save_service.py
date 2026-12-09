@@ -787,9 +787,9 @@ def test_the_status_gate_admits_a_running_attempt(db):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source", ["webcam", "screen", "internet"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_an_open_interruption_rejects_writes(db, clock, source):
-    """FR-23: while a required signal is down, new answers are not accepted.
+    """FR-23: while a recording source is down, new answers are not accepted.
 
     The attempt stays ``In Progress`` here, which is why a status check alone
     would not catch this.
@@ -806,7 +806,7 @@ def test_an_open_interruption_rejects_writes(db, clock, source):
     assert world.attempt.status is AttemptStatus.IN_PROGRESS
 
 
-@pytest.mark.parametrize("source", ["webcam", "screen", "internet"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_an_open_interruption_rejects_a_clear(db, clock, source):
     world = seed_world(db)
     original = world.option(0, 1)
@@ -819,6 +819,39 @@ def test_an_open_interruption_rejects_a_clear(db, clock, source):
         save(db, clock, clear_answer())
 
     assert stored_answers(db)[0].selected_option_id == original.id
+
+
+def test_an_open_internet_outage_does_not_reject_a_write(db, clock):
+    """Issue #313: connectivity is not a timer pause, so it does not block a write.
+
+    A request that reached the backend proves the client is connected again, so a
+    still-open historical ``NetworkDisconnected`` event must not refuse the write.
+    """
+
+    world = seed_world(db)
+    add_outage(db, world.attempt, "internet", started_at=BASE)
+    clock.advance(5)
+
+    response = save(db, clock, select_option(world.option(0, 2)))
+
+    rows = stored_answers(db)
+    assert len(rows) == 1
+    assert rows[0].selected_option_id == world.option(0, 2).id
+    assert response.selected_option_id == world.option(0, 2).id
+
+
+def test_an_open_internet_outage_does_not_reject_a_clear(db, clock):
+    """A connectivity event does not block clearing an answer either."""
+
+    world = seed_world(db)
+    save(db, clock, select_option(world.option(0, 1)))
+
+    add_outage(db, world.attempt, "internet", started_at=BASE)
+    clock.advance(5)
+
+    save(db, clock, clear_answer())
+
+    assert stored_answers(db)[0].selected_option_id is None
 
 
 def test_a_saved_answer_survives_an_interruption_and_recovery(db, clock):
@@ -860,7 +893,7 @@ def test_an_attempt_accepts_answers_again_after_recovery(db, clock):
 
 
 def test_one_recovered_source_still_blocks_while_another_is_open(db, clock):
-    """Recovery is per signal: every required signal must be back."""
+    """Recovery is per source: every recording source must be back."""
 
     world = seed_world(db)
     add_outage(db, world.attempt, "webcam", started_at=BASE)

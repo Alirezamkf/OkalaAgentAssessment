@@ -1,4 +1,5 @@
-"""Issue #137: assessment attempt timeout service (FR-23, FR-24, FR-25).
+"""Issue #137 / Issue #313: assessment attempt timeout service (FR-07, FR-17,
+FR-22, FR-25).
 
 Scope
 -----
@@ -15,24 +16,58 @@ instant and, through the scoring service, ``official_score`` and ``max_score``.
 
 Authority
 ---------
-* FR-23 (page 8): the attempt clock is the server's. The timeout instant is
-  generated here from the server clock and is never accepted from a caller, so a
-  client cannot move its own deadline or backdate its own ending.
-* FR-24 (page 8): when the attempt's time runs out, the attempt ends as
-  ``Timed Out``. The persisted deadline is the authority for "time ran out", not a
-  value derived at processing time.
+* FR-07 (page 7): «با رسیدن مهلت سرور، پاسخ جدید پذیرفته نمی شود و تلاش Timed Out
+  می شود.» At the server deadline no new answer is accepted and the attempt
+  becomes ``Timed Out``.
+* FR-17 (page 8): «زمان باقی مانده از مهلت سرور است. تایمر محلی فقط نمایش است و
+  مرجع ثبت نهایی نیست.» Remaining time is derived from the server deadline; the
+  client timer is display-only. The timeout instant is therefore generated here
+  from the server clock and is never accepted from a caller.
+* FR-22 (page 8): «رسیدن مهلت سرور هم تلاش را می بندد. بعد از وضعیت پایانی، تغییر
+  پاسخ ممکن نیست.» Reaching the server deadline closes the attempt, and answer
+  changes are unavailable after a terminal state.
 * FR-25 (page 9): after a terminal status other than ``Cancelled`` the attempt is
   scored. ``Timed Out`` is one of those terminal statuses, which is why scoring
   follows the transition here rather than being left to another caller.
+* Section 5.3 (page 5): the individual server deadline is the authority for the
+  end of an attempt after it starts, and re-entry does not reset remaining time.
 * Section 6.2 (pages 5-6): ``In Progress`` -> ``Timed Out`` is the only route this
   service may take. ``Not Started``, ``Submitted``, ``Interrupted``, and
   ``Cancelled`` are different endings and are refused.
-* Section 5.3 (page 5): ``Timed Out`` is terminal, so an answer can no longer be
-  changed once this service has run.
 * NFR-04 (page 12): a server-confirmed answer survives. This service reads answers
   only through the scoring service and writes none of them.
 * NFR-08 (page 13): logs carry no question text, no answer, no key, no score, and
   no invitation token.
+
+Coordination with a recording pause (Issue #313)
+-----------------------------------------------
+FR-23 (page 8) pauses the assessment timer while a webcam or screen-sharing
+interruption is open, and the deadline is extended by the recording pause once the
+sources recover. A paused attempt must therefore not be timed out against a
+deadline that has not yet been credited.
+
+This service therefore refuses to time out an attempt whose recording sources are
+currently unavailable, reporting it as not reached. The transition to
+``Interrupted`` for an attempt-wide recording budget that has been exceeded belongs
+to the interruption service's synchronous reports and to the expired-recording
+processor (Issue #141) for the background sweep, not here. Once recording recovers
+and the deadline has been extended, ordinary timeout processing resumes against the
+corrected deadline. This is a read-only coordination check: it adds no column, no
+status, and no second authority for the clock.
+
+Caller status (as of Issue #313)
+--------------------------------
+This service has **no production caller yet**. It is invoked only by its own test
+suite; no API route, background worker, or scheduler calls it, and
+``test_the_result_is_not_exposed_through_any_api_module`` asserts that no route
+imports it. The expired-attempt sweep that would call it is not part of this
+repository yet.
+
+That is deliberate and is not a defect introduced here: the service was delivered
+complete and tested, and wiring it is a separate concern. The consequence is that
+the recording-pause coordination above is correct but currently dormant, and an
+attempt whose deadline passes is not timed out by anything in this codebase. Issue
+#313 does not add a caller.
 
 The expiration condition
 ------------------------
@@ -51,10 +86,10 @@ predate the state it describes. With the clock read after the lock, the single
 instant that decides expiration is the same instant written to ``completed_at``,
 and it is never older than the locked row it is compared against.
 
-The clock is read on exactly one path: an ``In Progress`` attempt with a deadline,
-which is the only path that compares it. A refusal and the idempotent repeat both
-decide from persisted state alone, so they read no clock at all -- a repeat cannot
-move an ending it never measures.
+The clock is read on exactly one path: an ``In Progress`` attempt with a deadline
+and no open recording pause, which is the only path that compares it. A refusal,
+the idempotent repeat, and a paused attempt all decide from persisted state alone,
+so they read no clock at all -- a repeat cannot move an ending it never measures.
 
 A future deadline is not an error. It is the ordinary case for an attempt that is
 still running, so the attempt is left exactly as it was: no status change, no
@@ -165,6 +200,7 @@ from app.services.official_score_calculation import (
     OfficialScoreCalculationError,
     calculate_official_score,
 )
+from app.services.recording_interruption import get_interruption_state
 
 __all__ = [
     "AttemptNotFoundError",
@@ -344,6 +380,16 @@ def _apply_timeout_transition(
             raise InconsistentTimeoutStateError(
                 f"Assessment attempt {attempt.id} is In Progress without a deadline"
             )
+
+        # FR-23 (page 8): a webcam or screen outage pauses the assessment timer, and
+        # the deadline is credited once the sources recover. Timing out a paused
+        # attempt would end it against a deadline that has not been extended yet, so
+        # a paused attempt is reported as not reached and left untouched. The
+        # over-budget recording case is Issue #141's transition to Interrupted, not
+        # this service's.
+        if get_interruption_state(db, attempt.id).recording_paused:
+            db.rollback()
+            return False, None
 
         # The clock is read here -- after the lock, after the locked row is loaded,
         # and immediately before the comparison it decides. One reading serves both

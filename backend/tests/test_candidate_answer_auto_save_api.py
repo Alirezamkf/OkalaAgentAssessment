@@ -796,13 +796,13 @@ def test_a_position_past_the_end_of_the_order_is_refused(client, db):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source", ["internet", "webcam", "screen"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_an_active_interruption_refuses_a_save(client, db, source):
-    """FR-23: while a required signal is down, new answers are not accepted.
+    """FR-23: while a recording source is down, new answers are not accepted.
 
     Issue #140 keeps the attempt ``In Progress`` while the outage is within the
     120-second budget, so this refusal cannot come from the status gate. It is
-    the second gate, and it must hold for every required signal.
+    the second gate, and it must hold for every recording source.
     """
 
     world = seed_world(db)
@@ -815,7 +815,7 @@ def test_an_active_interruption_refuses_a_save(client, db, source):
     assert stored_answers(db) == []
 
 
-@pytest.mark.parametrize("source", ["internet", "webcam", "screen"])
+@pytest.mark.parametrize("source", ["webcam", "screen"])
 def test_an_active_interruption_refuses_a_clear(client, db, source):
     """A clear is a write, so the same gate applies to it."""
 
@@ -830,6 +830,33 @@ def test_an_active_interruption_refuses_a_clear(client, db, source):
     assert response.json()["detail"] == NOT_WRITABLE_DETAIL
     # The answer saved before the outage is untouched.
     assert stored_answers(db)[0].selected_option_id == option.id
+
+
+def test_an_open_internet_outage_does_not_refuse_a_save(client, db):
+    """Issue #313: a request that reached the API proves the client reconnected."""
+
+    world = seed_world(db)
+    add_outage(db, world.attempt, "internet")
+    option = world.option_at(1, 0)
+
+    response = post_save(client, world.token, selection(option))
+
+    assert response.status_code == 200
+    assert stored_answers(db)[0].selected_option_id == option.id
+
+
+def test_an_open_internet_outage_does_not_refuse_a_clear(client, db):
+    """Connectivity telemetry does not block clearing an answer either."""
+
+    world = seed_world(db)
+    option = world.option_at(1, 0)
+    assert post_save(client, world.token, selection(option)).status_code == 200
+
+    add_outage(db, world.attempt, "internet")
+    response = post_save(client, world.token, clear_payload())
+
+    assert response.status_code == 200
+    assert stored_answers(db)[0].selected_option_id is None
 
 
 def test_a_saved_answer_survives_an_interruption_and_recovery(client, db):
@@ -863,15 +890,32 @@ def test_a_save_is_accepted_again_after_recovery(client, db):
 
 
 def test_one_recovered_source_still_blocks_while_another_is_open(client, db):
+    """Recovery is per source: the screen outage still blocks the write."""
+
     world = seed_world(db)
     add_outage(db, world.attempt, "webcam")
-    add_outage(db, world.attempt, "internet", started_at=BASE + timedelta(seconds=5))
+    add_outage(db, world.attempt, "screen", started_at=BASE + timedelta(seconds=5))
     close_outage(db, world.attempt, "webcam", ended_at=NOW - timedelta(seconds=10))
 
     response = post_save(client, world.token, selection(world.option_at(1, 0)))
 
     assert response.status_code == 409
     assert stored_answers(db) == []
+
+
+def test_an_open_internet_outage_does_not_block_after_the_camera_recovers(client, db):
+    """Issue #313: a still-open NetworkDisconnected event is not a pause."""
+
+    world = seed_world(db)
+    add_outage(db, world.attempt, "webcam")
+    add_outage(db, world.attempt, "internet", started_at=BASE + timedelta(seconds=5))
+    close_outage(db, world.attempt, "webcam", ended_at=NOW - timedelta(seconds=10))
+
+    option = world.option_at(1, 0)
+    response = post_save(client, world.token, selection(option))
+
+    assert response.status_code == 200
+    assert stored_answers(db)[0].selected_option_id == option.id
 
 
 def test_an_over_budget_interruption_is_refused(client, db):

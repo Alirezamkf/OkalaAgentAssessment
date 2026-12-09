@@ -17,6 +17,8 @@ which is built from the real ORM metadata.
 """
 
 import os
+import subprocess
+import sys
 
 # Must precede every ``app.*`` import.
 os.environ["DATABASE_URL"] = (
@@ -37,6 +39,7 @@ from sqlalchemy.sql.sqltypes import BigInteger  # noqa: E402
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
 from app.models.attempt_event import AttemptEvent, AttemptEventType  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
+from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
 from app.services import recording_interruption as service  # noqa: E402
 from app.services.recording_interruption import (  # noqa: E402
@@ -138,6 +141,11 @@ def engine():
     metadata_column.server_default = None
     try:
         with eng.begin() as connection:
+            # ``exams`` is created because the deadline is anchored on Section
+            # 5.3's definition of the initial deadline: the server start plus the
+            # exam duration. The service reads that duration to recover the base
+            # deadline, so the table has to exist here.
+            _table_from(Exam, drop_foreign_keys=True).create(connection)
             _table_from(AssessmentAttempt, drop_foreign_keys=True).create(connection)
             _table_from(CandidateAnswer, drop_foreign_keys=True).create(connection)
             # ``recording_metadata`` and ``attempt_events`` keep every constraint,
@@ -189,6 +197,27 @@ def clock(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def seed_exam(db, *, duration_minutes=25):
+    """The exam an attempt belongs to.
+
+    Section 5.3 (page 5) defines the initial deadline as the server start plus the
+    exam duration, so the attempt's exam row is part of the deadline's authority.
+    ``duration_minutes`` is constrained to 20..25 by ``ck_exams_duration_minutes_range``.
+    """
+
+    exam = Exam(
+        name=f"exam-{duration_minutes}",
+        status=ExamStatus.PUBLISHED,
+        duration_minutes=duration_minutes,
+        available_from=BASE - timedelta(hours=1),
+        available_until=BASE + timedelta(hours=6),
+        created_by_hr_user_id=1,
+    )
+    db.add(exam)
+    db.flush()
+    return exam
+
+
 def seed_attempt(
     db,
     *,
@@ -198,16 +227,27 @@ def seed_attempt(
     with_screen=True,
     webcam_status=RecordingStatus.RECORDING,
     screen_status=RecordingStatus.RECORDING,
+    exam=None,
 ):
-    """One attempt with its recording rows, ready to accrue interruptions."""
+    """One attempt with its recording rows, ready to accrue interruptions.
+
+    The default deadline is ``started_at + 25 minutes``, which is exactly what
+    Section 5.3 derives for the seeded exam, so the base deadline the service
+    recovers and the deadline the fixture wrote are the same instant.
+    """
+
+    if exam is None:
+        exam = seed_exam(db)
 
     attempt = AssessmentAttempt(
-        exam_id=1,
+        exam_id=exam.id,
         candidate_id=1,
         exam_invitation_id=1,
         status=status,
         started_at=BASE,
-        deadline_at=deadline_at if deadline_at is not None else BASE + timedelta(minutes=30),
+        deadline_at=deadline_at
+        if deadline_at is not None
+        else BASE + timedelta(minutes=exam.duration_minutes),
         current_question_position=1,
     )
     db.add(attempt)
@@ -345,11 +385,11 @@ def test_disjoint_intervals_add_up():
 
 
 def test_open_interval_is_closed_at_now():
-    """A still-open outage accrues up to the current instant."""
+    """A still-open recording outage accrues up to the current instant."""
 
     intervals = (
         OutageInterval(
-            source=InterruptionSource.INTERNET,
+            source=InterruptionSource.WEBCAM,
             started_at=BASE,
             ended_at=None,
         ),
@@ -359,7 +399,7 @@ def test_open_interval_is_closed_at_now():
 
 
 def test_touching_intervals_merge():
-    """An interval starting exactly at the previous end merges, not doubles."""
+    """A recording interval starting exactly at the previous end merges."""
 
     intervals = (
         OutageInterval(
@@ -368,13 +408,48 @@ def test_touching_intervals_merge():
             ended_at=BASE + timedelta(seconds=30),
         ),
         OutageInterval(
-            source=InterruptionSource.INTERNET,
+            source=InterruptionSource.SCREEN,
             started_at=BASE + timedelta(seconds=30),
             ended_at=BASE + timedelta(seconds=60),
         ),
     )
 
     assert cumulative_union_seconds(intervals, BASE + timedelta(seconds=500)) == 60
+
+
+def test_internet_intervals_are_excluded_from_the_union():
+    """Connectivity telemetry never enters the recording budget."""
+
+    intervals = (
+        OutageInterval(
+            source=InterruptionSource.INTERNET,
+            started_at=BASE,
+            ended_at=BASE + timedelta(seconds=900),
+        ),
+        OutageInterval(
+            source=InterruptionSource.WEBCAM,
+            started_at=BASE,
+            ended_at=BASE + timedelta(seconds=30),
+        ),
+    )
+
+    # Only the 30-second webcam outage counts; the 900-second Internet outage does
+    # not, even though it overlaps and is far longer.
+    assert cumulative_union_seconds(intervals, BASE + timedelta(seconds=1000)) == 30
+
+
+def test_internet_only_union_is_zero():
+    """An attempt with only connectivity outages has spent none of its budget."""
+
+    intervals = (
+        OutageInterval(
+            source=InterruptionSource.INTERNET,
+            started_at=BASE,
+            ended_at=BASE + timedelta(seconds=500),
+        ),
+    )
+
+    assert cumulative_union_seconds(intervals, BASE + timedelta(seconds=600)) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -627,11 +702,12 @@ def test_a_gap_between_incidents_keeps_them_separate(db, clock):
 
 
 def test_overlap_and_touch_in_one_attempt_are_distinguished(db, clock):
-    """An overlapping pair followed by a touching incident extends correctly.
+    """An overlapping pair followed by a touching recording hand-off extends once.
 
-    Webcam and screen overlap for 50 seconds (one incident, extended by 50). Then
-    internet goes down at the exact instant the last of them recovers, for 20
-    seconds (a second incident, extended by 20). Total 70, not 50 + 70.
+    Webcam and screen overlap for 50 seconds (one continuous pause). Then screen
+    goes down at the exact instant the last of them recovers, for 20 seconds. There
+    is no unpaused instant between them, so the pause is continuous: the deadline
+    is extended by 70 seconds in total, and the budget also sees one 70-second span.
     """
 
     attempt = seed_attempt(db)
@@ -644,13 +720,16 @@ def test_overlap_and_touch_in_one_attempt_are_distinguished(db, clock):
     report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
     first = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
 
-    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
     clock.advance(20)
-    second = report_source_recovered(db, attempt.id, InterruptionSource.INTERNET)
+    second = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
 
+    # The first recovery pays the 50-second overlapping pause; the second pays only
+    # the 20 seconds that were not already credited, so nothing is paid twice.
     assert first.deadline_extended_by == 50
     assert second.deadline_extended_by == 20
     assert (attempt.deadline_at - original_deadline).total_seconds() == 70
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 70
 
 
 def test_a_zero_length_incident_extends_by_nothing(db, clock):
@@ -756,16 +835,17 @@ def test_accumulated_shortages_cross_the_threshold(db, clock):
 
     attempt = seed_attempt(db)
 
-    for _ in range(3):
+    for seconds in (40, 40, 39):
         report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
-        clock.advance(40)
+        clock.advance(seconds)
         report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
         clock.advance(1)
 
-    assert get_interruption_state(db, attempt.id).cumulative_seconds == 120
+    # 40 + 40 + 39 = 119 seconds spent, one second of budget left.
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 119
 
     report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
-    clock.advance(1)
+    clock.advance(2)
     result = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
 
     assert result.state.cumulative_seconds == 121
@@ -933,7 +1013,7 @@ def test_saved_answers_are_never_touched(db, clock):
     )
 
     report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
-    clock.advance(200)
+    clock.advance(60)
     report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
 
     db.refresh(answer)
@@ -944,6 +1024,55 @@ def test_saved_answers_are_never_touched(db, clock):
         answer.exam_question_id,
     )
     assert after == before
+
+
+def test_saved_answers_are_never_touched_after_the_budget_is_exceeded(db, clock):
+    """FR-23: an over-budget interruption leaves a saved answer byte-identical.
+
+    The companion test above stays inside the budget. This one crosses it, so the
+    attempt transitions to ``Interrupted`` and the service has performed its
+    terminal transition. The saved answer must still be byte-identical, because
+    the service never reads and never writes the answers table.
+    """
+
+    attempt = seed_attempt(db)
+    answer = CandidateAnswer(
+        attempt_id=attempt.id,
+        exam_question_id=1,
+        selected_option_id=2,
+    )
+    db.add(answer)
+    db.flush()
+
+    before = (
+        answer.id,
+        answer.selected_option_id,
+        answer.attempt_id,
+        answer.exam_question_id,
+    )
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    # 121 seconds exceeds the cumulative budget, so the attempt is terminal.
+    assert result.state.cumulative_seconds == 121
+    assert result.state.over_budget is True
+    assert result.outcome is InterruptionOutcome.BUDGET_EXHAUSTED
+    assert attempt.status is AttemptStatus.INTERRUPTED
+
+    db.refresh(answer)
+    after = (
+        answer.id,
+        answer.selected_option_id,
+        answer.attempt_id,
+        answer.exam_question_id,
+    )
+    assert after == before
+
+    # No answer row was created or deleted by the terminal transition.
+    rows = db.execute(select(CandidateAnswer)).scalars().all()
+    assert len(rows) == 1
 
 
 def test_no_answer_row_is_created_or_deleted(db, clock):
@@ -1162,3 +1291,471 @@ def test_an_interrupted_attempt_can_still_be_inspected(db, clock):
 
     assert state.attempt_status is AttemptStatus.INTERRUPTED
     assert state.cumulative_seconds == 150
+
+
+# ---------------------------------------------------------------------------
+# Issue #313: Internet is connectivity telemetry, not a timer pause
+# ---------------------------------------------------------------------------
+
+
+def test_an_internet_only_outage_consumes_no_budget_and_extends_nothing(db, clock):
+    """A connectivity outage is recorded but never pauses or extends the timer."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    clock.advance(2000)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.INTERNET)
+
+    assert result.deadline_extended_by == 0
+    assert attempt.deadline_at == original_deadline
+    assert result.state.cumulative_seconds == 0
+    assert result.state.remaining_seconds == INTERRUPTION_BUDGET_SECONDS
+    assert result.state.over_budget is False
+    assert result.state.attempt_status is AttemptStatus.IN_PROGRESS
+    assert result.state.open_sources == ()
+    assert result.state.open_connectivity_sources == ()
+    # The events are still recorded: Section 8 (page 11) requires them.
+    assert [row.event_type for row in events_for(db, attempt.id)] == [
+        AttemptEventType.NETWORK_DISCONNECTED,
+        AttemptEventType.NETWORK_RESTORED,
+    ]
+
+
+def test_an_internet_outage_longer_than_the_budget_never_interrupts(db, clock):
+    """Connectivity time cannot push an attempt over the recording budget."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    clock.advance(5000)
+
+    state = get_interruption_state(db, attempt.id)
+
+    assert state.cumulative_seconds == 0
+    assert state.over_budget is False
+    assert state.attempt_status is AttemptStatus.IN_PROGRESS
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_an_open_internet_outage_does_not_report_a_recording_pause(db, clock):
+    """An open connectivity outage is not a pause and does not block a write."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    clock.advance(30)
+
+    state = get_interruption_state(db, attempt.id)
+
+    assert state.recording_paused is False
+    assert state.open_sources == ()
+    assert state.open_connectivity_sources == (InterruptionSource.INTERNET,)
+
+
+def test_an_open_internet_outage_does_not_hold_back_the_deadline_extension(db, clock):
+    """A recording pause is credited even while a connectivity event is open."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(45)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.deadline_extended_by == 45
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=45)
+    # The Internet outage is still open, and still not a recording pause.
+    assert result.state.recording_paused is False
+    assert result.state.open_connectivity_sources == (InterruptionSource.INTERNET,)
+
+
+def test_internet_loss_overlapping_recording_loss_counts_only_the_recording(db, clock):
+    """Overlapping connectivity time is not added to the recording union."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(10)
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    clock.advance(50)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    state = get_interruption_state(db, attempt.id)
+
+    # Webcam 0-60 counts; Internet 10-60 adds nothing on top of it.
+    assert state.cumulative_seconds == 60
+
+
+# ---------------------------------------------------------------------------
+# Issue #313: one attempt-wide cumulative budget across sources and incidents
+# ---------------------------------------------------------------------------
+
+
+def test_webcam_and_screen_share_one_attempt_wide_budget(db, clock):
+    """The budget is not per source: both sources draw from the same 120."""
+
+    attempt = seed_attempt(db)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(70)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(70)
+    report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    state = get_interruption_state(db, attempt.id)
+
+    assert state.cumulative_seconds == 140
+    assert state.over_budget is True
+    assert attempt.status is AttemptStatus.INTERRUPTED
+
+
+def test_a_later_interruption_gets_no_fresh_allowance(db, clock):
+    """A second incident continues from the remaining budget."""
+
+    attempt = seed_attempt(db)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(100)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(20)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert result.state.cumulative_seconds == 120
+    assert result.state.over_budget is False
+    assert result.state.remaining_seconds == 0
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_recovery_just_before_the_boundary_is_within_budget(db, clock):
+    """119 seconds of cumulative pause is still In Progress."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(119)
+
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.state.cumulative_seconds == 119
+    assert result.state.over_budget is False
+    assert result.state.remaining_seconds == 1
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_recovery_just_after_the_boundary_interrupts(db, clock):
+    """121 seconds of cumulative pause is Interrupted."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.state.cumulative_seconds == 121
+    assert result.state.over_budget is True
+    assert attempt.status is AttemptStatus.INTERRUPTED
+
+
+def test_cross_source_touching_intervals_count_once_for_the_budget(db, clock):
+    """A webcam-to-screen hand-off with no gap is one continuous pause."""
+
+    attempt = seed_attempt(db)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(70)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    # Screen drops at the exact instant the webcam recovers.
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(30)
+    report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 100
+
+
+
+def test_120_seconds_cumulative_across_separate_incidents_is_allowed(db, clock):
+    """Two separate incidents totalling exactly 120 stay In Progress.
+
+    Neither incident alone is close to the budget. Only the attempt-wide union
+    reaches it, which is what makes this a cumulative test rather than a
+    per-incident one.
+    """
+
+    attempt = seed_attempt(db)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(60)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(30)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(60)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert result.state.cumulative_seconds == 120
+    assert result.state.over_budget is False
+    assert result.state.remaining_seconds == 0
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_121_seconds_cumulative_across_separate_incidents_interrupts(db, clock):
+    """Two separate incidents totalling 121 interrupt the attempt.
+
+    The second incident is one second past the shared allowance. This is the
+    test that distinguishes a cumulative budget from a per-incident one:
+    under per-incident semantics both incidents would be tolerated.
+    """
+
+    attempt = seed_attempt(db)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(60)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(30)
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(61)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert result.state.cumulative_seconds == 121
+    assert result.state.over_budget is True
+    assert attempt.status is AttemptStatus.INTERRUPTED
+
+# ---------------------------------------------------------------------------
+# Issue #313: deadline extension uses the pause union exactly once
+# ---------------------------------------------------------------------------
+
+
+def test_a_hand_off_with_no_healthy_instant_extends_by_the_whole_pause(db, clock):
+    """Webcam recovers as screen drops: one continuous pause, paid once."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(40)
+    # Screen drops at the same instant the webcam recovers, so there is no
+    # unpaused instant between the two outages.
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    first = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(25)
+    result = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    # The webcam recovery leaves screen down, so the pause is not over and nothing
+    # is paid yet. When screen recovers, the whole continuous 65-second pause
+    # (40 + 25, touching) is credited in one go.
+    assert first.deadline_extended_by == 0
+    assert result.deadline_extended_by == 65
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=65)
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 65
+
+
+def test_a_hand_off_with_a_healthy_instant_does_not_double_extend(db, clock):
+    """Webcam recovers, screen drops a moment later: still paid once in total."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(40)
+    first = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(5)  # a genuinely healthy instant
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(25)
+    second = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert first.deadline_extended_by == 40
+    assert second.deadline_extended_by == 25
+    # 40 + 25, not 40 + 65: the webcam interval is never paid twice.
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=65)
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 65
+
+
+def test_repeated_recovery_after_a_hand_off_does_not_extend_again(db, clock):
+    """A repeated recovery report leaves the extended deadline untouched."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(40)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(25)
+    report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+    deadline_after = attempt.deadline_at
+
+    clock.advance(100)
+    repeat = report_source_recovered(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert repeat.outcome is InterruptionOutcome.ALREADY_RECOVERED
+    assert repeat.deadline_extended_by == 0
+    assert attempt.deadline_at == deadline_after
+    assert deadline_after == original_deadline + timedelta(seconds=65)
+
+
+def test_the_deadline_equals_base_plus_the_pause_after_many_incidents(db, clock):
+    """The deadline is the base deadline plus the whole pause, exactly once."""
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    # Three incidents with healthy gaps, alternating sources.
+    for source, seconds in (
+        (InterruptionSource.WEBCAM, 30),
+        (InterruptionSource.SCREEN, 45),
+        (InterruptionSource.WEBCAM, 20),
+    ):
+        report_source_unavailable(db, attempt.id, source)
+        clock.advance(seconds)
+        report_source_recovered(db, attempt.id, source)
+        clock.advance(7)
+
+    assert (attempt.deadline_at - original_deadline).total_seconds() == 95
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 95
+
+
+# ---------------------------------------------------------------------------
+# Issue #313: late recovery after budget exhaustion
+# ---------------------------------------------------------------------------
+
+
+def test_a_recovery_after_the_budget_is_exhausted_cannot_resume_the_attempt(db, clock):
+    """A late recovery report cannot reopen a terminal attempt or extend it.
+
+    The crossing is caused by elapsed time, so no event observed it: the loss
+    report evaluated the budget while the union was still within it. This report
+    is therefore the first observer, and it applies the terminal transition while
+    resuming and extending nothing.
+    """
+
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    # The budget is exceeded while the source is still down: the state read reports
+    # it, and the late recovery report is what applies the terminal transition.
+    assert get_interruption_state(db, attempt.id).over_budget is True
+
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.outcome is InterruptionOutcome.BUDGET_EXHAUSTED
+    assert result.deadline_extended_by == 0
+    assert attempt.status is AttemptStatus.INTERRUPTED
+    # No deadline extension for time after the attempt became terminal.
+    assert attempt.deadline_at == original_deadline
+    # The recording row is left Interrupted: recording is incomplete.
+    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.INTERRUPTED
+
+
+def test_a_late_recovery_does_not_write_a_gap_event(db, clock):
+    """The refused late recovery persists no recovery event at all."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(200)
+    get_interruption_state(db, attempt.id)  # the state read observes over-budget
+
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.outcome is InterruptionOutcome.BUDGET_EXHAUSTED
+    assert gaps_for(db, attempt.id) == []
+    assert len(events_for(db, attempt.id)) == 1
+    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.INTERRUPTED
+
+
+def test_the_terminal_transition_has_exactly_one_writer(db, clock):
+    """Every crossing goes through ``_apply_budget``, and nothing else writes it.
+
+    A crossing by elapsed time is observed by the next report; a crossing by a
+    new loss is observed by that loss. Both reach the same predicate, so there is
+    one writer of ``Interrupted`` and no competing path.
+    """
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+
+    clock.advance(121)
+    # A crossing by elapsed time, observed by the recovery report.
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    assert attempt.status is AttemptStatus.INTERRUPTED
+
+    # Once terminal, every further report is refused by the lock.
+    with pytest.raises(AttemptNotInProgressError):
+        report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+
+
+# ---------------------------------------------------------------------------
+# Issue #313: answers are preserved across all of the above
+# ---------------------------------------------------------------------------
+
+
+def test_answers_survive_an_internet_only_outage(db, clock):
+    """A connectivity outage leaves saved answers byte-identical."""
+
+    attempt = seed_attempt(db)
+    db.add(
+        CandidateAnswer(
+            attempt_id=attempt.id,
+            exam_question_id=1,
+            selected_option_id=2,
+        )
+    )
+    db.flush()
+    before = db.execute(
+        select(CandidateAnswer).where(CandidateAnswer.attempt_id == attempt.id)
+    ).scalar_one()
+
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    clock.advance(500)
+    report_source_recovered(db, attempt.id, InterruptionSource.INTERNET)
+
+    after = db.execute(
+        select(CandidateAnswer).where(CandidateAnswer.attempt_id == attempt.id)
+    ).scalar_one()
+
+    assert after.id == before.id
+    assert after.selected_option_id == before.selected_option_id
+    assert after.exam_question_id == before.exam_question_id
+
+
+def test_importing_service_does_not_require_database_url():
+    """Importing the service must not pull in the schemas package.
+
+    ``app.schemas`` initialises ``app.core.config`` at import time, which raises
+    when ``DATABASE_URL`` is unset. This service only needs the ORM models, so
+    importing it must stay independent of application configuration. The check
+    runs in a fresh interpreter with ``DATABASE_URL`` removed, because this test
+    module sets it before its own ``app.*`` imports.
+    """
+
+    probe = (
+        "import os, sys\n"
+        "os.environ.pop('DATABASE_URL', None)\n"
+        "import app.services.recording_interruption\n"
+        "assert 'app.schemas' not in sys.modules, sorted(\n"
+        "    m for m in sys.modules if m.startswith('app.schemas')\n"
+        ")\n"
+        "assert 'app.core.config' not in sys.modules\n"
+        "print('ok')\n"
+    )
+
+    backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ)
+    env.pop("DATABASE_URL", None)
+
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=backend_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
