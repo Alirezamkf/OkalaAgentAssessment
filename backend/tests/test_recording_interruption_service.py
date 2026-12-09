@@ -51,6 +51,7 @@ from app.services.recording_interruption import (  # noqa: E402
     InterruptionSource,
     OutageInterval,
     SourceNotInitializedError,
+    _apply_budget,
     cumulative_union_seconds,
     exceeds_budget,
     get_interruption_state,
@@ -863,6 +864,136 @@ def test_cancelled_is_never_used_for_the_budget(db, clock):
     assert attempt.status is AttemptStatus.INTERRUPTED
     assert attempt.status is not AttemptStatus.CANCELLED
 
+
+# ---------------------------------------------------------------------------
+# The terminal timestamp (FR-26, Section 6.2)
+# ---------------------------------------------------------------------------
+
+
+def test_crossing_the_budget_stamps_the_terminal_completion_instant(db, clock):
+    """FR-26: a terminal ending carries a server-recorded end timestamp.
+
+    Section 6.2 makes ``Interrupted`` terminal, so the transition must record when
+    the attempt ended. The instant is the server reading the budget decision was
+    made with, not a client value and not a second clock read.
+    """
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert attempt.status is AttemptStatus.INTERRUPTED
+    assert attempt.completed_at is not None
+    assert attempt.completed_at == clock.now
+    # The stamp is the decision instant: the attempt ended at the moment the union
+    # was measured at 121 seconds, not at the outage's start.
+    assert attempt.completed_at == BASE + timedelta(seconds=121)
+
+
+def test_the_completion_instant_is_utc_aware(db, clock):
+    """The stamp is a server UTC instant, so it is comparable and unambiguous."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert attempt.completed_at.tzinfo is not None
+    assert attempt.completed_at.utcoffset() == timedelta(0)
+
+
+def test_an_attempt_inside_the_budget_has_no_completion_instant(db, clock):
+    """Only the terminal transition stamps it; a running attempt stays NULL."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(INTERRUPTION_BUDGET_SECONDS)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert attempt.status is AttemptStatus.IN_PROGRESS
+    assert attempt.completed_at is None
+
+
+def test_a_repeated_report_does_not_move_the_completion_instant(db, clock):
+    """A late report after the ending cannot rewrite when the attempt ended."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    recorded_at = attempt.completed_at
+
+    clock.advance(600)
+    with pytest.raises(AttemptNotInProgressError):
+        report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    with pytest.raises(AttemptNotInProgressError):
+        report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+
+    assert attempt.completed_at == recorded_at
+
+
+def test_an_already_interrupted_attempt_keeps_its_recorded_instant(db, clock):
+    """``_apply_budget`` never re-stamps a row that already ended.
+
+    The helper is called directly here because that is the only way to reach it
+    with a terminal row: the public reports refuse a non-running attempt before
+    the budget is evaluated.
+    """
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    recorded_at = attempt.completed_at
+
+    intervals = load_outage_intervals(db, attempt.id)
+    clock.advance(300)
+
+    assert _apply_budget(attempt, intervals, clock.now) is False
+    assert attempt.status is AttemptStatus.INTERRUPTED
+    assert attempt.completed_at == recorded_at
+
+
+def test_a_terminal_attempt_without_an_instant_is_not_backfilled(db, clock):
+    """A NULL ending is left alone rather than invented.
+
+    Stamping a fresh instant here would fabricate a time the record never held,
+    which is exactly what the timeout service refuses to do for the same reason.
+    The event is seeded directly because the public reports refuse a terminal
+    attempt before the budget is ever evaluated.
+    """
+
+    attempt = seed_attempt(db, status=AttemptStatus.INTERRUPTED)
+    db.add(
+        AttemptEvent(
+            attempt_id=attempt.id,
+            event_type=AttemptEventType.CAMERA_STOPPED,
+            occurred_at=BASE,
+            event_metadata={"source": InterruptionSource.WEBCAM.value},
+        )
+    )
+    db.flush()
+    clock.advance(121)
+
+    intervals = load_outage_intervals(db, attempt.id)
+
+    assert _apply_budget(attempt, intervals, clock.now) is False
+    assert attempt.status is AttemptStatus.INTERRUPTED
+    assert attempt.completed_at is None
+
+
+def test_apply_budget_reports_whether_it_transitioned(db, clock):
+    """The return value distinguishes the transition from the idempotent repeat."""
+
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(121)
+    intervals = load_outage_intervals(db, attempt.id)
+
+    assert _apply_budget(attempt, intervals, clock.now) is True
+    assert _apply_budget(attempt, intervals, clock.now) is False
 
 # ---------------------------------------------------------------------------
 # Idempotency and repeated reports

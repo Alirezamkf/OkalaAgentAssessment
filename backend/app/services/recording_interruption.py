@@ -10,10 +10,10 @@ attempt ``In Progress`` while that union is within budget, transitions it to
 server-controlled deadline by the union of the recording pauses.
 
 It does not capture media, run the assessment timer, expose an endpoint, detect an
-expired budget in the background, deliver notifications, assemble or transcode
-media segments, or transition an attempt for any reason other than the budget.
-The final expired-interruption batch belongs to Issue #141 and is deliberately
-absent here.
+expired budget on a schedule, deliver notifications, assemble or transcode media
+segments, or transition an attempt for any reason other than the budget. The
+expired-interruption batch belongs to Issue #141 and is deliberately absent here;
+scheduling that batch belongs to Issue #139.
 
 Authority
 ---------
@@ -631,16 +631,50 @@ def _apply_budget(
     attempt: AssessmentAttempt,
     intervals: tuple[OutageInterval, ...],
     now: datetime,
-) -> None:
+) -> bool:
     """Transition the attempt to ``Interrupted`` once the union exceeds budget.
 
     Only the budget decides this. A detected or recovered source interruption
     never changes the attempt status on its own, and ``Cancelled`` is never used
     for this rule.
+
+    The terminal transition also stamps the attempt's existing ``completed_at``
+    column with ``now``. FR-26 (page 9) requires server-side start and end
+    timestamps, and Section 6.2 (page 6) makes ``Interrupted`` a terminal status,
+    so an ``Interrupted`` attempt with no end instant would be an ending with no
+    recorded time. ``now`` is the same server instant the budget decision was
+    made with, so the decision and the stamp are one reading rather than two, and
+    nothing here reads a client-supplied time.
+
+    This is the only writer of both the status and that instant, which is what
+    lets the synchronous reports (Issue #140 / #313) and the expired-interruption
+    batch (Issue #141) share one ending: neither adds a timestamp writer of its
+    own.
+
+    The stamp happens on the transition itself and nowhere else. An attempt that
+    is already ``Interrupted`` is left exactly as it is, so a retry -- a repeated
+    batch, a late report, or a concurrent duplicate -- cannot move an ending that
+    has already been recorded. A terminal row whose ``completed_at`` is ``NULL``
+    is not repaired here either: inventing an instant for it would fabricate a
+    time the record never held.
+
+    Returns:
+        Whether this call performed the ``In Progress`` -> ``Interrupted``
+        transition.
     """
 
-    if exceeds_budget(cumulative_union_seconds(intervals, now)):
-        attempt.status = AttemptStatus.INTERRUPTED
+    if not exceeds_budget(cumulative_union_seconds(intervals, now)):
+        return False
+
+    # Only a running attempt may be ended. ``Interrupted`` is the idempotent
+    # repeat and every other status is a different ending this rule must not
+    # overwrite.
+    if attempt.status is not AttemptStatus.IN_PROGRESS:
+        return False
+
+    attempt.status = AttemptStatus.INTERRUPTED
+    attempt.completed_at = now
+    return True
 
 
 def report_source_unavailable(
@@ -732,8 +766,9 @@ def report_source_recovered(
     caused purely by elapsed time has no event of its own: the loss report
     evaluated the budget while the union was still within it, so this report is
     the first observer. It is the same ``_apply_budget`` predicate, not a second
-    authority. Issue #141 owns the background sweep that catches a crossing with
-    no request at all.
+    authority, and it stamps the terminal ``completed_at`` instant the same way.
+    Issue #141 owns the bounded batch that catches a crossing with no request at
+    all.
 
     A second report for a signal that is already up is a no-op: no event, no
     transition, no extension.
@@ -766,7 +801,7 @@ def report_source_recovered(
     # union was still small, so nothing observed the crossing until this report
     # arrived. This is not a second transition authority -- it is the same
     # ``_apply_budget`` predicate, evaluated at the one moment a caller can
-    # observe the crossing. Issue #141 owns the *background* sweep that catches a
+    # observe the crossing. Issue #141 owns the bounded *batch* that catches a
     # crossing with no request at all; it does not own this synchronous report.
     if exceeds_budget(cumulative_union_seconds(intervals, now)):
         _apply_budget(attempt, intervals, now)
