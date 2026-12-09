@@ -66,7 +66,9 @@ stop accepting them.
 
 The service consequently asks Issue #140's read-only
 :func:`~app.services.recording_interruption.get_interruption_state` after locking
-the attempt, and refuses while any source is still open. It creates no pause
+the attempt, and refuses while either recording source is still open. An unmatched
+NetworkDisconnected event does not block a request that has reached the backend
+after reconnection. It creates no pause
 flag, no timer, and no second interruption authority: the event log stays the one
 source of truth, and recovery needs no new state either, because a closed
 interval simply stops being reported as open.
@@ -282,8 +284,8 @@ def _assert_answer_writable(db: Session, attempt: AssessmentAttempt) -> None:
     Two independent gates, because neither subsumes the other:
 
     * the status must be ``In Progress``, which refuses every terminal state;
-    * no required signal may currently be down, which refuses the in-budget
-      interruption window that leaves the status ``In Progress``.
+    * neither webcam nor screen sharing may currently be down, which refuses the
+      recording-pause window that leaves the status ``In Progress``.
 
     The interruption read is Issue #140's own read-only state function, so this
     service never re-derives the budget or the event pairing.
@@ -296,7 +298,7 @@ def _assert_answer_writable(db: Session, attempt: AssessmentAttempt) -> None:
         )
 
     state = get_interruption_state(db, attempt.id)
-    if state.open_sources:
+    if state.open_recording_sources:
         raise AnswerNotWritableError(
             f"Assessment attempt {attempt.id} is paused by an active interruption"
         )
@@ -439,8 +441,7 @@ def save_candidate_answer(
 
     Raises:
         AnswerNotWritableError: The invitation does not resolve to an
-            ``In Progress`` attempt, or the attempt is paused by an open
-            interruption.
+            ``In Progress`` attempt, or a webcam/screen recording pause is active.
         InvalidCurrentPositionError: The attempt has no persisted current
             question position.
         CurrentQuestionUnavailableError: The attempt's order has no question at
