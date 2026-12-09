@@ -1669,6 +1669,395 @@ def test_a_paused_attempt_reads_no_clock(db, engine):
 
 
 # ---------------------------------------------------------------------------
+# 9a. The cumulative recording budget as a second refusal (Issue #137 / #141)
+# ---------------------------------------------------------------------------
+#
+# The pause check above covers a source that is still down. These tests cover the
+# case it does not: every source has recovered, so the attempt is not paused, while
+# the attempt-wide union has already passed the 120-second budget. Such an attempt
+# has ended by the recording rule and must not be ended as Timed Out instead.
+#
+# ``get_interruption_state`` reads time through the interruption module's own
+# ``_utc_now``, not this service's injected clock, so that clock is patched to the
+# test clock in every test here. Without it the union would be measured against real
+# time and the assertions would be meaningless.
+
+
+def _patch_interruption_clock(monkeypatch, clock):
+    """Point the interruption service's own clock at this test's clock."""
+
+    from app.services import recording_interruption as interruption
+
+    monkeypatch.setattr(interruption, "_utc_now", clock)
+
+
+def test_a_recovered_interruption_over_budget_is_not_timed_out(db, clock, monkeypatch):
+    """121 seconds of recovered recording outage is over budget, so no timeout.
+
+    The attempt is not paused: the outage has an end event. The budget is what
+    refuses it, which is the case the pause check alone cannot catch.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is False
+    assert result.timed_out_at is None
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
+
+
+def test_an_over_budget_refusal_does_not_score(db, clock, monkeypatch):
+    """Nothing is written, so nothing is scored either."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    answer(db, world, 0, option_index=0)
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.scoring_applied is False
+    assert stored_scores(db, world.attempt.id) == (None, None)
+
+
+def test_an_over_budget_refusal_preserves_the_answers(db, clock, monkeypatch):
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    answer(db, world, 0, option_index=0)
+    before = answer_snapshot(db, world.attempt.id)
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    timeout(db, world, clock)
+
+    assert answer_snapshot(db, world.attempt.id) == before
+
+
+def test_an_over_budget_refusal_never_writes_interrupted(db, clock, monkeypatch):
+    """#137 owns only In Progress -> Timed Out; Interrupted belongs elsewhere."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    timeout(db, world, clock)
+
+    assert stored_status(db, world.attempt.id) is not AttemptStatus.INTERRUPTED
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+
+def test_webcam_and_screen_share_one_cumulative_budget(db, clock, monkeypatch):
+    """Two sources of 61 seconds each exceed the shared 120, not two windows.
+
+    Neither source is over budget on its own. The attempt is over budget only
+    because the two intervals are summed into one union, which is the approved rule.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=10),
+        ended_at=BASE - timedelta(minutes=10) + timedelta(seconds=61),
+    )
+    record_outage(
+        db,
+        world.attempt.id,
+        "screen",
+        started_at=BASE - timedelta(minutes=8),
+        ended_at=BASE - timedelta(minutes=8) + timedelta(seconds=61),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+
+def test_overlapping_intervals_count_once_and_stay_within_budget(
+    db, clock, monkeypatch
+):
+    """Two simultaneous 90-second outages are a 90-second union, not 180.
+
+    Overlapping intervals are merged, so this attempt is inside the budget and the
+    ordinary timeout rule applies.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    start = BASE - timedelta(minutes=10)
+    for source in ("webcam", "screen"):
+        record_outage(
+            db,
+            world.attempt.id,
+            source,
+            started_at=start,
+            ended_at=start + timedelta(seconds=90),
+        )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_touching_intervals_count_once_and_stay_within_budget(db, clock, monkeypatch):
+    """A 60-second outage followed immediately by another is a 120-second union.
+
+    Touching spans merge rather than accumulating, so the union lands exactly on the
+    budget and the attempt is still allowed to time out.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    first_start = BASE - timedelta(minutes=10)
+    boundary = first_start + timedelta(seconds=60)
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=first_start,
+        ended_at=boundary,
+    )
+    record_outage(
+        db,
+        world.attempt.id,
+        "screen",
+        started_at=boundary,
+        ended_at=boundary + timedelta(seconds=60),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_exactly_at_the_budget_does_not_block_the_timeout(db, clock, monkeypatch):
+    """Exactly 120 seconds is allowed; the boundary is strictly greater.
+
+    The budget guard must not fire here. This is the test that pins the boundary, so
+    a ``>=`` regression cannot pass unnoticed.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=120),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+    assert stored_completed_at(db, world.attempt.id) == clock.now
+
+
+def test_one_second_past_the_budget_blocks_the_timeout(db, clock, monkeypatch):
+    """121 seconds is the first second that is over budget."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+
+@pytest.mark.parametrize("source", ["webcam", "screen"])
+def test_an_active_recording_pause_is_still_refused(db, clock, monkeypatch, source):
+    """The pre-existing refusal must survive the added condition."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(db, world.attempt.id, source, started_at=BASE - timedelta(seconds=30))
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
+
+
+def test_an_internet_only_outage_does_not_consume_the_budget(db, clock, monkeypatch):
+    """Internet is connectivity telemetry: it never pauses and never spends budget.
+
+    A long Internet outage must neither suppress the timeout nor count toward the
+    recording union, so the attempt times out normally.
+    """
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    db.add(
+        AttemptEvent(
+            attempt_id=world.attempt.id,
+            event_type=AttemptEventType.NETWORK_DISCONNECTED,
+            occurred_at=BASE - timedelta(minutes=20),
+            event_metadata={"source": "internet"},
+        )
+    )
+    db.commit()
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_a_recovered_internet_outage_does_not_consume_the_budget(
+    db, clock, monkeypatch
+):
+    """A closed Internet interval is excluded from the union as well."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    start = BASE - timedelta(minutes=20)
+    db.add(
+        AttemptEvent(
+            attempt_id=world.attempt.id,
+            event_type=AttemptEventType.NETWORK_DISCONNECTED,
+            occurred_at=start,
+            event_metadata={"source": "internet"},
+        )
+    )
+    db.add(
+        AttemptEvent(
+            attempt_id=world.attempt.id,
+            event_type=AttemptEventType.NETWORK_RESTORED,
+            occurred_at=start + timedelta(seconds=600),
+            duration_seconds=600,
+            event_metadata={"source": "internet"},
+        )
+    )
+    db.commit()
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_an_ordinary_expired_attempt_still_times_out_and_scores(db, clock, monkeypatch):
+    """No interruption history at all: the guard must not over-block."""
+
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    answer(db, world, 0, option_index=0)
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert result.scoring_applied is True
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+    assert stored_completed_at(db, world.attempt.id) == clock.now
+    assert stored_scores(db, world.attempt.id) == (Decimal("10.00"), Decimal("30.00"))
+
+
+def test_the_interruption_state_is_read_once_per_run(db, clock, monkeypatch):
+    """One reading decides both conditions, so they cannot disagree."""
+
+    calls = []
+    from app.services import assessment_attempt_timeout as timeout_module
+
+    original = timeout_module.get_interruption_state
+
+    def counted(session, attempt_id):
+        calls.append(attempt_id)
+        return original(session, attempt_id)
+
+    monkeypatch.setattr(timeout_module, "get_interruption_state", counted)
+    _patch_interruption_clock(monkeypatch, clock)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    timeout(db, world, clock)
+
+    assert calls == [world.attempt.id]
+
+
+def test_an_over_budget_refusal_reads_no_clock(db, engine, monkeypatch):
+    """The refusal decides from persisted state, like the pause refusal.
+
+    The clock is read on exactly one path: an In Progress attempt with a deadline
+    and no recording refusal. An over-budget attempt refuses before that comparison,
+    so it consumes no clock reading and cannot measure an ending it may not make.
+    """
+
+    from app.services import recording_interruption as interruption
+
+    monkeypatch.setattr(interruption, "_utc_now", lambda: BASE)
+
+    world = seed_world(db, deadline_at=BASE - timedelta(minutes=1))
+    record_outage(
+        db,
+        world.attempt.id,
+        "webcam",
+        started_at=BASE - timedelta(minutes=5),
+        ended_at=BASE - timedelta(minutes=5) + timedelta(seconds=121),
+    )
+
+    with _trace_ordering(engine) as order:
+        result = timeout(db, world, _recording_clock(order, BASE))
+
+    assert "clock" not in order
+    assert result.transitioned is False
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+
+
+# ---------------------------------------------------------------------------
 # 10. Privacy
 # ---------------------------------------------------------------------------
 

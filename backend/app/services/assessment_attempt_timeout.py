@@ -47,13 +47,32 @@ sources recover. A paused attempt must therefore not be timed out against a
 deadline that has not yet been credited.
 
 This service therefore refuses to time out an attempt whose recording sources are
-currently unavailable, reporting it as not reached. The transition to
+currently unavailable, reporting it as not reached.
+
+There is a second refusal, and it is not implied by the first. The approved rule is
+one cumulative 120-second budget across the whole attempt, shared by webcam and
+screen sharing, with overlapping and touching intervals counted once and Internet
+outages excluded. Once every source has recovered, the attempt is no longer paused
+while that cumulative union may already have passed 120 seconds. An attempt in that
+state has already ended by the recording rule, so ending it as ``Timed Out`` would
+substitute the wrong ending. This service therefore refuses that case too, reading
+the interruption service's own ``over_budget`` flag rather than recomputing the
+union or holding a budget constant of its own.
+
+Both refusals are read-only: they roll back and write nothing. The transition to
 ``Interrupted`` for an attempt-wide recording budget that has been exceeded belongs
 to the interruption service's synchronous reports and to the expired-recording
-processor (Issue #141) for the background sweep, not here. Once recording recovers
-and the deadline has been extended, ordinary timeout processing resumes against the
-corrected deadline. This is a read-only coordination check: it adds no column, no
-status, and no second authority for the clock.
+processor (Issue #141) for the bounded batch, not here. Once recording recovers
+inside the budget and the deadline has been extended, ordinary timeout processing
+resumes against the corrected deadline. This is a read-only coordination check: it
+adds no column, no status, and no second authority for the clock.
+
+The over-budget-and-recovered state is not reachable through the current public
+API: every path that writes an interruption event re-evaluates the budget, and a
+late recovery past the budget is answered ``BUDGET_EXHAUSTED`` without returning the
+attempt to running. The refusal here is therefore defense in depth against a state
+that would otherwise be silently converted into the wrong ending, not a fix for a
+live reachable defect.
 
 Caller status (as of Issue #313)
 --------------------------------
@@ -384,10 +403,23 @@ def _apply_timeout_transition(
         # FR-23 (page 8): a webcam or screen outage pauses the assessment timer, and
         # the deadline is credited once the sources recover. Timing out a paused
         # attempt would end it against a deadline that has not been extended yet, so
-        # a paused attempt is reported as not reached and left untouched. The
-        # over-budget recording case is Issue #141's transition to Interrupted, not
-        # this service's.
-        if get_interruption_state(db, attempt.id).recording_paused:
+        # a paused attempt is reported as not reached and left untouched.
+        #
+        # The cumulative budget is the second refusal, and it is not implied by the
+        # first. Once every source has recovered, ``recording_paused`` is false while
+        # the attempt-wide union may already have passed 120 seconds. Such an attempt
+        # has ended by the recording rule, so it must not be ended as Timed Out
+        # instead. The state is read once and both conditions are decided from that
+        # one reading, and ``over_budget`` is the interruption service's own
+        # predicate: this service neither recomputes the union nor holds a budget
+        # constant, and it applies no per-source window.
+        #
+        # Both refusals are read-only. Nothing is written, so this service still
+        # transitions only In Progress -> Timed Out and never writes Interrupted. The
+        # Interrupted transition for an over-budget attempt remains the interruption
+        # service's synchronous reports and Issue #141's batch.
+        interruption_state = get_interruption_state(db, attempt.id)
+        if interruption_state.recording_paused or interruption_state.over_budget:
             db.rollback()
             return False, None
 
