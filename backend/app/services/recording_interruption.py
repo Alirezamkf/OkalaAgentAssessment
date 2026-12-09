@@ -467,6 +467,20 @@ def report_source_unavailable(
     attempt = _lock_running_attempt(db, attempt_id)
     intervals = load_outage_intervals(db, attempt_id)
 
+    recording_already_paused = any(
+        interval.open and interval.source.is_recording_source
+        for interval in intervals
+    )
+    if source.is_recording_source and not recording_already_paused:
+        prior_extension = _recording_pause_union_ending_at(intervals, now)
+        if prior_extension and attempt.deadline_at is not None:
+            # The previous recording pause ended at this exact instant. This new
+            # source outage makes the overall pause continuous, so defer payment
+            # until the continuous union is fully recovered.
+            attempt.deadline_at = _as_utc(attempt.deadline_at) - timedelta(
+                seconds=prior_extension
+            )
+
     already_open = any(
         interval.open and interval.source is source for interval in intervals
     )
@@ -493,7 +507,6 @@ def report_source_unavailable(
     db.flush()
 
     intervals = load_outage_intervals(db, attempt_id)
-    _apply_budget(attempt, intervals, now)
     db.flush()
 
     return InterruptionResult(
@@ -508,6 +521,11 @@ def report_source_recovered(
     attempt_id: int,
     source: InterruptionSource,
 ) -> InterruptionResult:
+    """Record recovery, enforcing the source-specific server recovery window.
+
+    A late recording recovery is recorded for audit, but does not restore the
+    metadata status, extend the deadline, or make the attempt resumable. Internet
+    recovery only closes its connectivity interval and never affects the timer.
     """Record that a required signal is available again.
 
     Writes the approved recovery event with the measured gap in the typed
@@ -545,6 +563,7 @@ def report_source_recovered(
         )
 
     gap_seconds = _span_seconds(open_interval.started_at, now)
+    expired = source.is_recording_source and recovery_window_expired(gap_seconds)
 
     if source.is_recording_source:
         row = _recording_row(db, attempt_id, source)
@@ -563,102 +582,74 @@ def report_source_recovered(
     )
     db.flush()
 
-    if source.is_recording_source:
+    if expired:
+        # Keep RecordingMetadata.Interrupted as evidence of incomplete recording.
+        attempt.status = AttemptStatus.INTERRUPTED
+    elif source.is_recording_source:
         _recording_row(db, attempt_id, source).transition_to(RecordingStatus.RECORDING)
 
     intervals = load_outage_intervals(db, attempt_id)
     extended_by = 0
 
-    if not any(interval.open for interval in intervals):
-        extended_by = _incident_union_seconds(intervals, open_interval.started_at)
+    if not expired and source.is_recording_source and not any(
+        interval.open and interval.source.is_recording_source
+        for interval in intervals
+    ):
+        extended_by = _recording_pause_union_for_anchor(
+            intervals, open_interval.started_at
+        )
         if extended_by and attempt.deadline_at is not None:
             attempt.deadline_at = _as_utc(attempt.deadline_at) + timedelta(
                 seconds=extended_by
             )
 
-    _apply_budget(attempt, intervals, now)
     db.flush()
 
     return InterruptionResult(
-        outcome=InterruptionOutcome.RECOVERED,
+        outcome=(
+            InterruptionOutcome.INTERRUPTED
+            if expired
+            else InterruptionOutcome.RECOVERED
+        ),
         state=_state_from(attempt, intervals, now),
         deadline_extended_by=extended_by,
     )
 
 
-def _incident_union_seconds(
+def _recording_pause_union_for_anchor(
     intervals: tuple[OutageInterval, ...],
     incident_anchor: datetime,
 ) -> int:
-    """The union duration of the incident that starts at ``incident_anchor``.
+    """Return the touching/overlapping recording-pause component containing anchor."""
 
-    ``incident_anchor`` is the start instant of the interval that just recovered,
-    so it identifies the incident rather than merely falling inside one.
-
-    Incident boundary semantics
-    ---------------------------
-    Two intervals belong to the same incident when they **strictly overlap**:
-    ``start < other_end and end > other_start``. Touching intervals, where one
-    ends at exactly the instant the next begins, are therefore two incidents, not
-    one. That is the correct boundary for a deadline extension because no instant
-    of time is covered twice at a touch: the candidate was paused for the first
-    interval, then paused again for the second, and each pause owes its own
-    extension. Merging them would pay the first interval's seconds twice, which is
-    exactly the double-counting this function must not do.
-
-    The budget uses the opposite boundary on purpose. ``cumulative_union_seconds``
-    merges touching spans, because the budget measures wall time during which at
-    least one signal was down, and a hand-off from one outage to the next is
-    continuous downtime. The two boundaries answer different questions and must
-    not be unified.
-
-    Why the incident is grown from a seed rather than looked up in a global merge
-    ----------------------------------------------------------------------------
-    Merging the whole attempt first and then locating the anchor cannot work: a
-    touching pair has already collapsed into one merged span by the time the
-    lookup happens, so the anchor resolves to both incidents at once. The incident
-    is therefore grown outward from the seed interval, admitting only intervals
-    that strictly overlap what has been collected so far. The fixed point of that
-    expansion is the maximal strictly-overlapping chain containing the seed.
-    """
-
-    anchor = _as_utc(incident_anchor)
     closed = [
         (_as_utc(interval.started_at), _as_utc(interval.ended_at))
         for interval in intervals
-        if interval.ended_at is not None
+        if interval.source.is_recording_source and interval.ended_at is not None
     ]
+    for start, end in _merge_spans(closed):
+        anchor = _as_utc(incident_anchor)
+        if start <= anchor <= end:
+            return _span_seconds(start, end)
+    return 0
 
-    # The seed is every interval that starts at the anchor. More than one can:
-    # two sources can go down at the same instant, and those intervals overlap, so
-    # they are one incident and all of them belong in it.
-    seeds = [(start, end) for start, end in closed if start == anchor]
-    if not seeds:
-        # Defensive fallback for an anchor that is not an exact start instant.
-        # Containment is ambiguous across a touch, so it is only used when no
-        # interval starts at the anchor at all.
-        seeds = [(start, end) for start, end in closed if start <= anchor <= end]
-    if not seeds:
-        return 0
 
-    start = min(seed_start for seed_start, _ in seeds)
-    end = max(seed_end for _, seed_end in seeds)
+def _recording_pause_union_ending_at(
+    intervals: tuple[OutageInterval, ...],
+    instant: datetime,
+) -> int:
+    """Return the closed recording-pause union ending at this instant."""
 
-    # Grow to the fixed point of strict overlap. Each pass can admit an interval
-    # that extends the span, which can in turn admit another, so this repeats
-    # until nothing changes.
-    changed = True
-    while changed:
-        changed = False
-        for other_start, other_end in closed:
-            if other_start < end and other_end > start:
-                new_start = min(start, other_start)
-                new_end = max(end, other_end)
-                if (new_start, new_end) != (start, end):
-                    start, end = new_start, new_end
-                    changed = True
-
-    return _span_seconds(start, end)
+    closed = [
+        (_as_utc(interval.started_at), _as_utc(interval.ended_at))
+        for interval in intervals
+        if interval.source.is_recording_source and interval.ended_at is not None
+    ]
+    instant = _as_utc(instant)
+    for start, end in _merge_spans(closed):
+        if end == instant:
+            return _span_seconds(start, end)
+    return 0
 
 
 def get_interruption_state(
