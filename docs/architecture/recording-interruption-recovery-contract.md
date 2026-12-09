@@ -213,8 +213,7 @@ deadline once recording recovers.
 The transition to `Interrupted` for an attempt-wide recording budget that has been
 exceeded is owned by this service's synchronous reports, through one predicate
 (`_apply_budget`), and by the expired-recording processor (Issue #141) for the
-background sweep that catches a crossing with no request at all. The timeout
-service never performs it.
+crossing that no request observes. The timeout service never performs it.
 
 There is one writer of the status and no competing path. A crossing caused by
 elapsed time has no event of its own, so the loss report evaluated the budget
@@ -228,6 +227,30 @@ Such a report must not return the attempt to `In Progress` or make it resumable.
 Once the status is terminal, `_lock_running_attempt` refuses every further report,
 so the terminal state is preserved and no deadline is extended for time after the
 attempt became terminal.
+
+## 9a. The terminal timestamp (FR-26, Section 6.2)
+
+FR-26 (page 9) requires server-side start and end timestamps, and Section 6.2
+(page 6) makes `Interrupted` a terminal status. `_apply_budget` therefore stamps
+the existing `assessment_attempts.completed_at` column with the same server
+instant the budget decision was made with. No column, table, index, constraint, or
+migration is added, and no client-supplied time is ever used.
+
+The stamp is written on the transition itself and nowhere else:
+
+- only an `In Progress` attempt is transitioned, so `Interrupted` is the
+  idempotent repeat and every other status is a different ending this rule must
+  not overwrite;
+- a retry -- a repeated batch, a late report, or a concurrent duplicate -- cannot
+  move an ending that has already been recorded;
+- a terminal row whose `completed_at` is `NULL` is not backfilled, because
+  inventing an instant would fabricate a time the record never held. That matches
+  the timeout service's refusal for the same shape.
+
+Because `_apply_budget` is the single transition authority, both the synchronous
+reports and the Issue #141 batch get the stamp from one place. Issue #141 adds no
+timestamp writer of its own, and the batch commits the transition before scoring
+is invoked, so scoring can only ever run against a durable ending.
 
 ## 10. Concurrency
 
@@ -255,10 +278,12 @@ Candidate answers are never read and never written. The service touches only
 suite asserts that a saved answer is byte-identical after an interruption that
 crosses the budget, and that no answer row is created or deleted.
 
-## 13. Out of scope (Issue #141 and others)
+## 13. Out of scope (Issue #139 and others)
 
-- Periodic/background detection of an expired budget.
-- The final expired-interruption batch transition.
+- Scheduling, lifecycle integration, and polling configuration for the expired
+  interruption batch. Issue #139 owns those, and the required order is #141 first,
+  then #138. `expired_recording_interruption.py` is a callable bounded batch and
+  starts no loop of its own.
 - Any API endpoint, including the heartbeat endpoint from Issue #247.
 - Frontend recovery UI and candidate notification delivery.
 - Browser recording capture and media-segment assembly.
