@@ -475,9 +475,6 @@ def test_token_hash_collision_is_bounded_and_translated(db, seeded, monkeypatch)
         attempts["count"] += 1
         return "collision-token"
 
-    def failing_savepoint_commit(*args, **kwargs):
-        raise collision_error
-
     monkeypatch.setattr(
         registration, "allocate_unique_invitation_token", colliding_allocator
     )
@@ -485,20 +482,34 @@ def test_token_hash_collision_is_bounded_and_translated(db, seeded, monkeypatch)
         registration, "translate_token_conflict", translate_token_conflict
     )
 
-    # Drive the bounded retry loop with a fake savepoint whose flush always
-    # reports the exact token-hash conflict. No DB rows are touched.
-    class CollidingSavepoint:
-        def commit(self):
-            return None
+    # Drive the bounded retry loop with a fake context-managed savepoint whose
+    # flush always reports the exact token-hash conflict. No DB rows are touched.
+    operation_order = []
 
-        def rollback(self):
-            return None
+    class CollidingSavepoint:
+        def __enter__(self):
+            operation_order.append("savepoint_enter")
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            operation_order.append(
+                "savepoint_rollback" if exc_type is not None else "savepoint_commit"
+            )
+            return False
 
     def colliding_flush():
+        operation_order.append("flush")
         raise collision_error
 
-    monkeypatch.setattr(db, "begin_nested", lambda: CollidingSavepoint())
-    monkeypatch.setattr(db, "add", lambda instance: None)
+    def begin_nested():
+        operation_order.append("begin_nested")
+        return CollidingSavepoint()
+
+    def add_invitation(instance):
+        operation_order.append("add_invitation")
+
+    monkeypatch.setattr(db, "begin_nested", begin_nested)
+    monkeypatch.setattr(db, "add", add_invitation)
     monkeypatch.setattr(db, "flush", colliding_flush)
 
     exam_stub = SimpleNamespace(id=exam_id_value)
@@ -513,6 +524,17 @@ def test_token_hash_collision_is_bounded_and_translated(db, seeded, monkeypatch)
         )
 
     assert attempts["count"] == registration.MAX_TOKEN_PERSIST_ATTEMPTS
+    assert operation_order == [
+        item
+        for _ in range(registration.MAX_TOKEN_PERSIST_ATTEMPTS)
+        for item in (
+            "begin_nested",
+            "savepoint_enter",
+            "add_invitation",
+            "flush",
+            "savepoint_rollback",
+        )
+    ]
     assert "collision-token" not in str(exc.value)
     assert "token_hash" not in str(exc.value)
 

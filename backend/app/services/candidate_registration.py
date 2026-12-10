@@ -151,18 +151,21 @@ def _persist_invitation(
             created_at=datetime.now(timezone.utc),
             expires_at=expires_at,
         )
-        db.add(invitation)
         savepoint = db.begin_nested()
         try:
             # A nested savepoint isolates a single token insert. A collision
             # rolls back only that insert, not the candidate changes made
-            # earlier in the outer savepoint.
-            db.flush()
-            savepoint.commit()
+            # earlier in the outer savepoint. Create it before adding the row:
+            # begin_nested() flushes pre-existing pending state before opening
+            # the savepoint, so the token insert must not yet be pending.
+            with savepoint:
+                db.add(invitation)
+                db.flush()
         except IntegrityError as error:
-            if invitation in db:
-                db.expunge(invitation)
-            savepoint.rollback()
+            # Exiting the savepoint context has already rolled back and removed
+            # the failed pending insert from the Session. Do not expunge or
+            # manually roll back here: either can mask the original failure or
+            # disturb the caller-owned outer transaction before the retry.
             try:
                 # Only the exact token-hash conflict is a retryable collision.
                 translate_token_conflict(error)
