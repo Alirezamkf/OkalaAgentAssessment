@@ -4,7 +4,8 @@ Issue #86 exposes invitation-token validation here. Issue #91 exposes candidate
 identity verification. Issue #98 exposes recording-consent submission. Issue #125
 exposes retrieval of the attempt's persisted current question. Issue #129 exposes
 candidate answer auto-save. Issue #134 exposes the candidate's explicit final
-submission. All token, exam-status, link-window, expiry, and attempt-status rules
+submission. Issue #149 exposes the read-only pre-submission review counts. All
+token, exam-status, link-window, expiry, and attempt-status rules
 stay in the Issue #85 service, all identity matching and lockout rules stay in the
 Issue #88 and Issue #90 services, the one-time consent decision stays in the
 Issue #97 service, the position-based question read stays in the Issue #124
@@ -32,6 +33,9 @@ from app.schemas.candidate_answer_auto_save import (
 from app.schemas.candidate_answer_submission import CandidateAnswerSubmissionResponse
 from app.schemas.candidate_assessment_submission import (
     CandidateAssessmentSubmissionResponse,
+)
+from app.schemas.candidate_pre_submission_review import (
+    CandidatePreSubmissionReviewResponse,
 )
 from app.schemas.candidate_consent import (
     CandidateConsentInputError,
@@ -67,6 +71,10 @@ from app.services.candidate_assessment_submission import (
     InconsistentSubmissionStateError,
     SubmissionNotAllowedError,
     submit_candidate_assessment,
+)
+from app.services.candidate_pre_submission_review import (
+    CandidatePreSubmissionReviewError,
+    get_candidate_pre_submission_review,
 )
 from app.services.candidate_next_question_navigation import (
     CandidateNavigationError,
@@ -419,6 +427,24 @@ def _submission_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Assessment submission could not be completed",
+    )
+
+
+def _pre_submission_review_not_available() -> HTTPException:
+    """Return one generic 409 for every unavailable candidate review."""
+
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Pre-submission review is not available for this invitation",
+    )
+
+
+def _pre_submission_review_failed() -> HTTPException:
+    """Return a fixed 500 without persistence or invitation details."""
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Pre-submission review could not be retrieved",
     )
 
 
@@ -827,6 +853,51 @@ def save_answer(
         response.selected_option_id is None,
     )
     return response
+
+
+@router.post(
+    "/pre-submission-review",
+    response_model=CandidatePreSubmissionReviewResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_pre_submission_review(
+    request: InvitationValidationRequest,
+    db: Session = Depends(get_db),
+) -> CandidatePreSubmissionReviewResponse:
+    """Return the counts for the attempt resolved by the invitation token.
+
+    The strict request envelope accepts only the bearer token. Issue #85 resolves
+    the corresponding invitation and applies invitation, exam, and deadline
+    eligibility. The Issue #148 service then rechecks that the resolved attempt
+    exists and is In Progress before calculating counts from persisted order and
+    answer rows. This route performs no write and does not manage the transaction.
+
+    Every unavailable or invalid attempt maps to the same fixed 409. Persistence
+    failures map to a fixed 500. Neither response nor route logging contains the
+    token, identifiers, answers, scores, question content, or HR-only data.
+    """
+
+    try:
+        validation = validate_invitation_token(db, request.token)
+        if (
+            validation.outcome is not InvitationValidationOutcome.IN_PROGRESS
+            or validation.attempt is None
+        ):
+            raise _pre_submission_review_not_available()
+
+        review = get_candidate_pre_submission_review(db, validation.attempt.id)
+    except HTTPException:
+        raise
+    except CandidatePreSubmissionReviewError:
+        raise _pre_submission_review_not_available() from None
+    except SQLAlchemyError:
+        raise _pre_submission_review_failed() from None
+
+    return CandidatePreSubmissionReviewResponse(
+        total_questions=review.total_questions,
+        answered_questions=review.answered_questions,
+        unanswered_questions=review.unanswered_questions,
+    )
 
 
 @router.post(

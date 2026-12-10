@@ -895,6 +895,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # unanswered count are all decided by the Issue #133 service; the route
         # only adapts the request, commits once, and maps outcomes to HTTP.
         "/api/v1/candidates/submission",
+        # Issue #149: candidate pre-submission review. It accepts only the
+        # invitation token and returns the three counts computed by Issue #148
+        # over the persisted question order and answers. It is read-only and
+        # exposes no identifiers, answer key, correctness, scores, question
+        # content, or HR-only data.
+        "/api/v1/candidates/pre-submission-review",
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
