@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import type { HrExamSection } from '../../types';
+import { StaffHeader } from '../common/StaffHeader';
 
 interface HrExamLayoutProps {
   children: React.ReactNode;
@@ -27,47 +28,14 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
 
   return (
     <div className="hr-exams-layout">
-      {/* Fixed Header */}
-      <header className="hr-exams-layout__header">
-        <div className="hr-exams-layout__brand">
-          <div className="hr-exams-layout__logo">
-            <span className="material-symbols-outlined hr-exams-layout__logo-icon">fact_check</span>
-          </div>
-          <div className="hr-exams-layout__brand-copy">
-            <span className="hr-exams-layout__title">
-              میز کار آزمون اکالا
-            </span>
-            <span className="hr-exams-layout__subtitle">سامانه ارزیابی تخصصی و نظارت</span>
-          </div>
-        </div>
-
-        <div className="hr-exams-layout__actions">
-          <button
-            type="button"
-            onClick={() => navigate('portal-home')}
-            className="hr-exams-layout__home-button"
-          >
-            <span className="material-symbols-outlined hr-exams-layout__home-icon">home</span>
-            <span>بازگشت به خانه</span>
-          </button>
-
-          <div className="hr-exams-layout__profile">
-            <span className="hr-exams-layout__profile-status" />
-            <span className="hr-exams-layout__profile-name">{displayName}</span>
-            <span className="hr-exams-layout__profile-divider">|</span>
-            <span className="hr-exams-layout__profile-role">{displayRole}</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={logoutStaff}
-            className="hr-exams-layout__logout-button"
-            title="خروج"
-          >
-            <span className="material-symbols-outlined hr-exams-layout__logout-icon">logout</span>
-          </button>
-        </div>
-      </header>
+      <StaffHeader
+        title="میز کار آزمون اکالا"
+        subtitle="سامانه ارزیابی تخصصی و نظارت"
+        userName={displayName}
+        userRole={displayRole}
+        profileImage={currentUser?.profileImageReference}
+        onLogout={logoutStaff}
+      />
 
       {/* Mobile Nav Strip */}
       <div className="hr-exams-layout__mobile-nav">
@@ -89,6 +57,14 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => navigate('portal-home')}
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-surface px-3 py-1.5 text-[12px] font-bold text-text-secondary"
+        >
+          <span className="material-symbols-outlined text-[16px]">home</span>
+          <span>بازگشت به خانه</span>
+        </button>
       </div>
 
       {/* Fixed Desktop Right Sidebar */}
@@ -126,6 +102,14 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
         </div>
 
         <div className="hr-exams-layout__sidebar-footer">
+          <button
+            type="button"
+            onClick={() => navigate('portal-home')}
+            className="mb-2 flex w-full items-center gap-2 rounded-xl border border-border-hairline px-3.5 py-2.5 text-[12.5px] font-semibold text-text-secondary transition-colors hover:bg-surface hover:text-text-main"
+          >
+            <span className="material-symbols-outlined text-[18px]">home</span>
+            <span>بازگشت به خانه</span>
+          </button>
           <button
             type="button"
             onClick={() => navigate('candidate')}

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import type { HrAccount } from '../../types';
 import { toFa } from '../../utils/persian';
 import { AvatarImg } from '../common/AvatarImg';
+import { StaffHeader } from '../common/StaffHeader';
 
 export const HrManagementView: React.FC = () => {
   const { currentUser, hrAccounts, navigate, logoutStaff, toggleHrAdmin, createHrAccount, showToast } =
@@ -85,87 +86,63 @@ export const HrManagementView: React.FC = () => {
   const displayName = currentUser
     ? `${currentUser.firstName} ${currentUser.lastName}`
     : 'سارا حسینی';
+  const displayRole =
+    currentUser?.role === 'HRManagement'
+      ? 'مدیر ارشد منابع انسانی'
+      : (currentUser?.roleTitle ?? 'مدیر ارشد منابع انسانی');
 
   return (
     <div className="hr-management">
-      {/* Top Navbar */}
-      <header className="hr-management__header">
-        <div className="hr-management__header-main">
-          <div className="hr-management__brand">
-            <div className="hr-management__logo">
-              <span className="material-symbols-outlined hr-management__logo-icon">manage_accounts</span>
-            </div>
-            <div className="hr-management__brand-copy">
-              <span className="hr-management__brand-title">
-                پنل مدیریت اکالا
-              </span>
-              <span className="hr-management__brand-subtitle">سامانه منابع انسانی و ارزیابی</span>
-            </div>
-          </div>
-
-          <nav className="hr-management__navigation">
-            <button
-              type="button"
-              onClick={() => navigate('hr-exam', { hrExamSection: 'results' })}
-              className="hr-management__nav-link"
-            >
-              داشبورد ارزیابی
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('admins')}
-              className="hr-management__nav-link hr-management__nav-link--active"
-            >
-              ارزیابان
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('hr-exam', { hrExamSection: 'templates' })}
-              className="hr-management__nav-link"
-            >
-              شاخص‌ها و فرم‌ها
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('hr-exam', { hrExamSection: 'exam-report' })}
-              className="hr-management__nav-link"
-            >
-              گزارش‌های عملکرد
-            </button>
-          </nav>
-        </div>
-
-        <div className="hr-management__header-actions">
-          <button
-            type="button"
-            onClick={() => navigate('portal-home')}
-            className="hr-management__home-button"
-          >
-            <span className="material-symbols-outlined hr-management__home-icon">home</span>
-            <span>بازگشت به صفحه اصلی</span>
-          </button>
-
-          <div className="hr-management__current-user">
-            <span className="hr-management__current-user-status" />
-            <span className="hr-management__current-user-name">{displayName}</span>
-            <span className="hr-management__role-badge">
-              HRManagement
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={logoutStaff}
-            className="hr-management__logout-button"
-            title="خروج"
-          >
-            <span className="material-symbols-outlined hr-management__logout-icon">logout</span>
-          </button>
-        </div>
-      </header>
+      <StaffHeader
+        title="پنل مدیریت اکالا"
+        subtitle="سامانه منابع انسانی و ارزیابی"
+        userName={displayName}
+        userRole={displayRole}
+        profileImage={currentUser?.profileImageReference}
+        onLogout={logoutStaff}
+      />
 
       {/* Main Content */}
       <main className="hr-management__main">
+        <nav className="mb-6 flex items-center gap-1 overflow-x-auto rounded-xl border border-border-hairline bg-surface-card p-2">
+          <button
+            type="button"
+            onClick={() => navigate('hr-exam', { hrExamSection: 'results' })}
+            className="whitespace-nowrap rounded-lg px-3 py-2 text-[12px] font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-main sm:px-3.5 sm:text-[13px]"
+          >
+            داشبورد ارزیابی
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('admins')}
+            className="whitespace-nowrap rounded-lg bg-primary-light px-3 py-2 text-[12px] font-bold text-primary sm:px-3.5 sm:text-[13px]"
+          >
+            ارزیابان
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('hr-exam', { hrExamSection: 'templates' })}
+            className="whitespace-nowrap rounded-lg px-3 py-2 text-[12px] font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-main sm:px-3.5 sm:text-[13px]"
+          >
+            شاخص‌ها و فرم‌ها
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('hr-exam', { hrExamSection: 'exam-report' })}
+            className="whitespace-nowrap rounded-lg px-3 py-2 text-[12px] font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-main sm:px-3.5 sm:text-[13px]"
+          >
+            گزارش‌های عملکرد
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('portal-home')}
+            className="mr-auto inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-2 text-[12px] font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-main sm:px-3.5 sm:text-[13px]"
+          >
+            <span className="material-symbols-outlined text-[16px]">home</span>
+            <span>بازگشت به صفحه اصلی</span>
+          </button>
+        </nav>
+
         {/* Hero Banner */}
         <section className="hr-management__hero">
           <div className="hr-management__hero-copy">

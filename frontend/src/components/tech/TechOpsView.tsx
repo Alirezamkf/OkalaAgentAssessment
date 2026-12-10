@@ -4,6 +4,7 @@ import type { HealthPreset, TechOpsTab, TechServiceId } from '../../types';
 import { TechOpsErrorsAndLogs } from './TechOpsErrorsAndLogs';
 import { TechOpsOverview } from './TechOpsOverview';
 import { TechOpsServices } from './TechOpsServices';
+import { StaffHeader } from '../common/StaffHeader';
 
 const TECH_SIDEBAR_TABS: { id: TechOpsTab; label: string; icon: string }[] = [
   { id: 'overview', label: 'نمای کلی سامانه', icon: 'dashboard' },
@@ -19,9 +20,20 @@ const PRESET_OPTIONS: { id: HealthPreset; label: string }[] = [
 ];
 
 export const TechOpsView: React.FC = () => {
-  const { techOpsTab, setTechOpsTab, healthPreset, setHealthPreset, logoutStaff, navigate } =
-    useApp();
+  const {
+    currentUser,
+    techOpsTab,
+    setTechOpsTab,
+    healthPreset,
+    setHealthPreset,
+    logoutStaff,
+    navigate,
+  } = useApp();
   const [selectedServiceId, setSelectedServiceId] = useState<TechServiceId>('agent');
+  const displayName = currentUser
+    ? `${currentUser.firstName} ${currentUser.lastName}`
+    : 'آرش کاظمی';
+  const displayRole = currentUser?.roleTitle ?? 'TechnicalOps';
 
   const handleSelectServiceFromOverview = (id: TechServiceId) => {
     setSelectedServiceId(id);
@@ -30,59 +42,14 @@ export const TechOpsView: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-surface text-text-main flex flex-col">
-      {/* Fixed Header */}
-      <header className="fixed top-0 left-0 right-0 h-16 bg-surface-card border-b border-border-hairline z-40 px-4 sm:px-6 flex items-center justify-between shadow-[0_1px_8px_rgba(0,0,0,0.02)]">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-text-main text-white flex items-center justify-center shadow-sm">
-            <span className="material-symbols-outlined text-[20px]">terminal</span>
-          </div>
-          <div>
-            <span className="font-bold text-[15px] text-text-main block leading-tight">
-              پنل تیم فنی اکالا
-            </span>
-            <span className="text-[11px] text-text-muted">
-              مرکز پایش سلامت زیرساخت و رخدادهای عملیات (TechnicalOps)
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          {/* Health Preset Simulator */}
-          <div className="hidden xl:flex items-center gap-1 bg-surface p-1 rounded-xl border border-border-hairline">
-            <span className="text-[11px] text-text-muted font-semibold px-2">شبیه‌ساز وضعیت:</span>
-            {PRESET_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setHealthPreset(opt.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-bold transition-colors whitespace-nowrap ${
-                  healthPreset === opt.id
-                    ? 'bg-[#28252E] text-white'
-                    : 'text-text-secondary hover:text-text-main'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 bg-surface px-3 py-1.5 rounded-full border border-border-hairline text-[12px]">
-            <span className="w-2 h-2 rounded-full bg-info" />
-            <span className="font-bold text-text-main">آرش کاظمی</span>
-            <span className="text-border-hairline">|</span>
-            <span className="font-semibold text-info">TechnicalOps</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={logoutStaff}
-            className="w-9 h-9 rounded-lg border border-border-hairline hover:bg-primary-light hover:text-primary flex items-center justify-center text-text-secondary transition-colors"
-            title="خروج"
-          >
-            <span className="material-symbols-outlined text-[18px]">logout</span>
-          </button>
-        </div>
-      </header>
+      <StaffHeader
+        title="پنل تیم فنی اکالا"
+        subtitle="مرکز پایش سلامت زیرساخت و رخدادهای عملیات (TechnicalOps)"
+        userName={displayName}
+        userRole={displayRole}
+        profileImage={currentUser?.profileImageReference}
+        onLogout={logoutStaff}
+      />
 
       {/* Mobile Tab Strip */}
       <div className="lg:hidden fixed top-16 left-0 right-0 z-30 bg-surface-card border-b border-border-hairline px-3 py-2 flex items-center gap-2 overflow-x-auto">
