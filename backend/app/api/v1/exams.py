@@ -84,10 +84,12 @@ from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
 from app.models.exam import Exam
 from app.schemas.candidate import CandidateInvitationRequest, CandidateInvitationResponse
+from app.schemas.exam_listing import ExamListingResponse
 from app.services.exam_candidate_listing import (
     ExamCandidateSummary,
     list_exam_candidates,
 )
+from app.services.exam_listing import list_hr_exams
 from app.schemas.exam import ExamCreateRequest, ExamResponse, ExamUpdateRequest
 from app.services.candidate_registration import (
     CandidateIdentityConflictError,
@@ -433,6 +435,32 @@ def list_exam_candidates_route(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Exam candidates could not be listed",
+        ) from None
+
+
+@router.get(
+    "/exams",
+    response_model=list[ExamListingResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_hr_exams_route(
+    _actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> list[ExamListingResponse]:
+    """Return the safe exam listing to any authenticated HR role.
+
+    Authentication rejects Candidate and Technical Support identities before
+    this handler runs. The Issue #208 service owns retrieval and ordering; the
+    response schema applies the API field allowlist. This GET route performs no
+    transaction or persistence operations.
+    """
+
+    try:
+        return list_hr_exams(db)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Exams could not be listed",
         ) from None
 
 
