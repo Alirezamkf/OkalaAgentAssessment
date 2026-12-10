@@ -3,8 +3,10 @@
 import hmac
 import os
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar
 from hashlib import sha256
+from typing import Iterator
 from uuid import uuid4
 
 
@@ -41,6 +43,34 @@ def get_current_correlation_id() -> str | None:
     """Return the ID bound to the current request, if one is active."""
 
     return _current_correlation_id.get()
+
+
+@contextmanager
+def bind_correlation_id(correlation_id: str) -> Iterator[str]:
+    """Bind ``correlation_id`` for the duration of the block, then reset it.
+
+    This is the public binder for work that is not an HTTP request. A scheduled
+    worker cycle has no request scope, so ``CorrelationIdMiddleware`` never binds
+    an id for it; the worker mints one per cycle and binds it here instead.
+
+    The variable is reset in a ``finally``, so an exception inside the block
+    cannot leave an id bound for whatever runs next. Nested binds are safe: each
+    call restores the value that was bound when it started, not the default.
+
+    Args:
+        correlation_id: The id to bind. It is used as given; the caller decides
+            whether it came from ``new_correlation_id()`` or from an upstream
+            request.
+
+    Yields:
+        The bound id, so a caller can log it without re-reading the context.
+    """
+
+    token = _current_correlation_id.set(correlation_id)
+    try:
+        yield correlation_id
+    finally:
+        _current_correlation_id.reset(token)
 
 
 class CorrelationIdMiddleware:

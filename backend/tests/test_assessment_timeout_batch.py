@@ -1454,22 +1454,49 @@ def test_the_batch_owns_no_scheduler_or_loop():
 
 
 def test_the_batch_is_not_wired_into_the_application():
-    """No route or startup hook imports it; it is a callable service only."""
+    """No route or startup hook imports it; it is a callable service only.
+
+    Issue #139 added the one legitimate caller: the standalone scheduled worker
+    process. That is a separate deployment, not the FastAPI application, so the
+    assertion is narrowed to the application surface rather than dropped.
+    """
 
     import pathlib
 
     app_root = pathlib.Path(SERVICE_SOURCE).resolve().parents[1]
     module_path = "app.services.assessment_timeout_batch"
+    scheduler = app_root / "worker" / "assessment_timeout_worker.py"
     offenders = []
 
     for path in app_root.rglob("*.py"):
         if path.resolve() == pathlib.Path(SERVICE_SOURCE).resolve():
+            continue
+        if path.resolve() == scheduler.resolve():
             continue
         text = path.read_text(encoding="utf-8")
         if module_path in text:
             offenders.append(str(path))
 
     assert offenders == []
+
+
+def test_the_batch_is_not_imported_by_the_fastapi_application():
+    """The application surface (routes, startup, lifespan) never imports it."""
+
+    import pathlib
+
+    app_root = pathlib.Path(SERVICE_SOURCE).resolve().parents[1]
+    module_path = "app.services.assessment_timeout_batch"
+    application_paths = [
+        app_root / "main.py",
+        app_root / "startup.py",
+        *(app_root / "api").rglob("*.py"),
+    ]
+
+    for path in application_paths:
+        if not path.exists():
+            continue
+        assert module_path not in path.read_text(encoding="utf-8"), str(path)
 
 
 def test_the_batch_adds_no_database_structure():

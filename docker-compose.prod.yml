@@ -50,6 +50,22 @@ services:
         condition: service_healthy
     networks: [okala]
 
+  assessment-timeout-worker:
+    build: ./backend
+    command: ["python", "-m", "app.worker.assessment_timeout_worker"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      ASSESSMENT_TIMEOUT_WORKER_ENABLED: ${ASSESSMENT_TIMEOUT_WORKER_ENABLED:-false}
+      ASSESSMENT_TIMEOUT_WORKER_POLL_INTERVAL_SECONDS: ${ASSESSMENT_TIMEOUT_WORKER_POLL_INTERVAL_SECONDS:-60}
+      ASSESSMENT_TIMEOUT_WORKER_BATCH_SIZE: ${ASSESSMENT_TIMEOUT_WORKER_BATCH_SIZE:-25}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: "on-failure:5"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [okala]
+
   agent-service:
     build: ./agents/agent_service
     environment:
