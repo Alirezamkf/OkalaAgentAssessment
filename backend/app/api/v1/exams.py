@@ -84,6 +84,10 @@ from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
 from app.models.exam import Exam
 from app.schemas.candidate import CandidateInvitationRequest, CandidateInvitationResponse
+from app.services.exam_candidate_listing import (
+    ExamCandidateSummary,
+    list_exam_candidates,
+)
 from app.schemas.exam import ExamCreateRequest, ExamResponse, ExamUpdateRequest
 from app.services.candidate_registration import (
     CandidateIdentityConflictError,
@@ -400,6 +404,36 @@ def create_exam_route(
         raise
 
     return ExamResponse.model_validate(exam)
+
+
+@router.get(
+    "/exams/{exam_id}/candidates",
+    response_model=list[ExamCandidateSummary],
+    status_code=status.HTTP_200_OK,
+)
+def list_exam_candidates_route(
+    exam_id: int,
+    _actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> list[ExamCandidateSummary]:
+    """List the permitted candidate summary fields for one exam's invitees.
+
+    The HR dependency authenticates all permitted HR roles and rejects
+    Candidate and Technical Support identities before the handler runs. The
+    Issue #216 service owns exam scoping, ordering, and the response allowlist;
+    this route performs no ORM reads or writes of its own.
+    """
+
+    # ``_actor`` is intentionally resolved by the HR dependency; the listing
+    # service follows the existing reporting boundary and leaves authorization
+    # to its caller.
+    try:
+        return list_exam_candidates(db, exam_id=exam_id)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Exam candidates could not be listed",
+        ) from None
 
 
 @router.patch(
