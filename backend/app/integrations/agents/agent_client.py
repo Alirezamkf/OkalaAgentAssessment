@@ -25,6 +25,12 @@ from app.integrations.agents.contracts import (
     AttemptEventSummaryResponse,
     validate_attempt_event_summary_response,
 )
+from app.integrations.agents.hr_reporting_contracts import (
+    NaturalLanguageReportingInput,
+    NaturalLanguageReportingOutput,
+    reporting_request_payload,
+    validate_natural_language_reporting_output,
+)
 
 
 ATTEMPT_EVENT_SUMMARY_PATH = "/api/v1/workflows/attempt-event-summary"
@@ -281,6 +287,76 @@ class AgentServiceClient:
             )
             body = response.json()
             result = validate_attempt_event_summary_response(body, request)
+        except Exception as exc:
+            failure_category = (
+                exc.code
+                if isinstance(
+                    exc,
+                    (
+                        AgentServiceAuthenticationNotConfiguredError,
+                        AgentServiceUnavailableError,
+                        AgentServiceTimeoutError,
+                        AgentServiceResponseError,
+                        AgentServiceHTTPError,
+                    ),
+                )
+                else "request_failed"
+            )
+            logger.warning(
+                "Backend Agent Service workflow completed",
+                extra={
+                    **log_context,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "duration_ms": (time.perf_counter() - start_clock) * 1000,
+                    "outcome": "failure",
+                    "failure_category": failure_category,
+                },
+            )
+            if isinstance(exc, (ValueError, TypeError)):
+                raise AgentServiceResponseError() from None
+            raise
+
+        logger.info(
+            "Backend Agent Service workflow completed",
+            extra={
+                **log_context,
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "duration_ms": (time.perf_counter() - start_clock) * 1000,
+                "outcome": "success",
+            },
+        )
+        return result
+
+    async def explain_hr_report(
+        self,
+        payload: NaturalLanguageReportingInput | dict[str, Any],
+    ) -> NaturalLanguageReportingOutput:
+        """Invoke AI-FR-04 with only a validated category and Backend result."""
+
+        try:
+            request = NaturalLanguageReportingInput.model_validate(payload)
+        except ValidationError:
+            raise ValueError("HR reporting request is invalid") from None
+
+        correlation_id = get_current_correlation_id()
+        if not is_valid_correlation_id(correlation_id):
+            correlation_id = new_correlation_id()
+        started_at = datetime.now(timezone.utc).isoformat()
+        start_clock = time.perf_counter()
+        log_context = {
+            "operation": "hr_reporting",
+            "correlation_fingerprint": correlation_id_fingerprint(correlation_id),
+            "started_at": started_at,
+        }
+        logger.info("Backend Agent Service workflow started", extra=log_context)
+        try:
+            response = await self.post_workflow(
+                HR_REPORTING_PATH,
+                reporting_request_payload(request),
+                correlation_id=correlation_id,
+                _log_operation=False,
+            )
+            result = validate_natural_language_reporting_output(response.json(), request)
         except Exception as exc:
             failure_category = (
                 exc.code
