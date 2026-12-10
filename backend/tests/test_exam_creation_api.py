@@ -745,6 +745,7 @@ def test_exam_creation_route_is_registered_once() -> None:
         route
         for route in app.routes
         if getattr(route, "path", None) == URL
+        and "POST" in getattr(route, "methods", set())
     ]
 
     assert len(routes) == 1
