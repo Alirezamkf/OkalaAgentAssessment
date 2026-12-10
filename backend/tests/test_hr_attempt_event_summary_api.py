@@ -334,6 +334,35 @@ def test_technical_support_token_is_rejected(db, client_factory):
     assert response.json() == {"detail": "Invalid authentication credentials"}
 
 
+def test_candidate_session_is_rejected_before_agent_service_call(db, client_factory):
+    candidate = HRUser(
+        username="candidate.user",
+        password_hash=hash_password(PASSWORD),
+        first_name="Candidate",
+        last_name="User",
+        position="Candidate",
+        role="candidate",
+    )
+    db.add(candidate)
+    db.flush()
+    token = issue_session(db, candidate.id).raw_token
+    db.commit()
+    attempt_id = seed_two_events(db)
+    agent_calls: list[object] = []
+
+    class _TrackingAgentClient:
+        async def summarize_attempt_events(self, payload):
+            agent_calls.append(payload)
+
+    client = client_factory(_TrackingAgentClient())
+
+    response = client.get(URL.format(attempt_id), headers=auth(token))
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid authentication credentials"}
+    assert agent_calls == []
+
+
 @pytest.mark.parametrize(
     "headers",
     [
