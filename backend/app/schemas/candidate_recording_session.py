@@ -13,6 +13,10 @@ from pydantic import Field, SkipValidation, StrictInt, computed_field, field_val
 
 from app.models.recording_metadata import RecordingStatus
 from app.schemas.base import StrictModel
+from app.schemas.candidate_session_capability import (
+    SessionCapabilityRequestFields,
+    SessionCapabilityResponseFields,
+)
 from app.schemas.recording_session import RECORDING_SOURCES, RecordingSource, RecordingSourceResult
 
 MIN_TOKEN_LENGTH = 16
@@ -27,12 +31,16 @@ class CandidateRecordingSessionInputError(ValueError):
     """A fixed, non-sensitive request error."""
 
 
-class CandidateRecordingSessionRequest(StrictModel):
+class CandidateRecordingSessionRequest(SessionCapabilityRequestFields):
     """Initialize one source or request one approved transition for that source.
 
     Omitting status initializes the source as Pending. Supplying status requests
     a transition from its currently persisted status. The backend validates the
     transition graph and remains authoritative.
+
+    Issue #144 adds ``session_capability``, the server-generated ownership
+    credential. It is inherited from ``SessionCapabilityRequestFields`` so the
+    redaction of the value in ``repr()`` is defined once.
     """
 
     token: Annotated[str, SkipValidation]
@@ -93,8 +101,13 @@ class CandidateRecordingRecoveryState(StrictModel):
         return value
 
 
-class CandidateRecordingSessionResponse(StrictModel):
-    """Persisted source states without attempt identity or private metadata."""
+class CandidateRecordingSessionResponse(SessionCapabilityResponseFields):
+    """Persisted source states without attempt identity or private metadata.
+
+    Issue #144 adds ``session_capability``, populated only when this response is
+    the one that handed ownership to the browser. It is ``None`` on every
+    ordinary update, so the credential is not repeated on each call.
+    """
 
     session_id: UUID
     sources: tuple[RecordingSourceResult, ...]

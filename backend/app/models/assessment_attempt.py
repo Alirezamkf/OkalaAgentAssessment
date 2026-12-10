@@ -5,7 +5,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SAEnum, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SAEnum, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -102,6 +102,14 @@ class AssessmentAttempt(Base):
     )
     hr_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     hr_decision_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Issue #144: the digest of the session capability held by the one browser
+    # that currently owns this attempt. Only the SHA-256 hex digest is stored; the
+    # raw capability exists solely in the response that handed it to that browser.
+    # NULL means no browser holds ownership, which is the state of every attempt
+    # created before this column existed and of every attempt that has never been
+    # opened. A fixed 64-character width matches the digest exactly, so a value
+    # that is not a SHA-256 hex digest cannot be stored.
+    active_session_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     exam: Mapped["Exam"] = relationship(back_populates="attempts")
     candidate: Mapped["Candidate"] = relationship(back_populates="attempts")
