@@ -19,6 +19,8 @@ from app.main import app
 from app.models import (
     AssessmentAttempt,
     AttemptStatus,
+    AttemptEvent,
+    AttemptEventType,
     Candidate,
     CandidateConsent,
     Exam,
@@ -29,7 +31,12 @@ from app.models import (
     RecordingMetadata,
 )
 from app.models.recording_metadata import RecordingStatus
-from app.services import invitation_validation, recording_session
+from app.services import invitation_validation, recording_interruption, recording_session
+from app.services.recording_interruption import (
+    InterruptionSource,
+    report_source_recovered,
+    report_source_unavailable,
+)
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
 
 ENDPOINT = "/api/v1/candidates/recording-session"
@@ -89,7 +96,14 @@ def db():
 
 
 @pytest.fixture
-def client(db, monkeypatch):
+def server_clock(monkeypatch):
+    clock = {"now": NOW}
+    monkeypatch.setattr(recording_interruption, "_utc_now", lambda: clock["now"])
+    return clock
+
+
+@pytest.fixture
+def client(db, monkeypatch, server_clock):
     from app.database.connection import get_db
 
     monkeypatch.setattr(app, "dependency_overrides", {})
@@ -161,11 +175,56 @@ def seed(
     return {"attempt": attempt, "token": raw_token}
 
 
-def post(client, token, *, source="webcam", **extra):
+def post(client, token, *, source="webcam", session_id=None, **extra):
     return client.post(
         ENDPOINT,
-        json={"token": token, "session_id": str(uuid4()), "source": source, **extra},
+        json={
+            "token": token,
+            "session_id": str(session_id or uuid4()),
+            "source": source,
+            **extra,
+        },
     )
+
+
+def initialize_recording_sources(client, token, session_id):
+    """Create and start each persisted source through the public API."""
+
+    for source in ("webcam", "screen"):
+        assert post(
+            client, token, source=source, session_id=session_id
+        ).status_code == 200
+        assert post(
+            client, token, source=source, session_id=session_id, status="Starting"
+        ).status_code == 200
+        response = post(
+            client,
+            token,
+            source=source,
+            session_id=session_id,
+            status="Recording",
+            media_type="video/webm",
+        )
+        assert response.status_code == 200
+    return response
+
+
+def attempt_events(db):
+    return list(
+        db.scalars(
+            select(AttemptEvent)
+            .where(AttemptEvent.attempt_id == 1)
+            .order_by(AttemptEvent.occurred_at, AttemptEvent.id)
+        ).all()
+    )
+
+
+def as_utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def iso_z(value):
+    return as_utc(value).isoformat().replace("+00:00", "Z")
 
 
 def rows(db):
@@ -176,6 +235,377 @@ def rows(db):
 def current_attempt(db):
     db.expire_all()
     return db.get(AssessmentAttempt, 1)
+
+
+@pytest.mark.parametrize("source", ["webcam", "screen"])
+def test_recording_source_interruption_and_recovery_are_server_authoritative(
+    client, db, server_clock, source
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    original_deadline = as_utc(current_attempt(db).deadline_at)
+
+    interrupted = post(
+        client,
+        seeded["token"],
+        source=source,
+        session_id=session_id,
+        status="Interrupted",
+    )
+    assert interrupted.status_code == 200
+    body = interrupted.json()
+    assert body["recovery"] == {
+        "paused": True,
+        "open_sources": [source],
+        "deadline_at": iso_z(NOW + timedelta(seconds=120)),
+        "remaining_seconds": 120,
+    }
+    assert body["webcam_ready"] is (source != "webcam")
+    assert body["screen_ready"] is (source != "screen")
+    assert current_attempt(db).status is AttemptStatus.IN_PROGRESS
+    assert as_utc(current_attempt(db).deadline_at) == original_deadline
+    recording = {row.source: row for row in rows(db)}[source]
+    assert recording.status is RecordingStatus.INTERRUPTED
+    start_type = (
+        AttemptEventType.CAMERA_STOPPED
+        if source == "webcam"
+        else AttemptEventType.SCREEN_SHARE_STOPPED
+    )
+    starts = [event for event in attempt_events(db) if event.event_type is start_type]
+    assert len(starts) == 1
+    assert as_utc(starts[0].occurred_at) == NOW
+
+    server_clock["now"] = NOW + timedelta(seconds=60)
+    recovered = post(
+        client,
+        seeded["token"],
+        source=source,
+        session_id=session_id,
+        status="Recording",
+    )
+    assert recovered.status_code == 200
+    recovery = recovered.json()["recovery"]
+    assert recovery["paused"] is False
+    assert recovery["open_sources"] == []
+    assert recovery["deadline_at"] is None
+    assert recovery["remaining_seconds"] == 60
+    assert current_attempt(db).status is AttemptStatus.IN_PROGRESS
+    assert as_utc(current_attempt(db).deadline_at) == original_deadline + timedelta(
+        seconds=60
+    )
+    recording = {row.source: row for row in rows(db)}[source]
+    assert recording.status is RecordingStatus.RECORDING
+    gaps = [
+        event
+        for event in attempt_events(db)
+        if event.event_type is AttemptEventType.RECORDING_GAP
+    ]
+    assert len(gaps) == 1
+    assert gaps[0].duration_seconds == 60
+    assert as_utc(gaps[0].occurred_at) == NOW + timedelta(seconds=60)
+    assert gaps[0].event_metadata == {"source": source}
+
+    # A repeated recovery report is idempotent and cannot pay the same gap twice.
+    repeated = post(
+        client,
+        seeded["token"],
+        source=source,
+        session_id=session_id,
+        status="Recording",
+    )
+    assert repeated.status_code == 200
+    assert len(
+        [
+            event
+            for event in attempt_events(db)
+            if event.event_type is AttemptEventType.RECORDING_GAP
+        ]
+    ) == 1
+    assert as_utc(current_attempt(db).deadline_at) == original_deadline + timedelta(
+        seconds=60
+    )
+
+
+def test_overlapping_recording_sources_pause_once_and_extend_once(
+    client, db, server_clock
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    base_deadline = as_utc(current_attempt(db).deadline_at)
+
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Interrupted",
+    ).status_code == 200
+    server_clock["now"] = NOW + timedelta(seconds=30)
+    both = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Interrupted",
+    )
+    assert both.status_code == 200
+    assert both.json()["recovery"]["open_sources"] == ["screen", "webcam"]
+    assert datetime.fromisoformat(
+        both.json()["recovery"]["deadline_at"]
+    ) == NOW + timedelta(seconds=120)
+
+    server_clock["now"] = NOW + timedelta(seconds=60)
+    one_recovered = post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    )
+    assert one_recovered.status_code == 200
+    assert one_recovered.json()["recovery"]["paused"] is True
+    assert one_recovered.json()["recovery"]["open_sources"] == ["screen"]
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline
+
+    server_clock["now"] = NOW + timedelta(seconds=90)
+    all_recovered = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Recording",
+    )
+    assert all_recovered.status_code == 200
+    assert all_recovered.json()["recovery"]["paused"] is False
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline + timedelta(
+        seconds=90
+    )
+    assert current_attempt(db).status is AttemptStatus.IN_PROGRESS
+
+
+def test_touching_recording_intervals_share_the_cumulative_120_second_budget(
+    client, db, server_clock
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    base_deadline = as_utc(current_attempt(db).deadline_at)
+
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Interrupted",
+    ).status_code == 200
+    server_clock["now"] = NOW + timedelta(seconds=60)
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    ).status_code == 200
+    # The screen outage starts at the same server instant the webcam recovers.
+    screen_down = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Interrupted",
+    )
+    assert screen_down.status_code == 200
+    assert datetime.fromisoformat(
+        screen_down.json()["recovery"]["deadline_at"]
+    ) == NOW + timedelta(seconds=120)
+    assert screen_down.json()["recovery"]["remaining_seconds"] == 60
+
+    server_clock["now"] = NOW + timedelta(seconds=120)
+    exactly_at_budget = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Recording",
+    )
+    assert exactly_at_budget.status_code == 200
+    assert exactly_at_budget.json()["recovery"]["remaining_seconds"] == 0
+    assert current_attempt(db).status is AttemptStatus.IN_PROGRESS
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline + timedelta(
+        seconds=120
+    )
+    assert sum(
+        event.duration_seconds or 0
+        for event in attempt_events(db)
+        if event.event_type is AttemptEventType.RECORDING_GAP
+    ) == 120
+
+
+def test_recovery_response_preserves_fractional_server_deadline(
+    client, db, server_clock
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Interrupted",
+    ).status_code == 200
+    server_clock["now"] = NOW + timedelta(seconds=1.234)
+    recovered = post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    )
+    assert recovered.status_code == 200
+
+    server_clock["now"] = NOW + timedelta(seconds=2)
+    interrupted_again = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Interrupted",
+    )
+    assert interrupted_again.status_code == 200
+    recovery_deadline = datetime.fromisoformat(
+        interrupted_again.json()["recovery"]["deadline_at"]
+    )
+    assert recovery_deadline == NOW + timedelta(seconds=120.766)
+
+
+def test_recovery_after_cumulative_budget_is_rejected_and_interrupts_attempt(
+    client, db, server_clock
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    base_deadline = as_utc(current_attempt(db).deadline_at)
+
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Interrupted",
+    ).status_code == 200
+    server_clock["now"] = NOW + timedelta(seconds=70)
+    assert post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    ).status_code == 200
+    server_clock["now"] = NOW + timedelta(seconds=80)
+    assert post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Interrupted",
+    ).status_code == 200
+    screen_down = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Interrupted",
+    )
+    assert screen_down.status_code == 200
+    assert datetime.fromisoformat(
+        screen_down.json()["recovery"]["deadline_at"]
+    ) == NOW + timedelta(seconds=130)
+    assert screen_down.json()["recovery"]["remaining_seconds"] == 50
+
+    server_clock["now"] = NOW + timedelta(seconds=131)
+    refused = post(
+        client, seeded["token"], source="screen", session_id=session_id,
+        status="Recording",
+    )
+    assert refused.status_code == 409
+    assert current_attempt(db).status is AttemptStatus.INTERRUPTED
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline + timedelta(
+        seconds=70
+    )
+    events = attempt_events(db)
+    assert not any(
+        event.event_type is AttemptEventType.RECORDING_GAP
+        and event.event_metadata.get("source") == "screen"
+        for event in events
+    )
+    assert {row.source: row.status for row in rows(db)}["screen"] is RecordingStatus.INTERRUPTED
+
+
+def test_internet_outage_is_separate_from_api_recording_recovery_state(
+    client, db, server_clock
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    base_deadline = as_utc(current_attempt(db).deadline_at)
+
+    report_source_unavailable(db, 1, InterruptionSource.INTERNET)
+    network_only = post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    )
+    assert network_only.status_code == 200
+    assert network_only.json()["recovery"] == {
+        "paused": False,
+        "open_sources": [],
+        "deadline_at": None,
+        "remaining_seconds": 120,
+    }
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline
+
+    server_clock["now"] = NOW + timedelta(seconds=30)
+    recording_down = post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Interrupted",
+    )
+    assert recording_down.status_code == 200
+    assert datetime.fromisoformat(
+        recording_down.json()["recovery"]["deadline_at"]
+    ) == NOW + timedelta(seconds=150)
+
+    server_clock["now"] = NOW + timedelta(seconds=90)
+    recording_up = post(
+        client, seeded["token"], source="webcam", session_id=session_id,
+        status="Recording",
+    )
+    assert recording_up.status_code == 200
+    assert recording_up.json()["recovery"]["paused"] is False
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline + timedelta(
+        seconds=60
+    )
+    report_source_recovered(db, 1, InterruptionSource.INTERNET)
+    assert as_utc(current_attempt(db).deadline_at) == base_deadline + timedelta(
+        seconds=60
+    )
+
+
+def test_client_timestamps_attempt_status_and_deadline_are_rejected(client, db):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    common = {"token": seeded["token"], "session_id": str(session_id), "source": "webcam"}
+    for field, value in (
+        ("occurred_at", NOW.isoformat()),
+        ("client_timestamp", NOW.isoformat()),
+        ("attempt_status", "Interrupted"),
+        ("deadline_at", (NOW + timedelta(days=1)).isoformat()),
+    ):
+        response = client.post(ENDPOINT, json={**common, "status": "Interrupted", field: value})
+        assert response.status_code == 422
+        assert seeded["token"] not in response.text
+    assert rows(db) == []
+    assert attempt_events(db) == []
+
+
+def test_logical_session_id_does_not_select_attempt_and_invalid_values_are_rejected(
+    client, db
+):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    initialized_session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], initialized_session_id)
+
+    correlation_id = uuid4()
+    interrupted = post(
+        client,
+        seeded["token"],
+        source="webcam",
+        session_id=correlation_id,
+        status="Interrupted",
+    )
+    assert interrupted.status_code == 200
+    assert interrupted.json()["session_id"] == str(correlation_id)
+    assert {row.source: row.status for row in rows(db)}["webcam"] is RecordingStatus.INTERRUPTED
+
+    malformed_session = client.post(
+        ENDPOINT,
+        json={
+            "token": seeded["token"],
+            "session_id": "not-a-uuid",
+            "source": "webcam",
+            "status": "Recording",
+        },
+    )
+    unsupported_source = client.post(
+        ENDPOINT,
+        json={
+            "token": seeded["token"],
+            "session_id": str(correlation_id),
+            "source": "internet",
+            "status": "Interrupted",
+        },
+    )
+    assert malformed_session.status_code == 422
+    assert unsupported_source.status_code == 422
+    assert seeded["token"] not in malformed_session.text
+    assert seeded["token"] not in unsupported_source.text
 
 
 def test_initializes_one_source_as_pending_without_starting_attempt(client, db):

@@ -1,8 +1,9 @@
-"""Candidate-facing recording session lifecycle endpoint (Issue #117).
+"""Candidate-facing recording session endpoint (Issue #117 / Issue #142).
 
-The route resolves the invitation bearer token and delegates recording metadata
-writes and status transitions to Issue #116. It never activates or changes an
-assessment attempt; Issue #120 remains the sole owner of assessment startup.
+The route resolves the invitation bearer token, delegates source lifecycle
+updates to Issue #116, and delegates interruption/recovery decisions to the
+authoritative recording interruption service. It never activates an attempt;
+Issue #120 remains the sole owner of assessment startup.
 """
 
 from datetime import timezone
@@ -16,14 +17,28 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus
 from app.models.candidate_consent import CandidateConsent
+from app.models.recording_metadata import RecordingStatus
 from app.schemas.candidate_recording_session import (
+    CandidateRecordingRecoveryState,
     CandidateRecordingSessionInputError,
     CandidateRecordingSessionRequest,
     CandidateRecordingSessionResponse,
     validate_candidate_recording_session_request,
 )
 from app.schemas.invitation_validation import InvitationValidationOutcome
-from app.schemas.recording_session import RecordingInitializationRequest, RecordingSourceResult
+from app.schemas.recording_session import (
+    RecordingInitializationRequest,
+    RecordingSource,
+    RecordingSourceResult,
+)
+from app.services.recording_interruption import (
+    InterruptionOutcome,
+    InterruptionSource,
+    RecordingInterruptionError,
+    get_interruption_state,
+    report_source_recovered,
+    report_source_unavailable,
+)
 from app.services.invitation_validation import validate_invitation_token
 from app.services.recording_session import (
     AttemptNotEligibleError,
@@ -74,6 +89,20 @@ def _source_result(recording) -> RecordingSourceResult:
     )
 
 
+def _recovery_result(db: Session, attempt_id: int) -> CandidateRecordingRecoveryState:
+    """Project only the interruption service's persisted server-side state."""
+
+    state = get_interruption_state(db, attempt_id)
+    return CandidateRecordingRecoveryState(
+        paused=state.recording_paused,
+        open_sources=tuple(
+            RecordingSource(source.value) for source in state.open_sources
+        ),
+        deadline_at=state.recovery_deadline_at,
+        remaining_seconds=state.remaining_seconds,
+    )
+
+
 @router.post(
     "/recording-session",
     response_model=CandidateRecordingSessionResponse,
@@ -83,7 +112,7 @@ def update_candidate_recording_session(
     request: CandidateRecordingSessionRequest,
     db: Session = Depends(get_db),
 ) -> CandidateRecordingSessionResponse:
-    """Initialize one source or advance its persisted lifecycle.
+    """Initialize a source or report its interruption/recovery state.
 
     The invitation token is the only credential. The server resolves its prepared
     attempt; the client cannot supply an attempt id. Before a Not Started attempt
@@ -91,8 +120,10 @@ def update_candidate_recording_session(
     already be persisted (PRD section 5.2 and FR-15/FR-16).
 
     An In Progress attempt may report source-specific lifecycle changes while its
-    invitation remains resumable. Terminal attempts are refused. The service
-    flushes but does not commit; this route owns the transaction.
+    invitation remains resumable. Webcam and screen interruption/recovery is
+    decided by the server-side service and returned from persisted state; a
+    logical session id is only correlation data. Terminal attempts are refused.
+    The services flush but do not commit; this route owns the transaction.
     """
 
     try:
@@ -134,6 +165,63 @@ def update_candidate_recording_session(
                     source=request.source,
                 ),
             )
+        elif request.status is RecordingStatus.INTERRUPTED:
+            if request.media_type is not None or request.file_size_bytes is not None:
+                raise CandidateRecordingSessionInputError(
+                    "Invalid recording session request"
+                )
+            report_source_unavailable(
+                db,
+                attempt.id,
+                InterruptionSource(request.source.value),
+            )
+        elif request.status is RecordingStatus.RECORDING:
+            prior_session = get_session(db, attempt.id, request.session_id)
+            source_row = next(
+                (
+                    row
+                    for row in prior_session.sources
+                    if row.source == request.source.value
+                ),
+                None,
+            )
+            interruption_state = get_interruption_state(db, attempt.id)
+            source_open = InterruptionSource(request.source.value) in (
+                interruption_state.open_sources
+            )
+            if (
+                source_row is not None
+                and source_row.status is RecordingStatus.INTERRUPTED
+            ):
+                if not source_open:
+                    db.rollback()
+                    raise _invalid_transition()
+                if request.media_type is not None or request.file_size_bytes is not None:
+                    raise CandidateRecordingSessionInputError(
+                        "Invalid recording session request"
+                    )
+                recovery = report_source_recovered(
+                    db,
+                    attempt.id,
+                    InterruptionSource(request.source.value),
+                )
+                if recovery.outcome is InterruptionOutcome.BUDGET_EXHAUSTED:
+                    # The service owns this terminal transition. Persist it while
+                    # refusing the late recovery update to the candidate.
+                    db.commit()
+                    raise _invalid_transition()
+            elif source_open:
+                db.rollback()
+                raise _invalid_transition()
+            else:
+                transition_source(
+                    db,
+                    attempt.id,
+                    request.source,
+                    request.status,
+                    media_type=request.media_type,
+                    file_size_bytes=request.file_size_bytes,
+                )
         else:
             transition_source(
                 db,
@@ -148,6 +236,7 @@ def update_candidate_recording_session(
         response = CandidateRecordingSessionResponse(
             session_id=request.session_id,
             sources=tuple(_source_result(row) for row in state.sources),
+            recovery=_recovery_result(db, attempt.id),
         )
         db.commit()
         return response
@@ -171,6 +260,9 @@ def update_candidate_recording_session(
         SourceNotInitializedError,
         InvalidRecordingTransitionError,
     ):
+        db.rollback()
+        raise _invalid_transition() from None
+    except RecordingInterruptionError:
         db.rollback()
         raise _invalid_transition() from None
     except InvalidRecordingMetadataError:

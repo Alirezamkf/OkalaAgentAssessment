@@ -803,6 +803,49 @@ def test_exactly_120_seconds_keeps_the_attempt_in_progress(db, clock):
     assert attempt.status is AttemptStatus.IN_PROGRESS
 
 
+@pytest.mark.parametrize("elapsed_seconds", [119.001, 119.5, 119.999, 120.0])
+def test_remaining_seconds_floors_the_exact_remaining_duration(
+    db, clock, elapsed_seconds
+):
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(elapsed_seconds)
+
+    state = get_interruption_state(db, attempt.id)
+
+    assert state.cumulative_seconds == int(elapsed_seconds)
+    assert state.remaining_seconds == 0
+    assert state.over_budget is False
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected_status"),
+    [
+        (120.000, AttemptStatus.IN_PROGRESS),
+        (120.001, AttemptStatus.INTERRUPTED),
+        (120.1, AttemptStatus.INTERRUPTED),
+        (120.999, AttemptStatus.INTERRUPTED),
+        (121.0, AttemptStatus.INTERRUPTED),
+    ],
+)
+def test_fractional_seconds_use_exact_budget_boundary(db, clock, seconds, expected_status):
+    attempt = seed_attempt(db)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(seconds)
+
+    result = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+
+    assert result.state.attempt_status is expected_status
+    assert attempt.status is expected_status
+    assert result.state.over_budget is (seconds > 120)
+    if seconds == 120:
+        assert attempt.deadline_at == BASE + timedelta(minutes=25) + timedelta(
+            seconds=120
+        )
+    else:
+        assert attempt.deadline_at == BASE + timedelta(minutes=25)
+
+
 def test_crossing_beyond_120_seconds_interrupts_the_attempt(db, clock):
     """One second past the budget transitions the attempt to Interrupted."""
 
@@ -1726,6 +1769,74 @@ def test_repeated_recovery_after_a_hand_off_does_not_extend_again(db, clock):
     assert repeat.deadline_extended_by == 0
     assert attempt.deadline_at == deadline_after
     assert deadline_after == original_deadline + timedelta(seconds=65)
+
+
+def test_fractional_recovery_extends_deadline_exactly_once_and_keeps_integer_event_contract(
+    db, clock
+):
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(1.234)
+
+    recovered = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=1.234)
+    assert recovered.deadline_extended_by == pytest.approx(1.234)
+    gap = gaps_for(db, attempt.id)[0]
+    assert gap.duration_seconds == 1
+    assert isinstance(gap.duration_seconds, int)
+
+    repeated = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    assert repeated.outcome is InterruptionOutcome.ALREADY_RECOVERED
+    assert repeated.deadline_extended_by == 0
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=1.234)
+
+
+def test_overlapping_fractional_recording_intervals_extend_by_their_union_once(
+    db, clock
+):
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(1.234)
+    report_source_unavailable(db, attempt.id, InterruptionSource.SCREEN)
+    clock.advance(0.5)
+    first_recovery = report_source_recovered(
+        db, attempt.id, InterruptionSource.WEBCAM
+    )
+    assert first_recovery.deadline_extended_by == 0
+    clock.advance(0.5)
+
+    final_recovery = report_source_recovered(
+        db, attempt.id, InterruptionSource.SCREEN
+    )
+
+    union_duration = timedelta(seconds=2.234)
+    assert final_recovery.deadline_extended_by == pytest.approx(2.234)
+    assert attempt.deadline_at == original_deadline + union_duration
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 2
+
+
+def test_fractional_internet_outage_does_not_change_recording_budget_or_deadline(
+    db, clock
+):
+    attempt = seed_attempt(db)
+    original_deadline = attempt.deadline_at
+    report_source_unavailable(db, attempt.id, InterruptionSource.INTERNET)
+    report_source_unavailable(db, attempt.id, InterruptionSource.WEBCAM)
+    clock.advance(1.234)
+
+    recovered = report_source_recovered(db, attempt.id, InterruptionSource.WEBCAM)
+    assert recovered.deadline_extended_by == pytest.approx(1.234)
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=1.234)
+    state = get_interruption_state(db, attempt.id)
+    assert state.cumulative_seconds == 1
+    assert state.over_budget is False
+
+    clock.advance(0.5)
+    report_source_recovered(db, attempt.id, InterruptionSource.INTERNET)
+    assert attempt.deadline_at == original_deadline + timedelta(seconds=1.234)
+    assert get_interruption_state(db, attempt.id).cumulative_seconds == 1
 
 
 def test_the_deadline_equals_base_plus_the_pause_after_many_incidents(db, clock):

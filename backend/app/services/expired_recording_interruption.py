@@ -121,7 +121,7 @@ from app.services.official_score_calculation import (
 from app.services.recording_interruption import (
     AttemptNotFoundError,
     InterruptionSource,
-    cumulative_union_seconds,
+    cumulative_union_duration,
     exceeds_budget,
     load_outage_intervals,
 )
@@ -467,7 +467,7 @@ def find_expired_attempt_ids(
     expired: list[int] = []
     for attempt_id in candidate_ids:
         intervals = load_outage_intervals(db, attempt_id)
-        if exceeds_budget(cumulative_union_seconds(intervals, instant)):
+        if exceeds_budget(cumulative_union_duration(intervals, instant)):
             expired.append(attempt_id)
             if len(expired) >= batch_size:
                 break
@@ -584,7 +584,9 @@ def process_expired_recording_interruption(
         # still runs, which is what makes a retry after a scoring failure work.
         if attempt.status is AttemptStatus.INTERRUPTED:
             intervals = load_outage_intervals(db, attempt_id)
-            cumulative = cumulative_union_seconds(intervals, now)
+            cumulative = int(
+                cumulative_union_duration(intervals, now).total_seconds()
+            )
             db.rollback()
 
             score_result, scoring_error_type = _score_interrupted_attempt(db, attempt_id)
@@ -615,11 +617,12 @@ def process_expired_recording_interruption(
             )
 
         intervals = load_outage_intervals(db, attempt_id)
-        cumulative = cumulative_union_seconds(intervals, now)
+        cumulative_duration = cumulative_union_duration(intervals, now)
+        cumulative = int(cumulative_duration.total_seconds())
 
         # Inside the budget is the ordinary running case: the attempt is untouched
         # and there is nothing to score, because it is still In Progress.
-        if not exceeds_budget(cumulative):
+        if not exceeds_budget(cumulative_duration):
             db.rollback()
             logger.info(
                 "expired_recording_interruption_not_expired status=%s "

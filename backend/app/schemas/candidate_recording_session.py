@@ -5,6 +5,7 @@ references, media bytes, candidate details, and assessment lifecycle fields are
 never accepted or returned at this boundary.
 """
 
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -68,11 +69,36 @@ def validate_candidate_recording_session_request(
     return token
 
 
+class CandidateRecordingRecoveryState(StrictModel):
+    """Backend snapshot of the attempt-wide recording recovery window.
+
+    ``session_id`` remains a logical correlation identifier. The invitation
+    bearer token and resolved active attempt establish ownership; this response
+    does not imply that a database session row or persisted session id exists.
+    Internet connectivity is intentionally absent from recording pause state.
+    """
+
+    paused: bool
+    open_sources: tuple[RecordingSource, ...]
+    deadline_at: datetime | None
+    remaining_seconds: StrictNonNegativeInt
+
+    @field_validator("deadline_at")
+    @classmethod
+    def recovery_deadline_must_be_timezone_aware(
+        cls, value: datetime | None
+    ) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Recovery deadline must be timezone-aware")
+        return value
+
+
 class CandidateRecordingSessionResponse(StrictModel):
-    """Persisted source states without an attempt id or private storage metadata."""
+    """Persisted source states without attempt identity or private metadata."""
 
     session_id: UUID
     sources: tuple[RecordingSourceResult, ...]
+    recovery: CandidateRecordingRecoveryState
 
     @field_validator("sources")
     @classmethod
@@ -85,6 +111,24 @@ class CandidateRecordingSessionResponse(StrictModel):
         if any(source not in RECORDING_SOURCES for source in seen):
             raise ValueError("Unsupported recording source")
         return value
+
+    def _ready(self, source: RecordingSource) -> bool:
+        item = next((item for item in self.sources if item.source is source), None)
+        return item is not None and item.is_ready
+
+    @computed_field
+    @property
+    def webcam_ready(self) -> bool:
+        """Whether the persisted webcam source is actively recording."""
+
+        return self._ready(RecordingSource.WEBCAM)
+
+    @computed_field
+    @property
+    def screen_ready(self) -> bool:
+        """Whether the persisted screen-sharing source is actively recording."""
+
+        return self._ready(RecordingSource.SCREEN)
 
     def _source(self, source: RecordingSource) -> RecordingSourceResult | None:
         return next((item for item in self.sources if item.source is source), None)
