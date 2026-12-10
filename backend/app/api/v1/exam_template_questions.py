@@ -1,4 +1,4 @@
-﻿"""ExamTemplate question creation, update, and deletion endpoints.
+﻿"""ExamTemplate question listing, creation, update, and deletion endpoints.
 
 This module exposes creation (Issue #71), partial update (Issue #72), and
 deletion (Issue #74) of a question inside one reusable ``ExamTemplate`` to
@@ -107,6 +107,7 @@ from app.services.exam_template_question_creation import (
     create_template_question,
 )
 from app.services.exam_template_question_deletion import delete_template_question
+from app.services.exam_template_question_listing import list_template_questions
 from app.services.exam_template_question_update import (
     ExamTemplateQuestionNotFoundError,
     ExamTemplateQuestionOptionPositionConflictError,
@@ -185,6 +186,15 @@ def _creation_failed() -> HTTPException:
     )
 
 
+def _listing_failed() -> HTTPException:
+    """Return a fixed, generic response for a database read failure."""
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam template questions could not be listed",
+    )
+
+
 def _question_not_found() -> HTTPException:
     """Return a fresh 404 for a question that is not in the named template.
 
@@ -255,6 +265,33 @@ def _deletion_failed() -> HTTPException:
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam template question could not be deleted",
     )
+
+
+@router.get(
+    "/exam-templates/{exam_template_id}/questions",
+    response_model=list[ExamTemplateQuestionResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_exam_template_questions_route(
+    exam_template_id: int,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> list[ExamTemplateQuestionResponse]:
+    """Return the HR question and answer-key view for one template.
+
+    The route delegates authorization, template existence, question scoping,
+    ordering, and response construction to the listing service. It performs no
+    writes and leaves transaction ownership with the caller.
+    """
+
+    try:
+        return list_template_questions(db, actor, exam_template_id=exam_template_id)
+    except ExamTemplateAuthorizationError:
+        raise _forbidden() from None
+    except ExamTemplateNotFoundError:
+        raise _template_not_found() from None
+    except SQLAlchemyError:
+        raise _listing_failed() from None
 
 
 @router.post(

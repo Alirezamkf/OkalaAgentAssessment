@@ -1117,3 +1117,227 @@ def test_the_error_responses_are_fixed_strings(client, db):
     assert "score" not in text.lower() or "detail" in text
     assert "Traceback" not in text
     assert "pydantic" not in text.lower()
+
+
+# --- HR question listing (Issue #221) --------------------------------------
+
+
+@pytest.mark.parametrize("role", [HRRole.HR, HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT])
+def test_every_persisted_hr_role_can_list_template_questions(client, db, role):
+    headers, template = seed(db, role)
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_listing_returns_scoped_questions_and_ordered_options(client, db):
+    headers, template = seed(db)
+    other = make_template(db, template.created_by_hr_user_id, name="Other")
+    options = [
+        {"option_text": "Second", "position": 2, "is_correct": False},
+        {"option_text": "First", "position": 1, "is_correct": True},
+    ]
+    post(
+        client,
+        template.id,
+        payload(
+            question_text="Later question",
+            score=9,
+            image_reference="qimg_v1_listing",
+            position=2,
+            options=options,
+        ),
+        headers,
+    )
+    post(
+        client,
+        template.id,
+        payload(
+            question_text="Earlier question",
+            score=4,
+            image_reference=None,
+            position=1,
+            options=option_data(2, correct_index=1),
+        ),
+        headers,
+    )
+    post(
+        client,
+        other.id,
+        payload(question_text="Other template question", position=1),
+        headers,
+    )
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [question["question_text"] for question in body] == [
+        "Earlier question",
+        "Later question",
+    ]
+    first, second = body
+    assert set(first) == {
+        "id", "question_text", "score", "image_reference", "position", "options"
+    }
+    assert (first["score"], first["position"], first["image_reference"]) == (
+        4, 1, None
+    )
+    assert [option["position"] for option in first["options"]] == [1, 2]
+    assert [option["is_correct"] for option in first["options"]] == [False, True]
+    assert [option["position"] for option in second["options"]] == [1, 2]
+    assert [option["is_correct"] for option in second["options"]] == [True, False]
+    assert (second["score"], second["position"], second["image_reference"]) == (
+        9, 2, "qimg_v1_listing"
+    )
+    assert "Other template question" not in {
+        question["question_text"] for question in body
+    }
+
+
+def test_a_missing_template_returns_404_for_question_listing(client, db):
+    headers, _template = seed(db)
+
+    response = client.get(URL.format(exam_template_id=987654), headers=headers)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Exam template not found"}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [None, {"Authorization": "not-a-bearer"}, {"Authorization": "Bearer unknown"}],
+)
+def test_missing_or_invalid_authentication_is_rejected_for_listing(
+    client, db, headers
+):
+    _valid_headers, template = seed(db)
+    response = client.get(
+        URL.format(exam_template_id=template.id),
+        headers=headers,
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid authentication credentials"}
+
+
+def test_candidate_cannot_access_listing_or_receive_correctness_data(client, db):
+    candidate = HRUser(
+        username="candidate.listing",
+        password_hash=hash_password(PASSWORD),
+        first_name="Candidate",
+        last_name="User",
+        position="Candidate",
+        role="candidate",
+    )
+    db.add(candidate)
+    db.commit()
+    headers = auth_header(db, candidate)
+    _hr_headers, template = seed(db)
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 401
+    assert "is_correct" not in response.text
+
+
+def test_listing_authorization_failure_maps_to_403(client, db, monkeypatch):
+    headers, template = seed(db)
+
+    def deny(*_args, **_kwargs):
+        raise ExamTemplateAuthorizationError("private authorization detail")
+
+    monkeypatch.setattr(
+        "app.api.v1.exam_template_questions.list_template_questions", deny
+    )
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Forbidden"}
+
+
+def test_listing_database_failure_returns_safe_500(client, db, monkeypatch):
+    headers, template = seed(db)
+
+    def fail(*_args, **_kwargs):
+        raise SQLAlchemyError("SELECT secret SQL and bound parameter")
+
+    monkeypatch.setattr(
+        "app.api.v1.exam_template_questions.list_template_questions", fail
+    )
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": "Exam template questions could not be listed"
+    }
+    assert "secret SQL" not in response.text
+    assert "bound parameter" not in response.text
+
+
+def test_listing_route_delegates_authenticated_actor_and_template_id(
+    client, db, monkeypatch
+):
+    headers, template = seed(db, HRRole.HR_MANAGEMENT)
+    captured = {}
+
+    def stub(db_session, actor, *, exam_template_id):
+        captured["db"] = db_session
+        captured["actor"] = actor
+        captured["exam_template_id"] = exam_template_id
+        return []
+
+    monkeypatch.setattr(
+        "app.api.v1.exam_template_questions.list_template_questions", stub
+    )
+
+    response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert captured["db"] is db
+    assert captured["actor"].hr_user.username == "actor-HRManagement"
+    assert captured["actor"].role is HRRole.HR_MANAGEMENT
+    assert captured["exam_template_id"] == template.id
+
+
+def test_listing_route_performs_no_writes_or_commit(client, db, monkeypatch):
+    headers, template = seed(db)
+    writes: list[str] = []
+    commits: list[None] = []
+    flushes: list[None] = []
+
+    def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if not statement.lstrip().upper().startswith("SELECT"):
+            writes.append(statement)
+
+    def committed(_session):
+        commits.append(None)
+
+    def flushed(_session, _flush_context, _instances):
+        flushes.append(None)
+
+    bind = db.get_bind()
+    event.listen(bind, "before_cursor_execute", capture)
+    event.listen(db, "after_commit", committed)
+    event.listen(db, "before_flush", flushed)
+    monkeypatch.setattr(db, "commit", lambda: pytest.fail("listing must not commit"))
+    monkeypatch.setattr(db, "flush", lambda: pytest.fail("listing must not flush"))
+    try:
+        response = client.get(URL.format(exam_template_id=template.id), headers=headers)
+    finally:
+        event.remove(bind, "before_cursor_execute", capture)
+        event.remove(db, "after_commit", committed)
+        event.remove(db, "before_flush", flushed)
+
+    assert response.status_code == 200
+    assert writes == []
+    assert commits == []
+    assert flushes == []
+    assert not db.new
+    assert not db.dirty
+    assert not db.deleted
