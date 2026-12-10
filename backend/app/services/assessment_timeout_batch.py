@@ -159,16 +159,19 @@ The exact integration requirement on #139 is:
 
 1. Mint one id per scheduled batch run with
    ``app.core.correlation.new_correlation_id()``.
-2. Bind it for the duration of the run, and reset it afterwards. There is no public
-   binder today: ``app.core.correlation`` exposes ``new_correlation_id()`` and
-   ``get_current_correlation_id()``, but the ``ContextVar`` itself is the private
-   ``_current_correlation_id``, and the only code that sets it is
-   ``CorrelationIdMiddleware``, which is HTTP-only. #139 therefore needs a small
-   public bind/reset helper in :mod:`app.core.correlation` (a context manager that
-   sets the variable and resets it in a ``finally``) rather than reaching into the
-   private name. That helper belongs to #139's work, not to this module.
+2. Bind it for the duration of the run, and reset it afterwards. That needs a
+   public bind/reset helper in :mod:`app.core.correlation` rather than reaching
+   into the private ``_current_correlation_id``: the module exposes
+   ``new_correlation_id()`` and ``get_current_correlation_id()``, and the only
+   code that sets the variable is ``CorrelationIdMiddleware``, which is
+   HTTP-only. Issue #139 added that helper as
+   ``app.core.correlation.bind_correlation_id``, and the scheduled worker binds
+   one id per cycle with it.
 3. Log the id once at run start and once at run end, so a batch can be found in the
-   log by its id alone.
+   log by its id alone. The standard log format does not render a ``ContextVar``,
+   so the scheduler passes the id explicitly in each record's ``extra`` mapping;
+   the binding is what lets a record emitted from inside this module be joined to
+   the cycle by a formatter that does read the context.
 
 This module needs no change to satisfy that, and it adds no correlation machinery of
 its own: it logs through the module logger, so a bound id is attached by whatever
