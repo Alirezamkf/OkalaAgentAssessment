@@ -275,11 +275,11 @@ class OutageInterval:
 class InterruptionState:
     """The persisted interruption state of one attempt, as of one server instant.
 
-    ``cumulative_seconds`` is the union of every **recording** outage interval,
-    with open intervals closed at the instant of the read. Internet outages are
-    excluded from that union, so a connectivity event can never consume the
-    recovery allowance. ``remaining_seconds`` never goes negative, so a caller
-    cannot read a negative budget as credit.
+    ``cumulative_seconds`` is the whole-second projection of the union of every
+    **recording** outage interval, with open intervals closed at the instant of
+    the read. ``over_budget`` is evaluated against the exact union, including
+    fractional seconds. Internet outages are excluded. ``remaining_seconds``
+    never goes negative, so a caller cannot read a negative budget as credit.
 
     ``open_sources`` and ``recording_paused`` describe **recording** outages only.
     An open Internet outage is reported by neither, because it does not pause the
@@ -293,6 +293,7 @@ class InterruptionState:
     over_budget: bool
     open_sources: tuple[InterruptionSource, ...]
     deadline_at: datetime | None
+    recovery_deadline_at: datetime | None
     open_connectivity_sources: tuple[InterruptionSource, ...] = ()
 
     @property
@@ -319,7 +320,7 @@ class InterruptionResult:
 
     outcome: InterruptionOutcome
     state: InterruptionState
-    deadline_extended_by: int
+    deadline_extended_by: float
 
 
 def _utc_now() -> datetime:
@@ -342,7 +343,7 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def exceeds_budget(union_seconds: int) -> bool:
+def exceeds_budget(union_seconds: int | float | timedelta) -> bool:
     """Whether a cumulative union has passed the budget.
 
     Strictly greater, never greater-or-equal: exactly 120 seconds is within
@@ -350,6 +351,9 @@ def exceeds_budget(union_seconds: int) -> bool:
     cannot drift between call sites.
     """
 
+    budget = timedelta(seconds=INTERRUPTION_BUDGET_SECONDS)
+    if isinstance(union_seconds, timedelta):
+        return union_seconds > budget
     return union_seconds > INTERRUPTION_BUDGET_SECONDS
 
 
@@ -383,11 +387,10 @@ def _merge_spans(
     return merged
 
 
-def _span_seconds(start: datetime, end: datetime) -> int:
-    """Whole seconds between two instants, floored and never negative."""
+def _span_seconds(start: datetime, end: datetime) -> timedelta:
+    """Exact duration between two instants, never negative."""
 
-    seconds = int((_as_utc(end) - _as_utc(start)).total_seconds())
-    return max(0, seconds)
+    return max(timedelta(0), _as_utc(end) - _as_utc(start))
 
 
 def _event_source(row: object) -> InterruptionSource | None:
@@ -489,25 +492,36 @@ def load_outage_intervals(
 def cumulative_union_seconds(
     intervals: tuple[OutageInterval, ...],
     now: datetime,
-) -> int:
+) -> float:
     """The union of every **recording** interval, open ones closed at ``now``.
 
     Internet intervals are filtered out before the merge. They are connectivity
     telemetry: they never pause the timer, so they must never consume the
     recovery allowance or push an attempt over budget.
 
-    Closing an open interval at the current instant is what makes the threshold
-    reachable while a source is still down: at 121 seconds of a live outage the
-    attempt is already over budget, without waiting for a recovery event that may
-    never arrive.
+    The returned number preserves sub-second precision. Closing an open interval
+    at the current instant makes the threshold reachable while a source is still
+    down, without waiting for a recovery event that may never arrive.
     """
+
+    return cumulative_union_duration(intervals, now).total_seconds()
+
+
+def cumulative_union_duration(
+    intervals: tuple[OutageInterval, ...],
+    now: datetime,
+) -> timedelta:
+    """The exact recording-only union duration, preserving datetime precision."""
 
     spans = [
         (interval.started_at, interval.ended_at if interval.ended_at else now)
         for interval in intervals
         if interval.source.is_recording_source
     ]
-    return sum(_span_seconds(start, end) for start, end in _merge_spans(spans))
+    return sum(
+        (_span_seconds(start, end) for start, end in _merge_spans(spans)),
+        timedelta(0),
+    )
 
 
 def _state_from(
@@ -522,7 +536,12 @@ def _state_from(
     as a timer pause.
     """
 
-    cumulative = cumulative_union_seconds(intervals, now)
+    cumulative = cumulative_union_duration(intervals, now)
+    cumulative_whole_seconds = int(cumulative.total_seconds())
+    remaining_duration = max(
+        timedelta(0),
+        timedelta(seconds=INTERRUPTION_BUDGET_SECONDS) - cumulative,
+    )
     open_recording = tuple(
         sorted(
             (
@@ -543,16 +562,65 @@ def _state_from(
             key=lambda source: source.value,
         )
     )
+    recovery_deadline_at = _recovery_deadline_at(intervals, now)
     return InterruptionState(
         attempt_id=attempt.id,
         attempt_status=attempt.status,
-        cumulative_seconds=cumulative,
-        remaining_seconds=max(0, INTERRUPTION_BUDGET_SECONDS - cumulative),
+        cumulative_seconds=cumulative_whole_seconds,
+        remaining_seconds=int(remaining_duration.total_seconds()),
         over_budget=exceeds_budget(cumulative),
         open_sources=open_recording,
         deadline_at=attempt.deadline_at,
+        recovery_deadline_at=recovery_deadline_at,
         open_connectivity_sources=open_connectivity,
     )
+
+
+def _recovery_deadline_at(
+    intervals: tuple[OutageInterval, ...],
+    now: datetime,
+) -> datetime | None:
+    """Return the server deadline for the currently open recording pause.
+
+    The value is derived from the same merged recording intervals and 120-second
+    attempt-wide budget as the interruption decision. Earlier disjoint recording
+    intervals consume budget before the currently open union span; overlaps and
+    touching spans remain one interval. Connectivity intervals are excluded.
+    """
+
+    spans = [
+        (interval.started_at, interval.ended_at or now)
+        for interval in intervals
+        if interval.source.is_recording_source
+    ]
+    merged = _merge_spans(spans)
+    active_index = next(
+        (
+            index
+            for index in range(len(merged) - 1, -1, -1)
+            if merged[index][1] == now
+            and any(
+                interval.open
+                and interval.source.is_recording_source
+                and merged[index][0] <= interval.started_at <= now
+                for interval in intervals
+            )
+        ),
+        None,
+    )
+    if active_index is None:
+        return None
+
+    completed_union_duration = sum(
+        (_span_seconds(start, end) for start, end in merged[:active_index]),
+        timedelta(0),
+    )
+    duration_available_at_start = max(
+        timedelta(0),
+        timedelta(seconds=INTERRUPTION_BUDGET_SECONDS) - completed_union_duration,
+    )
+    active_union_start = merged[active_index][0]
+    return active_union_start + duration_available_at_start
 
 
 def _lock_running_attempt(db: Session, attempt_id: int) -> AssessmentAttempt:
@@ -663,7 +731,7 @@ def _apply_budget(
         transition.
     """
 
-    if not exceeds_budget(cumulative_union_seconds(intervals, now)):
+    if not exceeds_budget(cumulative_union_duration(intervals, now)):
         return False
 
     # Only a running attempt may be ended. ``Interrupted`` is the idempotent
@@ -803,7 +871,7 @@ def report_source_recovered(
     # ``_apply_budget`` predicate, evaluated at the one moment a caller can
     # observe the crossing. Issue #141 owns the bounded *batch* that catches a
     # crossing with no request at all; it does not own this synchronous report.
-    if exceeds_budget(cumulative_union_seconds(intervals, now)):
+    if exceeds_budget(cumulative_union_duration(intervals, now)):
         _apply_budget(attempt, intervals, now)
         db.flush()
         return InterruptionResult(
@@ -812,7 +880,7 @@ def report_source_recovered(
             deadline_extended_by=0,
         )
 
-    gap_seconds = _span_seconds(open_interval.started_at, now)
+    gap_duration = _span_seconds(open_interval.started_at, now)
 
     if source.is_recording_source:
         row = _recording_row(db, attempt_id, source)
@@ -827,7 +895,9 @@ def report_source_recovered(
         _END_EVENT[source],
         now,
         source=source,
-        duration_seconds=gap_seconds,
+        # Keep the existing integer event-column contract. Interval and deadline
+        # calculations use the exact server timestamps, not this whole-second field.
+        duration_seconds=int(gap_duration.total_seconds()),
     )
     db.flush()
 
@@ -858,10 +928,10 @@ def report_source_recovered(
     )
 
 
-def _recording_pause_union_seconds(
+def _recording_pause_union_duration(
     intervals: tuple[OutageInterval, ...],
     now: datetime,
-) -> int:
+) -> timedelta:
     """The union of every recording pause, open intervals closed at ``now``.
 
     This is the same measure the budget uses, and it merges touching intervals as
@@ -874,7 +944,10 @@ def _recording_pause_union_seconds(
         for interval in intervals
         if interval.source.is_recording_source
     ]
-    return sum(_span_seconds(start, end) for start, end in _merge_spans(spans))
+    return sum(
+        (_span_seconds(start, end) for start, end in _merge_spans(spans)),
+        timedelta(0),
+    )
 
 
 def _recompute_deadline_for_recording_pause(
@@ -882,7 +955,7 @@ def _recompute_deadline_for_recording_pause(
     attempt: AssessmentAttempt,
     intervals: tuple[OutageInterval, ...],
     now: datetime,
-) -> int:
+) -> float:
     """Set the deadline to the base deadline plus the whole recording pause.
 
     Why the deadline is recomputed rather than incremented
@@ -914,7 +987,8 @@ def _recompute_deadline_for_recording_pause(
     preceded the current recovery.
 
     Returns:
-        The number of seconds this call added to the deadline. Zero when the
+        The number of seconds this call added to the deadline, including
+        fractional seconds. Zero when the
         deadline is absent or already correct.
     """
 
@@ -922,20 +996,20 @@ def _recompute_deadline_for_recording_pause(
         return 0
 
     current_deadline = _as_utc(attempt.deadline_at)
-    pause_seconds = _recording_pause_union_seconds(intervals, now)
+    pause_duration = _recording_pause_union_duration(intervals, now)
 
-    base_deadline = _base_deadline(db, attempt, current_deadline, pause_seconds)
+    base_deadline = _base_deadline(db, attempt, current_deadline, pause_duration)
     if base_deadline is None:
         # Not reachable from this caller: ``deadline_at`` is known to be non-None
         # here and ``_base_deadline`` always yields an instant. Kept for the
         # signature, and pays nothing rather than guessing a base.
         return 0
 
-    target_deadline = base_deadline + timedelta(seconds=pause_seconds)
+    target_deadline = base_deadline + pause_duration
     if target_deadline <= current_deadline:
         return 0
 
-    added = int((target_deadline - current_deadline).total_seconds())
+    added = (target_deadline - current_deadline).total_seconds()
     attempt.deadline_at = target_deadline
     return added
 
@@ -944,7 +1018,7 @@ def _base_deadline(
     db: Session,
     attempt: AssessmentAttempt,
     current_deadline: datetime,
-    pause_seconds: int,
+    pause_duration: timedelta,
 ) -> datetime | None:
     """The attempt's deadline before any recording pause was paid.
 
@@ -959,7 +1033,7 @@ def _base_deadline(
     This service is the only writer of ``deadline_at`` after the attempt starts, so
     the derived instant is the base every extension is measured from.
 
-    ``current_deadline - pause_seconds`` is only a fallback for a row whose start
+    ``current_deadline - pause_duration`` is only a fallback for a row whose start
     or exam duration is unavailable. It is *not* preferred when both exist: on the
     first extension the current deadline does not yet include the pause, so
     subtracting it would understate the base and pay nothing.
@@ -976,7 +1050,7 @@ def _base_deadline(
         if duration_minutes is not None:
             return _as_utc(attempt.started_at) + timedelta(minutes=duration_minutes)
 
-    return current_deadline - timedelta(seconds=pause_seconds)
+    return current_deadline - pause_duration
 
 def get_interruption_state(
     db: Session,
