@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.dependencies.agent_client import AGENT_SERVICE_CLIENT_STATE_KEY
 from app.api.v1.auth import router as auth_router
 from app.api.v1.candidates import router as candidates_router
+from app.api.v1.candidate_assessment_start import router as candidate_assessment_start_router
 from app.api.v1.candidate_recordings import router as candidate_recordings_router
 from app.api.v1.exams import router as exams_router
 from app.api.v1.exam_template_questions import (
@@ -60,6 +61,7 @@ app.include_router(hr_accounts_router)
 app.include_router(hr_attempt_event_summary_router)
 app.include_router(hr_exam_score_statistics_router)
 app.include_router(candidates_router)
+app.include_router(candidate_assessment_start_router)
 app.include_router(candidate_recordings_router)
 app.include_router(exams_router)
 app.include_router(exam_template_questions_router)
