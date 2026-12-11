@@ -115,6 +115,7 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
+from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
 from app.services import candidate_assessment_submission as submission_service  # noqa: E402
 from app.services import candidate_next_question_navigation as navigation_service  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
@@ -123,6 +124,9 @@ from app.services.attempt_question_ordering import ensure_question_order  # noqa
 from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
+)
+from app.services.recording_finalization import (  # noqa: E402
+    InconsistentRecordingFinalizationStateError,
 )
 
 # The last ``app.*`` import is above, so the temporary value has done its job:
@@ -1279,6 +1283,27 @@ def test_the_route_does_not_commit_on_refusal(client, db, monkeypatch):
 
     assert post_submission(client, world.token).status_code == 409
     assert calls == []
+
+
+def test_submission_transaction_rolls_back_on_recording_finalization_failure(
+    client, db
+):
+    world = seed_world(db)
+    pending = RecordingMetadata(
+        attempt_id=world.attempt.id,
+        source="webcam",
+        status=RecordingStatus.PENDING,
+        started_at=BASE,
+    )
+    db.add(pending)
+    db.commit()
+
+    with pytest.raises(InconsistentRecordingFinalizationStateError):
+        post_submission(client, world.token)
+
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
+    assert db.get(RecordingMetadata, pending.id).status is RecordingStatus.PENDING
 
 
 def test_reaching_the_final_question_does_not_submit(client, db, monkeypatch):

@@ -54,7 +54,10 @@ from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa:
 from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
-from app.models.recording_metadata import RecordingMetadata  # noqa: E402
+from app.models.recording_metadata import (  # noqa: E402
+    RecordingMetadata,
+    RecordingStatus,
+)
 from app.services import candidate_assessment_submission as service  # noqa: E402
 from app.services.candidate_assessment_submission import (  # noqa: E402
     AttemptExpiredError,
@@ -63,6 +66,17 @@ from app.services.candidate_assessment_submission import (  # noqa: E402
     submit_candidate_assessment,
 )
 from app.services.invitation_token import hash_invitation_token  # noqa: E402
+from app.services.recording_finalization import (  # noqa: E402
+    InconsistentRecordingFinalizationStateError,
+    finalize_attempt_recordings,
+)
+from app.services import recording_interruption as interruption_service  # noqa: E402
+from app.services.recording_interruption import (  # noqa: E402
+    InterruptionOutcome,
+    InterruptionSource,
+    report_source_recovered,
+    report_source_unavailable,
+)
 
 BASE = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 TOKEN = "issue133-submission-token-value"
@@ -1089,3 +1103,162 @@ def test_the_service_does_not_write_a_score(db, clock):
     ).one()
     assert row.official_score is None
     assert row.max_score is None
+
+
+# ---------------------------------------------------------------------------
+# 18. Recording finalization shares the authoritative submission transaction
+# ---------------------------------------------------------------------------
+
+
+def add_recording(
+    db, attempt_id, source, status, *, started_at=BASE, ended_at=None
+):
+    recording = RecordingMetadata(
+        attempt_id=attempt_id,
+        source=source,
+        status=status,
+        started_at=started_at,
+        ended_at=ended_at,
+    )
+    db.add(recording)
+    db.flush()
+    return recording
+
+
+def test_submission_finalizes_both_recording_sources(db, clock):
+    world = seed_world(db)
+    webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
+    screen = add_recording(db, world.attempt.id, "screen", RecordingStatus.RECORDING)
+
+    response = submit(db, clock)
+
+    assert response.status is AttemptStatus.SUBMITTED
+    assert webcam.status is RecordingStatus.COMPLETED
+    assert screen.status is RecordingStatus.COMPLETED
+    assert webcam.ended_at == BASE
+    assert screen.ended_at == BASE
+    assert stored_status(db, world.attempt.id) is AttemptStatus.SUBMITTED
+
+
+@pytest.mark.parametrize(
+    "other_status", [RecordingStatus.INTERRUPTED, RecordingStatus.FAILED]
+)
+def test_recording_sources_finalize_independently_without_changing_attempt_status(
+    db, clock, other_status
+):
+    world = seed_world(db)
+    webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
+    screen = add_recording(db, world.attempt.id, "screen", other_status)
+
+    finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+
+    assert webcam.status is RecordingStatus.COMPLETED
+    assert webcam.ended_at == BASE
+    assert screen.status is other_status
+    assert screen.ended_at is None
+    assert world.attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_recovered_recording_gap_is_finalized_normally(db, clock, monkeypatch):
+    world = seed_world(db)
+    webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
+    monkeypatch.setattr(interruption_service, "_utc_now", clock)
+
+    interruption = report_source_unavailable(
+        db, world.attempt.id, InterruptionSource.WEBCAM
+    )
+    assert interruption.outcome is InterruptionOutcome.INTERRUPTED
+    assert webcam.status is RecordingStatus.INTERRUPTED
+
+    clock.advance(15)
+    recovery = report_source_recovered(
+        db, world.attempt.id, InterruptionSource.WEBCAM
+    )
+    assert recovery.outcome is InterruptionOutcome.RECOVERED
+    assert webcam.status is RecordingStatus.RECORDING
+    assert recovery.state.attempt_status is AttemptStatus.IN_PROGRESS
+
+    finalization_instant = clock()
+    finalize_attempt_recordings(
+        db, world.attempt.id, now_fn=lambda: finalization_instant
+    )
+
+    assert webcam.status is RecordingStatus.COMPLETED
+    assert webcam.ended_at == finalization_instant
+    assert world.attempt.status is AttemptStatus.IN_PROGRESS
+
+
+@pytest.mark.parametrize(
+    "status", [RecordingStatus.PENDING, RecordingStatus.STARTING]
+)
+def test_pending_or_starting_recording_is_inconsistent_at_finalization(
+    db, clock, status
+):
+    world = seed_world(db)
+    webcam = add_recording(db, world.attempt.id, "webcam", status)
+
+    with pytest.raises(InconsistentRecordingFinalizationStateError):
+        finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+
+    assert webcam.status is status
+    assert webcam.ended_at is None
+    assert world.attempt.status is AttemptStatus.IN_PROGRESS
+
+
+def test_failed_and_completed_sources_keep_their_existing_state(db, clock):
+    world = seed_world(db)
+    old_end = BASE - timedelta(seconds=3)
+    webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.FAILED)
+    screen = add_recording(
+        db,
+        world.attempt.id,
+        "screen",
+        RecordingStatus.COMPLETED,
+        started_at=BASE - timedelta(minutes=1),
+        ended_at=old_end,
+    )
+
+    finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+
+    assert webcam.status is RecordingStatus.FAILED
+    assert webcam.ended_at is None
+    assert screen.status is RecordingStatus.COMPLETED
+    assert screen.ended_at == old_end
+    assert db.execute(
+        select(func.count())
+        .select_from(RecordingMetadata)
+        .where(RecordingMetadata.attempt_id == world.attempt.id)
+    ).scalar_one() == 2
+
+
+def test_missing_recording_rows_are_not_created(db, clock):
+    world = seed_world(db)
+
+    finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+
+    assert db.execute(
+        select(func.count())
+        .select_from(RecordingMetadata)
+        .where(RecordingMetadata.attempt_id == world.attempt.id)
+    ).scalar_one() == 0
+
+
+def test_repeated_recording_finalization_preserves_original_end_times(
+    db, clock, monkeypatch
+):
+    world = seed_world(db)
+    webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
+    screen = add_recording(db, world.attempt.id, "screen", RecordingStatus.RECORDING)
+    transaction_calls = []
+    monkeypatch.setattr(db, "commit", lambda: transaction_calls.append("commit"))
+    monkeypatch.setattr(db, "rollback", lambda: transaction_calls.append("rollback"))
+
+    finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+    original_ends = (webcam.ended_at, screen.ended_at)
+    clock.advance(60)
+    finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
+
+    assert webcam.status is RecordingStatus.COMPLETED
+    assert screen.status is RecordingStatus.COMPLETED
+    assert (webcam.ended_at, screen.ended_at) == original_ends == (BASE, BASE)
+    assert transaction_calls == []
