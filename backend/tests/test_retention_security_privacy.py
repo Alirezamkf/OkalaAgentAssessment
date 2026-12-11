@@ -836,6 +836,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Identity matching and the FR-11 lockout are decided by the Issue #88
         # and Issue #90 services; the route only maps outcomes to HTTP.
         "/api/v1/candidates/identity-verification",
+        # Issue #111: candidate assessment start accepts an invitation token
+        # and delegates preparation/startup rules to existing services. Its
+        # response omits questions, options, answers, scores, and the token.
+        "/api/v1/candidates/assessment/start",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
