@@ -38,9 +38,11 @@ class CandidateRecordingSessionRequest(SessionCapabilityRequestFields):
     a transition from its currently persisted status. The backend validates the
     transition graph and remains authoritative.
 
-    Issue #144 adds ``session_capability``, the server-generated ownership
-    credential. It is inherited from ``SessionCapabilityRequestFields`` so the
-    redaction of the value in ``repr()`` is defined once.
+    Issue #144 adds ``session_capability``, the browser-generated ownership
+    credential. The browser makes it, persists it, and presents it; the Backend
+    only checks its shape and compares its digest. It is inherited from
+    ``SessionCapabilityRequestFields`` so the redaction of the value in
+    ``repr()`` is defined once.
     """
 
     token: Annotated[str, SkipValidation]
@@ -104,9 +106,12 @@ class CandidateRecordingRecoveryState(StrictModel):
 class CandidateRecordingSessionResponse(SessionCapabilityResponseFields):
     """Persisted source states without attempt identity or private metadata.
 
-    Issue #144 adds ``session_capability``, populated only when this response is
-    the one that handed ownership to the browser. It is ``None`` on every
-    ordinary update, so the credential is not repeated on each call.
+    Issue #144 adds ``session_capability`` as a permanently ``None`` compatibility
+    slot. The browser already holds the capability it generated, so there is
+    nothing for the Backend to hand back, and re-issuing one would recreate the
+    exposure the browser-generated design removes. The key is retained so a
+    client that still reads it does not break while the value it reads is never a
+    credential.
     """
 
     session_id: UUID

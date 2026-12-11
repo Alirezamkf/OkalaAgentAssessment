@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies.agent_client import AGENT_SERVICE_CLIENT_STATE_KEY
@@ -16,6 +17,7 @@ from app.api.v1.hr_accounts import router as hr_accounts_router
 from app.api.v1.hr_attempt_event_summary import router as hr_attempt_event_summary_router
 from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
+from app.core.exceptions import request_validation_exception_handler
 from app.core.config import settings
 from app.integrations.agents.agent_client import AgentServiceClient
 
@@ -52,6 +54,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(CorrelationIdMiddleware)
+
+# Issue #144: FastAPI's default validation handler echoes the rejected value of
+# an unknown field, which can be a live session capability. This handler drops
+# that value and keeps the error type, location, and message.
+app.add_exception_handler(
+    RequestValidationError, request_validation_exception_handler
+)
 
 
 app.include_router(auth_router)

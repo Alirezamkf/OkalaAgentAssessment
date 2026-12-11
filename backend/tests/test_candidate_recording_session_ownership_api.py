@@ -26,17 +26,26 @@ a database-free test.
 
 The scenario these tests are built around
 -----------------------------------------
-The first ``POST /api/v1/candidates/recording-session`` persists the capability
-digest and then returns the raw capability. If that response never reaches the
-browser, the attempt is owned by a browser that cannot prove it. The browser
-must be able to retry with the same bootstrap nonce and receive the identical
-capability, while a different browser must not be able to claim the attempt.
+The browser generates its own capability, persists it in session-scoped storage,
+and sends it on the first request. The Backend stores only its SHA-256 digest and
+returns no capability at all. A retry carries the same persisted value, so it
+matches the digest and is idempotent. A second browser holds a different value,
+so it cannot match and is refused.
+
+The regression this module now guards
+-------------------------------------
+An earlier design let the server derive the capability from a client-supplied
+bootstrap nonce. A second browser that knew the owner's nonce could then get the
+owner's capability re-derived for it and take over the attempt. That is exactly
+what ``test_a_second_browser_with_its_own_capability_is_refused`` and
+``test_a_nonce_like_extra_value_grants_no_authority`` pin down.
 """
 
 import os
 
 import pytest
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 
 # ``app.core.config`` refuses to import without a DATABASE_URL. A value is
@@ -45,6 +54,7 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.api.v1 import candidate_recordings
+from app.core.exceptions import request_validation_exception_handler
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus
 from app.models.attempt_event import AttemptEventType
@@ -52,19 +62,39 @@ from app.models.recording_metadata import RecordingStatus
 from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.schemas.recording_session import RecordingSource
 from app.services import candidate_reentry, recording_interruption, recording_session
-from app.services.session_capability import derive_session_capability
+from app.services.session_capability import (
+    CAPABILITY_BYTES,
+    CAPABILITY_LENGTH,
+    digest_session_capability,
+)
 
 ENDPOINT = "/api/v1/candidates/recording-session"
 TOKEN = "T" * 43
 SESSION_ID = "00000000-0000-0000-0000-000000000001"
 
-# A 64-character lowercase hex bootstrap nonce, the shape the contract requires.
-NONCE = "a1" * 32
-OTHER_NONCE = "b2" * 32
 
-# The dedicated Backend secret. Not an invitation token, not a database
-# credential, not the Agent Service shared secret.
-DERIVATION_KEY = "k" * 48
+def browser_capability() -> str:
+    """A capability shaped exactly as the browser generates one.
+
+    32 CSPRNG bytes as 43 URL-safe Base64 characters, which is what
+    ``crypto.getRandomValues`` plus URL-safe Base64 without padding produces.
+    The Backend has no generator, so the tests stand in for the browser.
+    """
+
+    import secrets
+
+    value = secrets.token_urlsafe(CAPABILITY_BYTES)
+    assert len(value) == CAPABILITY_LENGTH
+    return value
+
+
+# This browser's capability, and a second browser's own distinct one.
+CAPABILITY = browser_capability()
+OTHER_CAPABILITY = browser_capability()
+
+# A 64-character lowercase hex value: the shape the removed bootstrap nonce had.
+# It must carry no authority of any kind.
+NONCE_LIKE = "a1" * 32
 
 NOW = __import__("datetime").datetime(2026, 12, 11, 9, 0, tzinfo=__import__("datetime").timezone.utc)
 DEADLINE = NOW + __import__("datetime").timedelta(minutes=20)
@@ -217,61 +247,48 @@ def _install_fakes(monkeypatch, attempt, *, invitation_outcome=None):
 def api(monkeypatch):
     """A minimal app carrying only the route under test, with a fake session."""
 
-    def _make(attempt, *, invitation_outcome=None, derivation_key=DERIVATION_KEY):
+    def _make(attempt, *, invitation_outcome=None):
         db = _install_fakes(monkeypatch, attempt, invitation_outcome=invitation_outcome)
-        monkeypatch.setattr(
-            candidate_recordings,
-            "load_session_capability_derivation_secret",
-            lambda: None if derivation_key is None else _Secret(derivation_key),
-        )
         app = FastAPI()
         app.include_router(candidate_recordings.router)
+        # Mirrors ``app.main``: without this handler the app would fall back to
+        # FastAPI's default, which echoes an unknown field's value back.
+        app.add_exception_handler(
+            RequestValidationError, request_validation_exception_handler
+        )
         app.dependency_overrides[get_db] = lambda: db
         return TestClient(app), db
 
     return _make
 
 
-class _Secret:
-    """The tiny slice of ``SecretStr`` the route uses."""
-
-    def __init__(self, value):
-        self._value = value
-
-    def get_secret_value(self):
-        return self._value
-
-
-def post(client, *, nonce=NONCE, capability=None, source="webcam"):
+def post(client, *, capability=CAPABILITY, source="webcam", extra=None):
     """One browser request, shaped exactly as the contract expects."""
 
     payload = {"token": TOKEN, "session_id": SESSION_ID, "source": source}
-    if nonce is not None:
-        payload["bootstrap_nonce"] = nonce
     if capability is not None:
         payload["session_capability"] = capability
+    if extra:
+        payload.update(extra)
     return client.post(ENDPOINT, json=payload)
 
 
 # ---------------------------------------------------------------------------
-# 1. The first request claims ownership and returns a capability
+# 1. The first request claims ownership and returns no capability
 # ---------------------------------------------------------------------------
 
 
-def test_the_first_request_claims_ownership_and_returns_a_capability(api):
+def test_the_first_request_claims_ownership_and_returns_no_capability(api):
     attempt = FakeAttempt()
     client, db = api(attempt)
 
     response = post(client)
 
     assert response.status_code == 200
-    capability = response.json()["session_capability"]
-    assert capability is not None
-    # The returned value is the derived one, not the nonce and not the digest.
-    assert capability == derive_session_capability(NONCE, DERIVATION_KEY)
-    assert capability != NONCE
+    # The browser generated the capability, so the Backend returns nothing.
+    assert response.json()["session_capability"] is None
     assert attempt.active_session_id_hash is not None
-    assert attempt.active_session_id_hash != capability
+    assert attempt.active_session_id_hash == digest_session_capability(CAPABILITY)
     assert len(attempt.active_session_id_hash) == 64
     assert db.commits == 1
     assert db.rollbacks == 0
@@ -297,30 +314,39 @@ def test_the_digest_is_never_returned_in_the_response(api):
     assert "active_session_id_hash" not in response.text
 
 
+def test_the_capability_is_never_returned_in_the_response(api):
+    attempt = FakeAttempt()
+    client, _ = api(attempt)
+
+    response = post(client)
+
+    assert CAPABILITY not in response.text
+
+
 # ---------------------------------------------------------------------------
-# 2. The lost-response retry returns the identical capability
+# 2. The retry after a lost response is safe
 # ---------------------------------------------------------------------------
 
 
-def test_a_same_nonce_retry_after_a_lost_response_returns_the_same_capability(api):
+def test_a_retry_after_a_lost_response_succeeds_with_the_same_capability(api):
     """The failure this whole mechanism exists for.
 
     The first response is discarded without the browser ever reading it, which is
-    exactly what a dropped connection produces. The retry carries the same nonce.
+    exactly what a dropped connection produces. The browser still holds the
+    capability it persisted before the first request, so it resends that value.
     """
 
     attempt = FakeAttempt()
     client, db = api(attempt)
 
     first = post(client)
-    lost_capability = first.json()["session_capability"]
+    assert first.status_code == 200
     digest_after_claim = attempt.active_session_id_hash
 
-    # The browser never saw ``lost_capability``; it retries with the same nonce.
     retry = post(client)
 
     assert retry.status_code == 200
-    assert retry.json()["session_capability"] == lost_capability
+    assert retry.json()["session_capability"] is None
     assert attempt.active_session_id_hash == digest_after_claim
 
 
@@ -355,19 +381,40 @@ def test_the_retry_works_while_the_attempt_is_in_progress(api):
 
     assert first.status_code == 200
     assert retry.status_code == 200
-    assert retry.json()["session_capability"] == first.json()["session_capability"]
+
+
+def test_a_retry_claims_an_attempt_whose_digest_was_never_persisted(api):
+    """A retry claims an attempt that still has no digest.
+
+    Scope, stated honestly: this simulates the post-rollback state by clearing
+    the fake's digest directly. It does not drive a real transaction rollback --
+    that needs a database, which these tests deliberately do not use. What it
+    proves is the service's behaviour on an unowned row: a presented capability
+    claims it. The rollback that produces that state is asserted separately, on
+    the 422 path, where ``db.rollbacks`` is checked.
+    """
+
+    attempt = FakeAttempt()
+    client, db = api(attempt)
+
+    assert post(client).status_code == 200
+    # Stand in for a transaction that never committed: the row has no digest.
+    attempt.active_session_id_hash = None
+
+    second = post(client)
+
+    assert second.status_code == 200
+    assert attempt.active_session_id_hash == digest_session_capability(CAPABILITY)
 
 
 def test_a_browser_holding_the_capability_is_not_reissued_it(api):
-    """Once the browser has the capability, ordinary calls do not repeat it."""
+    """Ordinary calls never repeat the value, because it is never sent at all."""
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
 
-    first = post(client)
-    capability = first.json()["session_capability"]
-
-    second = post(client, nonce=None, capability=capability, source="screen")
+    post(client)
+    second = post(client, source="screen")
 
     assert second.status_code == 200
     assert second.json()["session_capability"] is None
@@ -378,39 +425,90 @@ def test_a_browser_holding_the_capability_is_not_reissued_it(api):
 # ---------------------------------------------------------------------------
 
 
-def test_a_different_nonce_is_rejected(api):
+def test_a_second_browser_with_its_own_capability_is_refused(api):
     attempt = FakeAttempt()
     client, db = api(attempt)
 
     post(client)
     digest_after_claim = attempt.active_session_id_hash
 
-    intruder = post(client, nonce=OTHER_NONCE)
+    intruder = post(client, capability=OTHER_CAPABILITY)
 
     assert intruder.status_code == 409
     assert attempt.active_session_id_hash == digest_after_claim
     assert intruder.json()["detail"]
+    # The refusal carries no capability and no digest.
     assert "session_capability" not in intruder.text
+    assert OTHER_CAPABILITY not in intruder.text
+    assert digest_after_claim not in intruder.text
 
 
-def test_a_different_nonce_is_recorded_as_a_blocked_takeover(api):
+def test_a_second_browser_is_recorded_as_a_blocked_takeover(api):
     attempt = FakeAttempt()
     client, db = api(attempt)
 
     post(client)
-    post(client, nonce=OTHER_NONCE)
+    post(client, capability=OTHER_CAPABILITY)
 
     assert [event.event_type for event in db.events] == [
         AttemptEventType.CONCURRENT_SESSION_BLOCKED
     ]
 
 
-def test_a_request_with_no_nonce_and_no_capability_is_rejected_once_owned(api):
+def test_a_nonce_like_extra_value_grants_no_authority(api):
+    """The exact CI regression: a nonce-shaped value must buy nothing.
+
+    A second browser that also knew the owner's nonce could previously get the
+    owner's capability re-derived for it, which is how the failing CI test got a
+    200 where it expected a 409. The field does not exist any more, and the strict
+    request model rejects it outright, so the attempt is untouched either way.
+    """
+
+    attempt = FakeAttempt()
+    client, db = api(attempt)
+
+    post(client)
+    digest_after_claim = attempt.active_session_id_hash
+
+    intruder = post(
+        client,
+        capability=OTHER_CAPABILITY,
+        extra={"bootstrap_nonce": NONCE_LIKE},
+    )
+
+    # The unknown field is refused by the parser, before the route runs at all.
+    assert intruder.status_code == 422
+    assert attempt.active_session_id_hash == digest_after_claim
+    # Neither the owner's capability nor the persisted digest comes back. The
+    # validation handler strips submitted values from every error, so the
+    # nonce-shaped string sent in the unknown field is not echoed either: the
+    # field is rejected, and its value is removed from the response.
+    assert "session_capability" not in intruder.text
+    assert CAPABILITY not in intruder.text
+    assert digest_after_claim not in intruder.text
+
+
+def test_a_nonce_like_value_presented_as_the_capability_is_refused(api):
+    """A nonce-shaped value in the capability slot is malformed, not authority."""
+
+    attempt = FakeAttempt()
+    client, db = api(attempt)
+
+    post(client)
+    digest_after_claim = attempt.active_session_id_hash
+
+    intruder = post(client, capability=NONCE_LIKE)
+
+    assert intruder.status_code == 409
+    assert attempt.active_session_id_hash == digest_after_claim
+
+
+def test_a_request_with_no_capability_is_rejected_once_owned(api):
     attempt = FakeAttempt()
     client, _ = api(attempt)
 
     post(client)
-    response = post(client, nonce=None)
+    response = post(client, capability=None)
 
     assert response.status_code == 409
 
@@ -420,58 +518,27 @@ def test_a_malformed_capability_is_rejected_once_owned(api):
     client, _ = api(attempt)
 
     post(client)
-    response = post(client, nonce=OTHER_NONCE, capability="not-a-capability")
+    response = post(client, capability="not-a-capability")
 
     assert response.status_code == 409
 
 
 # ---------------------------------------------------------------------------
-# 4. A missing or invalid secret cannot create unrecoverable ownership
+# 4. A claim without a usable capability is a client error, not a server fault
 # ---------------------------------------------------------------------------
 
 
-def test_a_missing_secret_cannot_claim_ownership(api):
-    """No secret means no derivable capability, so no claim is made at all."""
+def test_a_request_with_no_capability_is_rejected_as_a_client_error(api):
+    """An unowned attempt cannot be claimed without the browser's capability.
 
-    attempt = FakeAttempt()
-    client, db = api(attempt, derivation_key=None)
-
-    response = post(client)
-
-    assert response.status_code == 500
-    # Nothing was persisted, so the attempt is still unowned and still claimable.
-    assert attempt.active_session_id_hash is None
-    assert db.flushes == 0
-    assert db.commits == 0
-    assert db.rollbacks == 1
-
-
-def test_a_missing_secret_leaves_the_attempt_claimable_once_configured(api):
-    attempt = FakeAttempt()
-    client, _ = api(attempt, derivation_key=None)
-
-    assert post(client).status_code == 500
-    assert attempt.active_session_id_hash is None
-
-    # The same deployment, now configured: the claim succeeds and is recoverable.
-    client2, _ = api(attempt, derivation_key=DERIVATION_KEY)
-    first = post(client2)
-    assert first.status_code == 200
-    capability = first.json()["session_capability"]
-    assert post(client2).json()["session_capability"] == capability
-
-
-def test_a_request_with_no_nonce_is_rejected_as_a_client_error(api):
-    """A claim with no nonce could never be recovered, so it is refused.
-
-    The missing value is the request's fault, not the deployment's, so the route
-    answers 422 and the Frontend can fix it by sending a nonce.
+    The missing value is the request's fault, so the route answers 422 and the
+    Frontend can fix it by generating a capability and resending.
     """
 
     attempt = FakeAttempt()
     client, db = api(attempt)
 
-    response = post(client, nonce=None)
+    response = post(client, capability=None)
 
     assert response.status_code == 422
     assert attempt.active_session_id_hash is None
@@ -480,11 +547,15 @@ def test_a_request_with_no_nonce_is_rejected_as_a_client_error(api):
     assert db.rollbacks == 1
 
 
-def test_a_malformed_nonce_is_rejected_as_a_client_error(api):
+@pytest.mark.parametrize(
+    "value",
+    ["not-a-capability", "a1" * 32, "x" * 44, "!" * 43, "a" * 42],
+)
+def test_a_malformed_capability_cannot_claim_an_unowned_attempt(api, value):
     attempt = FakeAttempt()
     client, db = api(attempt)
 
-    response = post(client, nonce="not-a-nonce")
+    response = post(client, capability=value)
 
     assert response.status_code == 422
     assert attempt.active_session_id_hash is None
@@ -492,82 +563,44 @@ def test_a_malformed_nonce_is_rejected_as_a_client_error(api):
     assert db.rollbacks == 1
 
 
-def test_a_short_nonce_is_rejected_as_a_client_error(api):
-    attempt = FakeAttempt()
-    client, db = api(attempt)
-
-    response = post(client, nonce="a1" * 31)
-
-    assert response.status_code == 422
-    assert attempt.active_session_id_hash is None
-    assert db.flushes == 0
-    assert db.rollbacks == 1
-
-
-def test_an_uppercase_nonce_is_rejected_as_a_client_error(api):
-    """The contract fixes lowercase hex, so uppercase is malformed, not accepted."""
-
-    attempt = FakeAttempt()
-    client, db = api(attempt)
-
-    response = post(client, nonce="A1" * 32)
-
-    assert response.status_code == 422
-    assert attempt.active_session_id_hash is None
-    assert db.flushes == 0
-
-
-def test_a_nonce_of_the_right_length_but_wrong_alphabet_is_rejected(api):
-    attempt = FakeAttempt()
-    client, db = api(attempt)
-
-    response = post(client, nonce="zz" * 32)
-
-    assert response.status_code == 422
-    assert attempt.active_session_id_hash is None
-    assert db.flushes == 0
-
-
-def test_a_nonce_failure_does_not_echo_the_nonce(api):
-    """The 422 detail is fixed, so a malformed nonce cannot come back in the body."""
+def test_a_capability_failure_does_not_echo_the_capability(api):
+    """The 422 detail is fixed, so a malformed value cannot come back in the body."""
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
-    malformed = "not-a-nonce-abc123"
+    malformed = "not-a-capability-abc123"
 
-    response = post(client, nonce=malformed)
+    response = post(client, capability=malformed)
 
     assert response.status_code == 422
     assert malformed not in response.text
     assert "session_capability" not in response.text
 
 
-def test_a_nonce_failure_leaves_the_attempt_claimable_by_a_corrected_request(api):
+def test_a_capability_failure_leaves_the_attempt_claimable_by_a_corrected_request(api):
     """A 422 must not poison the row: the same attempt still accepts a good claim."""
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
 
-    assert post(client, nonce=None).status_code == 422
+    assert post(client, capability=None).status_code == 422
     assert attempt.active_session_id_hash is None
 
     good = post(client)
     assert good.status_code == 200
-    assert good.json()["session_capability"] is not None
     assert attempt.active_session_id_hash is not None
 
 
 # ---------------------------------------------------------------------------
-# 5. The capability and the nonce are not echoed anywhere
+# 5. The capability is not echoed anywhere
 # ---------------------------------------------------------------------------
 
 
-def test_a_validation_error_does_not_echo_the_capability_or_the_nonce(api):
-    """A 422 is generated by Pydantic; neither secret may appear in it."""
+def test_a_validation_error_does_not_echo_the_capability(api):
+    """A 422 is generated by Pydantic; the credential may not appear in it."""
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
-    capability = derive_session_capability(NONCE, DERIVATION_KEY)
 
     response = client.post(
         ENDPOINT,
@@ -575,20 +608,19 @@ def test_a_validation_error_does_not_echo_the_capability_or_the_nonce(api):
             "token": TOKEN,
             "session_id": SESSION_ID,
             "source": "not-a-source",
-            "session_capability": capability,
-            "bootstrap_nonce": NONCE,
+            "session_capability": CAPABILITY,
         },
     )
 
     assert response.status_code == 422
-    assert capability not in response.text
-    assert NONCE not in response.text
+    assert CAPABILITY not in response.text
 
 
-def test_an_unknown_field_is_rejected_without_echoing_the_secrets(api):
+def test_an_unknown_field_is_rejected_without_echoing_the_capability(api):
+    """A smuggled field is refused and the real capability is not echoed."""
+
     attempt = FakeAttempt()
     client, _ = api(attempt)
-    capability = derive_session_capability(NONCE, DERIVATION_KEY)
 
     response = client.post(
         ENDPOINT,
@@ -596,47 +628,131 @@ def test_an_unknown_field_is_rejected_without_echoing_the_secrets(api):
             "token": TOKEN,
             "session_id": SESSION_ID,
             "source": "webcam",
-            "session_capability": capability,
-            "bootstrap_nonce": NONCE,
+            "session_capability": CAPABILITY,
             "active_session_id_hash": "f" * 64,
         },
     )
 
     assert response.status_code == 422
-    assert capability not in response.text
-    assert NONCE not in response.text
+    assert CAPABILITY not in response.text
 
 
-def test_a_refused_takeover_does_not_echo_the_capability_or_the_nonce(api):
-    """A second browser presenting its own nonce and a wrong capability is refused.
+def test_a_capability_sent_under_the_wrong_field_name_is_not_echoed(api):
+    """The leak this handler exists for.
 
-    Presenting the *correct* capability is proof of ownership whatever nonce comes
-    with it, so the intruder here supplies a capability that is not the owner's.
+    A client that writes ``capability`` instead of ``session_capability`` sends
+    its live credential under an unknown field name. Pydantic's ``extra_forbidden``
+    error carries the offending value in ``input``, and FastAPI's default handler
+    copies that straight into the 422 body -- which is exactly the surface error
+    trackers and analytics capture. The value must not come back, while the error
+    type and location still tell the client what to fix.
     """
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
 
-    capability = post(client).json()["session_capability"]
-    wrong = derive_session_capability(OTHER_NONCE, DERIVATION_KEY)
-    refused = post(client, nonce=OTHER_NONCE, capability=wrong)
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": TOKEN,
+            "session_id": SESSION_ID,
+            "source": "webcam",
+            "capability": CAPABILITY,
+        },
+    )
 
-    assert refused.status_code == 409
-    assert capability not in refused.text
-    assert wrong not in refused.text
-    assert OTHER_NONCE not in refused.text
+    assert response.status_code == 422
+    # The credential does not come back, in any form.
+    assert CAPABILITY not in response.text
+    assert digest_session_capability(CAPABILITY) not in response.text
+    # Nothing was claimed: the request never reached the route body.
+    assert attempt.active_session_id_hash is None
+
+    # The error still says what was wrong and where, which is what the client
+    # needs in order to correct the field name.
+    detail = response.json()["detail"]
+    assert detail[0]["type"] == "extra_forbidden"
+    assert detail[0]["loc"] == ["body", "capability"]
+    assert "input" not in detail[0]
 
 
-def test_the_derivation_secret_never_appears_in_a_response(api):
+def test_a_capability_sent_as_the_session_id_is_not_echoed(api):
+    """The leak that survives a field-name-only rule.
+
+    A capability pasted into ``session_id`` does not fail as an unknown field; it
+    fails ``uuid_parsing``, a different error type carrying the same ``input``
+    key. Stripping ``input`` only from ``extra_forbidden`` would leave this path
+    open, so the rule is applied to every error type.
+    """
+
+    attempt = FakeAttempt()
+    client, db = api(attempt)
+
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": TOKEN,
+            "session_id": CAPABILITY,
+            "source": "webcam",
+            "session_capability": CAPABILITY,
+        },
+    )
+
+    assert response.status_code == 422
+    # Neither the credential nor its digest comes back, in any form.
+    assert CAPABILITY not in response.text
+    assert digest_session_capability(CAPABILITY) not in response.text
+
+    # The failure is still diagnosable: type and location survive.
+    detail = response.json()["detail"]
+    assert detail[0]["type"] == "uuid_parsing"
+    assert detail[0]["loc"] == ["body", "session_id"]
+    assert "input" not in detail[0]
+
+    # Nothing was claimed and nothing was written: the request never reached
+    # the route body, so the attempt is still unowned and no transaction ran.
+    assert attempt.active_session_id_hash is None
+    assert db.commits == 0
+    assert db.rollbacks == 0
+
+
+def test_a_capability_sent_under_another_wrong_field_name_is_not_echoed(api):
+    """The same rule for a second plausible mistake, not just the reported one."""
+
     attempt = FakeAttempt()
     client, _ = api(attempt)
 
-    response = post(client)
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": TOKEN,
+            "session_id": SESSION_ID,
+            "source": "webcam",
+            "session_capability": CAPABILITY,
+            "session_token": CAPABILITY,
+        },
+    )
 
-    assert DERIVATION_KEY not in response.text
+    assert response.status_code == 422
+    assert CAPABILITY not in response.text
+    assert attempt.active_session_id_hash is None
 
 
-def test_neither_service_module_logs_anything(api):
+def test_a_refused_takeover_does_not_echo_the_capability(api):
+    """A second browser presenting its own capability is refused without a leak."""
+
+    attempt = FakeAttempt()
+    client, _ = api(attempt)
+
+    post(client)
+    refused = post(client, capability=OTHER_CAPABILITY)
+
+    assert refused.status_code == 409
+    assert CAPABILITY not in refused.text
+    assert OTHER_CAPABILITY not in refused.text
+
+
+def test_no_service_module_logs_anything(api):
     """No logger exists in the ownership path, so nothing can be logged from it."""
 
     for module in (candidate_reentry, recording_interruption, recording_session):
@@ -645,18 +761,15 @@ def test_neither_service_module_logs_anything(api):
         assert "logging" not in source
 
 
-def test_the_request_model_redacts_both_secrets():
+def test_the_request_model_redacts_the_capability():
     from app.schemas.candidate_recording_session import CandidateRecordingSessionRequest
 
-    capability = derive_session_capability(NONCE, DERIVATION_KEY)
     request = CandidateRecordingSessionRequest(
         token=TOKEN,
         session_id=SESSION_ID,
         source=RecordingSource.WEBCAM,
-        session_capability=capability,
-        bootstrap_nonce=NONCE,
+        session_capability=CAPABILITY,
     )
 
-    assert capability not in repr(request)
-    assert NONCE not in repr(request)
+    assert CAPABILITY not in repr(request)
     assert TOKEN not in repr(request)

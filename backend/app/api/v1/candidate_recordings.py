@@ -15,7 +15,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.core.config import load_session_capability_derivation_secret
 from app.models.assessment_attempt import AttemptStatus
 from app.models.candidate_consent import CandidateConsent
 from app.models.recording_metadata import RecordingStatus
@@ -42,8 +41,7 @@ from app.services.recording_interruption import (
 )
 from app.services.candidate_reentry import (
     AttemptNotEligibleForSessionError,
-    SessionBootstrapNonceError,
-    SessionBootstrapUnavailableError,
+    SessionCapabilityRejectedError,
     SessionClaimedError,
     establish_session,
 )
@@ -165,30 +163,20 @@ def update_candidate_recording_session(
             raise _unavailable()
 
         # Issue #144: every recording-session call passes through the session
-        # ownership guard first. The first call on an unowned attempt claims it
-        # and receives the capability; every later call must present that
-        # capability, and a different browser is refused and recorded. This runs
-        # before any source reaches Recording, so the attempt is never left
-        # unowned for a second browser to take over.
+        # ownership guard first. The browser generated its capability and
+        # persisted it before this request, so the first call on an unowned
+        # attempt claims it by storing only the digest; every later call must
+        # present the same capability, and a different browser is refused and
+        # recorded. This runs before any source reaches Recording, so the attempt
+        # is never left unowned for a second browser to take over.
         #
-        # The derivation key is loaded here rather than at import time so a
-        # deployment that has not configured it still serves every other route,
-        # and so a claim that cannot be recovered fails as an operational fault
-        # instead of a candidate refusal. It is read from the environment per
-        # call: one dictionary lookup, and it keeps the secret out of module
-        # state. A missing or too-short value is not fatal here; the ownership
-        # service refuses the claim before writing, which leaves the attempt
-        # unowned and claimable rather than owned and unrecoverable.
-        derivation_secret = load_session_capability_derivation_secret()
-        derivation_key = (
-            derivation_secret.get_secret_value() if derivation_secret is not None else None
-        )
+        # The Backend holds no derivation key and generates nothing here: there is
+        # no server-side secret to configure, and no recovery path that could
+        # re-issue a capability to a browser that did not generate it.
         claim = establish_session(
             db,
             attempt.id,
             request.session_capability,
-            bootstrap_nonce=request.bootstrap_nonce,
-            derivation_key=derivation_key,
         )
 
         if request.status is None:
@@ -272,8 +260,8 @@ def update_candidate_recording_session(
             session_id=request.session_id,
             sources=tuple(_source_result(row) for row in state.sources),
             recovery=_recovery_result(db, attempt.id),
-            # Populated only when this call minted the capability, so the
-            # credential is handed over once and not repeated on every update.
+            # Always None: the browser already holds the capability it
+            # generated, and the Backend never returns the raw value.
             session_capability=claim.capability,
         )
         db.commit()
@@ -303,30 +291,20 @@ def update_candidate_recording_session(
         # already uses.
         db.commit()
         raise _unavailable() from None
-    except SessionBootstrapNonceError:
-        # The request itself is incomplete: a new ownership claim needs a
-        # 64-character lowercase hexadecimal bootstrap nonce, and the browser did
-        # not send a usable one. This is the client's error, so it is a 422 rather
-        # than a 500, and the Frontend can fix it by generating a nonce and
-        # resending. Nothing was written, so the attempt is still unowned.
+    except SessionCapabilityRejectedError:
+        # The request is incomplete: claiming an unowned attempt needs the
+        # capability the browser generated for itself, and none usable was
+        # presented. This is the client's error, so it is a 422 rather than a 500,
+        # and the Frontend can fix it by generating a capability, persisting it,
+        # and resending. Nothing was written, so the attempt is still unowned and
+        # still claimable by a corrected request.
         #
-        # The detail is fixed and carries no input, so neither the nonce nor the
-        # capability can be echoed back through the error body.
+        # The detail is fixed and carries no input, so the capability cannot be
+        # echoed back through the error body.
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A bootstrap nonce is required to establish a recording session",
-        ) from None
-    except SessionBootstrapUnavailableError:
-        # The deployment has no usable session capability derivation secret, so no
-        # recoverable ownership can be created. This is an operational fault, not a
-        # candidate refusal: nothing was written, the attempt is still unowned and
-        # still claimable once the deployment is fixed, and the candidate is told
-        # the server failed rather than that their session is gone.
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Recording session could not be updated",
+            detail="A session capability is required to establish a recording session",
         ) from None
     except (
         AttemptNotEligibleForSessionError,

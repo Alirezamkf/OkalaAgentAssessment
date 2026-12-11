@@ -40,50 +40,6 @@ def load_agent_service_shared_secret(
     return SecretStr(value) if value else None
 
 
-SESSION_CAPABILITY_DERIVATION_SECRET_ENV = "SESSION_CAPABILITY_DERIVATION_SECRET"
-MIN_SESSION_CAPABILITY_DERIVATION_SECRET_LENGTH = 32
-
-
-def load_session_capability_derivation_secret(
-    environ: Mapping[str, str] | None = None,
-) -> SecretStr | None:
-    """Load the dedicated key that derives session capabilities (Issue #144).
-
-    A browser that never received the response carrying its capability has to be
-    handed the same value again, or the attempt is lost to a dropped connection.
-    That requires a value the server can recompute instead of remember, so the
-    capability is derived from this key and a client-generated bootstrap nonce.
-
-    The key is deliberately its own secret. Reusing the invitation token, the
-    database credentials, or the Agent Service shared secret would fuse two
-    unrelated trust boundaries: rotating either of those would silently invalidate
-    every live session, and a leak of either would hand over session ownership.
-
-    Returns:
-        The key as a ``SecretStr``, or ``None`` when unset. ``None`` is returned
-        rather than an empty key so the caller can refuse the ownership flow
-        instead of deriving every capability from a value an attacker also knows.
-        A refusal leaves the attempt unowned, which is recoverable; a claim made
-        without a key would not be.
-
-    Raises:
-        ValueError: The value is set but shorter than 32 characters. A short key
-            would make a derived capability guessable to anyone who learns one
-            nonce, so it is rejected at load time rather than stretched.
-    """
-
-    source = os.environ if environ is None else environ
-    value = source.get(SESSION_CAPABILITY_DERIVATION_SECRET_ENV, "").strip()
-    if not value:
-        return None
-    if len(value) < MIN_SESSION_CAPABILITY_DERIVATION_SECRET_LENGTH:
-        raise ValueError(
-            f"{SESSION_CAPABILITY_DERIVATION_SECRET_ENV} must be at least "
-            f"{MIN_SESSION_CAPABILITY_DERIVATION_SECRET_LENGTH} characters"
-        )
-    return SecretStr(value)
-
-
 def load_initial_hr_management_credentials(
     environ: Mapping[str, str] | None = None,
 ) -> tuple[str, SecretStr]:

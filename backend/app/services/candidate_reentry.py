@@ -24,25 +24,22 @@ The approved PRD governs this service:
 * Section 8 (page 11): the approved event types include ``Reentered`` and
   ``ConcurrentSessionBlocked``. Both already exist in
   ``app.models.attempt_event.AttemptEventType``; this service introduces no new
-  event type.
+  event type. This service records ``ConcurrentSessionBlocked`` only. It does
+  not record ``Reentered``: that event is client-reported, and no client event
+  ingestion path exists yet (deferred to a separate issue).
 * FR-23 (page 8) and DD-09 (page 16): a recording stop longer than 120 seconds
   marks the attempt ``Interrupted``. That decision belongs to the interruption
   service and is not re-derived here.
 
 Two entry points, deliberately different
 ----------------------------------------
-``establish_session`` is the **initial handoff**. It runs on the recording-session
-contract, which is the earliest existing candidate-facing exchange that is
-authenticated by the invitation token and runs before either recording source
-reaches ``Recording``. An unowned attempt is claimed here and the raw capability
-is returned to that browser; an owned attempt must present the matching
-capability.
-
-``recover_session_capability`` is the **lost-response retry**. It exists because
-the handoff is not atomic across the network: the digest can be persisted and the
-response still lost. It re-derives the capability from the browser's bootstrap
-nonce and hands the same value back without writing anything. It never claims an
-unowned attempt, so it cannot become a takeover path.
+``establish_session`` is the **initial handoff** and the steady-state guard. It
+runs on the recording-session contract, which is the earliest existing
+candidate-facing exchange that is authenticated by the invitation token and runs
+before either recording source reaches ``Recording``. The browser arrives already
+holding a capability it generated itself; an unowned attempt is claimed by
+persisting the digest of that capability, and an owned attempt must present the
+matching one.
 
 ``reenter_session`` is the **re-entry** path. It requires the attempt to already
 have an owner and refuses an unowned one. That asymmetry is the whole point of
@@ -53,8 +50,26 @@ therefore refused rather than adopted. That fails closed and can lock out a
 legacy attempt created before this feature, which is the correct trade: the
 alternative is an open door onto a running exam.
 
-All three refuse an unowned attempt rather than adopting it, so none of them can
-be the call that hands out ownership to whoever asks first.
+Why the browser generates the capability
+----------------------------------------
+The capability is 32 bytes of the browser's own CSPRNG, encoded as 43 URL-safe
+Base64 characters. The Backend never generates, derives, recovers, or returns it;
+it only checks the shape, hashes the value with SHA-256, and stores that digest.
+
+This replaced an earlier design in which the server derived the capability from a
+client-supplied bootstrap nonce plus a Backend-only key, so a lost response could
+be re-issued. That design was unsound: the nonce was not a secret, so a second
+browser that learned or guessed it could recompute the owner's capability and
+take over the attempt. Client generation removes the problem at the root, because
+there is nothing for the server to reproduce and no derivation key to protect.
+
+Retry safety comes from the browser, not the server. The browser persists its
+capability before its first request and resends the same value on every retry. If
+the first transaction committed, the digest matches and the retry is idempotent;
+if it did not commit, the attempt is still unowned and the retry claims it. The
+only unrecoverable case is the browser losing its own storage, which is a
+candidate-facing problem the Frontend contract documents rather than a server
+recovery path.
 
 Why ownership lives on the attempt row
 --------------------------------------
@@ -95,21 +110,18 @@ never by a read, a refusal, or a retry.
 Why a lost initial response is recoverable
 ------------------------------------------
 The handoff is not atomic across the network. The digest can be persisted and the
-response still lost to a dropped connection, a proxy timeout, or a closed tab,
-which would leave the attempt owned by a browser that never learned its
-capability. Refusing the retry would strand the candidate; letting any retry
-claim the attempt would be the takeover this feature forbids. The capability is
-therefore derived from a client-generated bootstrap nonce and a Backend-only
-derivation key, so the same browser retrying with the same nonce reproduces the
-same value and nothing has to be stored to make that possible. The nonce is not a
-credential: any browser can choose one, and only the derivation key turns it into
-a capability that matches the persisted digest.
+response still lost to a dropped connection, a proxy timeout, or a closed tab.
+Because the browser generated the capability and persisted it before sending the
+first request, it still holds the value after a lost response and simply resends
+it. The server needs no recovery path at all: a retry whose digest matches is
+idempotent, and a retry against a still-unowned attempt claims it normally.
 
-Because recoverability is the point, a claim that could not be recovered is not
-made at all. There is no minted fallback: a random capability cannot be
-reproduced, so persisting one would create exactly the unrecoverable ownership
-this design exists to prevent. A claim therefore requires a usable derivation key
-and a well-formed nonce, and is refused before any write when either is absent.
+The one case that cannot be recovered server-side is the browser losing its own
+storage (a cleared session store, a different browser, a private window). There
+is no way for the server to re-issue a value it never knew, and inventing one
+would be the takeover this feature forbids. That case is documented in the
+Frontend integration contract as a candidate-facing dead end rather than papered
+over with a server-side recovery mechanism.
 """
 
 from dataclasses import dataclass
@@ -123,10 +135,9 @@ from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_event import AttemptEvent, AttemptEventType
 from app.services.session_capability import (
     capability_matches_digest,
-    derive_session_capability,
     digest_session_capability,
     is_capability_expired,
-    is_well_formed_bootstrap_nonce,
+    is_well_formed_capability,
     is_well_formed_digest,
 )
 
@@ -136,12 +147,9 @@ __all__ = [
     "AttemptNotEligibleForReentryError",
     "SessionClaimedError",
     "SessionCapabilityRejectedError",
-    "SessionBootstrapNonceError",
-    "SessionBootstrapUnavailableError",
     "SessionOwnershipOutcome",
     "SessionClaim",
     "establish_session",
-    "recover_session_capability",
     "reenter_session",
     "release_session",
 ]
@@ -183,34 +191,6 @@ class SessionCapabilityRejectedError(SessionOwnershipError):
     """
 
 
-class SessionBootstrapNonceError(SessionOwnershipError):
-    """A claim was attempted without a usable bootstrap nonce.
-
-    This is a *client* error, not a server fault. The browser is required to
-    generate a 64-character lowercase hexadecimal nonce and resend it verbatim on
-    every retry, so a missing or malformed value means the request itself is
-    incomplete or wrong. It is kept distinct from
-    ``SessionBootstrapUnavailableError`` so the route can answer 422 and let the
-    Frontend fix its request, instead of reporting a 500 that would look like a
-    deployment problem and invite a pointless retry loop.
-
-    Nothing is written: the refusal is raised before the digest is persisted, so
-    the attempt stays unowned and remains claimable by a corrected request.
-    """
-
-
-class SessionBootstrapUnavailableError(SessionOwnershipError):
-    """The retry path cannot run because the server has no derivation key.
-
-    Raised by ``recover_session_capability`` when the deployment has not
-    configured a session capability derivation secret. It is a server
-    configuration failure, not a candidate error: the refusal is distinguishable
-    here so the caller can fail the request as an operational fault instead of
-    telling a legitimate browser that its session is gone. Nothing is written and
-    the persisted digest is left exactly as it was.
-    """
-
-
 class SessionOwnershipOutcome(str, Enum):
     """How one ownership operation ended. Internal; never serialized."""
 
@@ -224,12 +204,11 @@ class SessionOwnershipOutcome(str, Enum):
 class SessionClaim:
     """The result of claiming or re-entering a session.
 
-    ``capability`` is the raw value and is the only place it exists on the
-    server. It is populated when this call produced the capability, either by
-    claiming an unowned attempt or by re-deriving it for the browser whose initial
-    response was lost. It is ``None`` on an ordinary idempotent re-entry, where
-    the caller already holds it. The dataclass overrides ``__repr__`` so an
-    accidental log of this object cannot leak it.
+    ``capability`` is always ``None``. The browser generates the capability and
+    the Backend never produces, derives, recovers, or returns it, so there is no
+    raw value for this object to carry. The field is retained so callers and tests
+    can assert that nothing is ever handed back. The dataclass overrides
+    ``__repr__`` so an accidental log of this object cannot leak anything.
 
     ``digest_persisted`` says whether this call wrote a new digest, which is what
     lets a caller tell "you already owned this" from "you just took it" without
@@ -314,8 +293,6 @@ def establish_session(
     attempt_id: int,
     presented_capability: str | None,
     *,
-    bootstrap_nonce: str | None = None,
-    derivation_key: str | None = None,
     now_fn=None,
 ) -> SessionClaim:
     """Hand ownership to the first browser, or verify it for a returning one.
@@ -327,59 +304,43 @@ def establish_session(
 
     The rules, in order:
 
-    1. The attempt must exist, be ``Not Started`` or ``In Progress``, and — when
-       ``In Progress`` — be before its own deadline. A terminal attempt cannot
+    1. The attempt must exist, be ``Not Started`` or ``In Progress``, and, when
+       ``In Progress``, be before its own deadline. A terminal attempt cannot
        hold a session at all.
-    2. If the attempt has no owner, this call claims it: a capability is produced,
-       only its digest is persisted, and the raw value is returned once. This is
-       the only moment the raw capability exists on the server.
+    2. If the attempt has no owner, this call claims it by persisting the SHA-256
+       digest of the capability the browser presented. The raw value is never
+       stored, generated, or returned: the browser already holds it.
     3. If the attempt already has an owner, the presented capability must match
-       it. A different, missing, or malformed capability is refused and recorded
-       as ``ConcurrentSessionBlocked``. The existing owner is never replaced, so
-       a second browser cannot take over by supplying its own session id.
+       the persisted digest. A different, missing, or malformed capability is
+       refused and recorded as ``ConcurrentSessionBlocked``. The existing owner is
+       never replaced, so a second browser cannot take over by supplying its own
+       capability, its own session id, or any other client-chosen value.
     4. A matching capability is idempotent: nothing is written, no new digest is
        persisted, and the attempt's clock, question order, position, and answers
        are untouched.
 
-    How the capability is produced
-    ------------------------------
-    The capability is always *derived*: a keyed function of the browser's bootstrap
-    nonce and the server's derivation key. There is no random/minted path, and that
-    is a deliberate tightening rather than an omission. A minted capability cannot
-    be reproduced, so a claim made with one is unrecoverable if its response is
-    lost, and an unrecoverable claim is the exact defect this issue removes. A
-    claim therefore requires both a well-formed nonce and a usable derivation key,
-    and is refused before anything is written when either is missing.
-
-    The nonce is not authority. It is client-chosen, so any second browser can
-    choose the same one; what it cannot do is produce the capability, because that
-    needs the derivation key. Ownership is still decided solely by the persisted
-    digest.
+    There is no nonce and no derivation step. A claim requires only a well-formed
+    capability, and it is refused before anything is written when the presented
+    value is missing or malformed, so the attempt stays unowned and claimable by a
+    corrected request.
 
     Args:
         db: Caller-owned session. Flushed, never committed or rolled back.
         attempt_id: The attempt resolved from the validated invitation.
-        presented_capability: The capability the browser presented, if any.
-        bootstrap_nonce: The browser's stable bootstrap nonce. Required to claim an
-            unowned attempt; also the input that lets a lost response be recovered.
-        derivation_key: The Backend-only derivation secret. Required to claim.
+        presented_capability: The capability the browser presented. Required to
+            claim an unowned attempt and to keep an owned one.
         now_fn: Injectable server clock for deterministic tests.
 
     Returns:
-        The claim. ``capability`` is populated when this call produced it, which is
-        the initial claim and the lost-response recovery.
+        The claim. ``capability`` is always ``None``: the Backend never hands the
+        raw value back.
 
     Raises:
         AttemptNotEligibleForSessionError: Missing, terminal, or past deadline.
+        SessionCapabilityRejectedError: The attempt has no owner and no usable
+            capability was presented. Nothing is written, so the attempt stays
+            unowned and claimable by a corrected request.
         SessionClaimedError: Another browser owns the attempt.
-        SessionBootstrapNonceError: A claim was attempted without a well-formed
-            bootstrap nonce. This is a client error and the route answers 422.
-            Nothing was written, so the attempt is still unowned and still
-            claimable by a corrected request.
-        SessionBootstrapUnavailableError: A claim was attempted without a usable
-            derivation key. This is a server configuration error and the route
-            answers 500. Nothing was written, so the attempt is still unowned and
-            still claimable once the deployment is configured.
     """
 
     now = _as_utc((now_fn or _utc_now)())
@@ -400,35 +361,27 @@ def establish_session(
         )
 
     if attempt.active_session_id_hash is None:
-        # A claim must be recoverable. The digest can be persisted and the response
-        # still lost, and the only way to hand the same capability back is to
-        # re-derive it from the browser's nonce and the server's key. So a claim
-        # that cannot be derived is not made at all: a minted capability would be
-        # unrecoverable, which is exactly the defect this issue exists to remove.
-        # The refusal happens here, before the digest is written, so a missing or
-        # unusable secret leaves the attempt unowned and claimable rather than
-        # owned by a browser that can never prove it.
-        #
-        # The two refusals are deliberately different types. A missing key is the
-        # deployment's fault (500); a missing or malformed nonce is the request's
-        # fault (422). The key is checked first so that a deployment which is
-        # simply not configured reports that, rather than blaming the browser for
-        # a nonce it may well have sent correctly.
-        if not derivation_key:
-            raise SessionBootstrapUnavailableError(
-                "Session capability derivation is not configured"
+        # The browser generated this capability and persisted it before sending
+        # the request, so the server only has to record the digest. A missing or
+        # malformed value is refused here, before any write, which leaves the
+        # attempt unowned and claimable by a corrected request. There is no
+        # server-side generation and no derivation key: a value the server
+        # invented could never be presented again by the browser, and deriving one
+        # from a client-chosen input is exactly the takeover this design removes.
+        # No event is recorded, because nothing was blocked: there is no session
+        # for a second browser to have been kept out of.
+        if not is_well_formed_capability(presented_capability):
+            raise SessionCapabilityRejectedError(
+                "A session capability is required to establish a session"
             )
-        if not is_well_formed_bootstrap_nonce(bootstrap_nonce):
-            raise SessionBootstrapNonceError(
-                "A bootstrap nonce is required to establish a session"
-            )
-        capability = derive_session_capability(bootstrap_nonce, derivation_key)
-        attempt.active_session_id_hash = digest_session_capability(capability)
+        attempt.active_session_id_hash = digest_session_capability(
+            presented_capability
+        )
         db.flush()
         return SessionClaim(
             outcome=SessionOwnershipOutcome.CLAIMED,
             attempt_id=attempt.id,
-            capability=capability,
+            capability=None,
             digest_persisted=True,
         )
 
@@ -440,29 +393,9 @@ def establish_session(
     if not capability_matches_digest(
         presented_capability or "", attempt.active_session_id_hash
     ):
-        # Issue #144 retry safety: before refusing, consider the one legitimate
-        # case where a browser holds no capability for an attempt it did establish.
-        # Its initial response was lost after the digest was persisted, so it has
-        # the nonce it generated but never saw the capability. Re-deriving from
-        # that nonce either reproduces the persisted digest, in which case this is
-        # the same browser and it is handed the value again without any write, or
-        # it does not, in which case this is a different browser and the refusal
-        # below stands. The nonce alone cannot pass this test without the key.
-        if bootstrap_nonce is not None and is_well_formed_bootstrap_nonce(
-            bootstrap_nonce
-        ):
-            if not derivation_key:
-                raise SessionBootstrapUnavailableError(
-                    "Session capability derivation is not configured"
-                )
-            recovered = derive_session_capability(bootstrap_nonce, derivation_key)
-            if capability_matches_digest(recovered, attempt.active_session_id_hash):
-                return SessionClaim(
-                    outcome=SessionOwnershipOutcome.REENTERED,
-                    attempt_id=attempt.id,
-                    capability=recovered,
-                    digest_persisted=False,
-                )
+        # The persisted digest is the only authority. A second browser's own
+        # capability does not match it, and no client-chosen value can be
+        # substituted for it, so this is a blocked takeover and is recorded.
         _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
         raise SessionClaimedError("Assessment attempt already has an active session")
 
@@ -473,112 +406,6 @@ def establish_session(
         digest_persisted=False,
     )
 
-
-def recover_session_capability(
-    db: Session,
-    attempt_id: int,
-    bootstrap_nonce: str | None,
-    *,
-    derivation_key: str | None,
-    now_fn=None,
-) -> SessionClaim:
-    """Re-issue the capability to the same bootstrap identity, without writing.
-
-    This is the answer to a lost initial response. The first call may have
-    persisted the digest and then had its response dropped by the network, the
-    proxy, or a closed tab. The browser that made that call holds no capability,
-    and the attempt now looks owned to everyone, including its rightful owner.
-
-    The recovery is possible only because the capability was derived rather than
-    randomly minted: recomputing it from the same nonce and the same key yields
-    the same value, so the digest already on the row is untouched and nothing is
-    written. That is why this path is safe to expose to a retry.
-
-    What it refuses, and why each refusal is the safe one:
-
-    * An unowned attempt. Recovery re-issues; it never claims. If the attempt has
-      no owner, there is no capability to recover and this call must not become a
-      way to acquire one.
-    * An attempt whose status or deadline makes it ineligible, by the same rules
-      as ``reenter_session``.
-    * A missing or malformed nonce. Without a nonce there is nothing to derive
-      from, and the stored digest is not reversible.
-    * A nonce whose derived capability does not match the persisted digest. That
-      is a different browser, and it is refused and recorded exactly like any
-      other blocked takeover. The refusal is the same uniform one, so it does not
-      reveal that a session exists elsewhere.
-    * A missing derivation key, as an operational error rather than a candidate
-      one (``SessionBootstrapUnavailableError``), because the deployment is
-      misconfigured and the candidate did nothing wrong.
-
-    The nonce is not a credential. It is client-chosen and therefore guessable in
-    the sense that any browser can pick the same value; the derivation key is what
-    makes the derived capability unforgeable. Presenting a nonce proves nothing on
-    its own, which is why the digest comparison still decides.
-
-    Args:
-        db: Caller-owned session. Flushed, never committed or rolled back.
-        attempt_id: The attempt resolved from the validated invitation.
-        bootstrap_nonce: The nonce the browser used on its first call.
-        derivation_key: The Backend-only derivation secret.
-        now_fn: Injectable server clock for deterministic tests.
-
-    Returns:
-        A claim with ``outcome=REENTERED``, the recovered ``capability``, and
-        ``digest_persisted=False``: the value is handed over again but the row is
-        not touched.
-
-    Raises:
-        AttemptNotEligibleForReentryError: Missing, not ``In Progress``, or past
-            its deadline.
-        SessionCapabilityRejectedError: The attempt has no owner, or no usable
-            nonce was supplied.
-        SessionClaimedError: The derived capability does not match the persisted
-            digest, so this is not the browser that established the session.
-        SessionBootstrapUnavailableError: No derivation key is configured.
-    """
-
-    now = _as_utc((now_fn or _utc_now)())
-    attempt = _lock_attempt(db, attempt_id)
-    if attempt is None or attempt.status is not AttemptStatus.IN_PROGRESS:
-        raise AttemptNotEligibleForReentryError(
-            "Assessment attempt is not available for re-entry"
-        )
-    if is_capability_expired(_as_utc(attempt.deadline_at), now):
-        raise AttemptNotEligibleForReentryError(
-            "Assessment attempt is not available for re-entry"
-        )
-
-    if attempt.active_session_id_hash is None:
-        raise SessionCapabilityRejectedError(
-            "This assessment has no active session to re-enter"
-        )
-
-    if not is_well_formed_digest(attempt.active_session_id_hash):
-        raise SessionClaimedError("Assessment attempt has an active session")
-
-    if not is_well_formed_bootstrap_nonce(bootstrap_nonce):
-        raise SessionCapabilityRejectedError(
-            "This assessment has no active session to re-enter"
-        )
-
-    if not derivation_key:
-        raise SessionBootstrapUnavailableError(
-            "Session capability derivation is not configured"
-        )
-
-    capability = derive_session_capability(bootstrap_nonce, derivation_key)
-    if not capability_matches_digest(capability, attempt.active_session_id_hash):
-        _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
-        raise SessionClaimedError("Assessment attempt already has an active session")
-
-    _append_event(db, attempt.id, AttemptEventType.REENTERED, now)
-    return SessionClaim(
-        outcome=SessionOwnershipOutcome.REENTERED,
-        attempt_id=attempt.id,
-        capability=capability,
-        digest_persisted=False,
-    )
 
 
 def reenter_session(
@@ -605,8 +432,10 @@ def reenter_session(
     re-entry (section 5.3).
 
     A matching capability is idempotent: the attempt, its clock, its question
-    order, its position, and its answers are untouched, no new digest is written,
-    and ``Reentered`` is recorded.
+    order, its position, and its answers are untouched, and no new digest is
+    written. No ``Reentered`` event is recorded here: this branch is also reached
+    by the second recording source and by a plain retry, so the Backend cannot
+    tell a genuine re-entry apart from them. See the note at the return.
 
     Args:
         db: Caller-owned session. Flushed, never committed or rolled back.
@@ -650,7 +479,15 @@ def reenter_session(
         _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
         raise SessionClaimedError("Assessment attempt already has an active session")
 
-    _append_event(db, attempt.id, AttemptEventType.REENTERED, now)
+    # No event is written here. ``Reentered`` is a client-reported event: the
+    # browser knows it genuinely re-entered an assessment, and the Backend cannot
+    # tell that apart from the second recording source of the same initialization
+    # exchange, a plain retry of the first request, or a repeated capability
+    # presentation. All of those reach this same successful branch, so inferring
+    # ``Reentered`` from reaching it would record the event for candidates who
+    # never re-entered. Client event ingestion does not exist yet; it is deferred
+    # to a separate issue. ``ConcurrentSessionBlocked`` above is different: a
+    # refused takeover is a server-observed fact, so it is recorded here.
     return SessionClaim(
         outcome=SessionOwnershipOutcome.REENTERED,
         attempt_id=attempt.id,

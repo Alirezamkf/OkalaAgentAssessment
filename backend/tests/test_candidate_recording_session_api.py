@@ -1,6 +1,7 @@
 """Issue #117 candidate recording-session API integration tests."""
 
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -44,6 +45,8 @@ from app.services.recording_interruption import (
     report_source_unavailable,
 )
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
+from app.services import session_capability
+from app.services.session_capability import digest_session_capability
 
 ENDPOINT = "/api/v1/candidates/recording-session"
 NOW = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
@@ -119,13 +122,6 @@ def client(db, monkeypatch, server_clock):
     # Issue #144: the session ownership guard reads the server clock to decide
     # whether the attempt's deadline has passed, so it must share the test clock.
     monkeypatch.setattr(candidate_reentry, "_utc_now", lambda: NOW)
-    # Issue #144: a claim requires a usable derivation secret. Without one the
-    # route refuses before writing, so every ownership test would see a 500.
-    monkeypatch.setattr(
-        candidate_recordings,
-        "load_session_capability_derivation_secret",
-        lambda: _Secret(_DERIVATION_SECRET),
-    )
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -191,45 +187,36 @@ def seed(
     return {"attempt": attempt, "token": raw_token}
 
 
-@pytest.fixture(autouse=True)
-def _fresh_browser():
-    """Reset the simulated browser's capability before every test.
+def browser_capability() -> str:
+    """A capability shaped exactly as the browser generates one.
 
-    Issue #144 makes the first recording-session call hand ownership to the
-    browser, and every later call present that capability back. ``post`` plays
-    the browser: it sends whatever capability it was last given and keeps any new
-    one. Resetting per test keeps one test's capability out of the next.
+    32 CSPRNG bytes as 43 URL-safe Base64 characters, which is what
+    ``crypto.getRandomValues`` plus URL-safe Base64 without padding produces. The
+    Backend has no generator, so the test stands in for the browser.
     """
 
-    _BROWSER["capability"] = None
-    _BROWSER["nonce"] = "a1" * 32
+    value = secrets.token_urlsafe(session_capability.CAPABILITY_BYTES)
+    assert len(value) == session_capability.CAPABILITY_LENGTH
+    return value
+
+
+@pytest.fixture(autouse=True)
+def _fresh_browser():
+    """Give each test a brand-new simulated browser.
+
+    Issue #144 has the browser generate its own capability, persist it, and send
+    it on every request. ``post`` plays that browser: it holds one capability per
+    test and resends it verbatim. Resetting per test keeps one test's capability
+    out of the next.
+    """
+
+    _BROWSER["capability"] = browser_capability()
     yield
     _BROWSER["capability"] = None
-    _BROWSER["nonce"] = "a1" * 32
 
 
-# The capability the simulated browser currently holds for this test.
+# The capability the simulated browser generated and is holding for this test.
 _BROWSER = {"capability": None}
-
-# The browser's stable bootstrap nonce. Issue #144 derives the capability from it,
-# so a real browser keeps it for the life of the attempt and resends it verbatim on
-# every retry; that is what makes a lost response recoverable.
-_BROWSER["nonce"] = "a1" * 32
-
-# The dedicated Backend derivation secret. Not an invitation token, not a database
-# credential, not the Agent Service shared secret.
-_DERIVATION_SECRET = "k" * 48
-
-
-class _Secret:
-    """The slice of ``SecretStr`` the route reads."""
-
-    def __init__(self, value):
-        self._value = value
-
-    def get_secret_value(self):
-        return self._value
-
 
 _UNSET = object()
 
@@ -244,11 +231,12 @@ def post(
     capability=_UNSET,
     **extra,
 ):
-    """Post as the owning browser, presenting and keeping the capability.
+    """Post as the owning browser, presenting the capability it generated.
 
     ``as_other_browser`` sends no capability at all, which is how a second
-    browser is simulated: it must be refused once the attempt has an owner.
-    ``capability`` sends an explicit value instead of the held one.
+    browser that never generated one is simulated. ``capability`` sends an
+    explicit value instead of the held one, which is how a second browser with its
+    own capability is simulated.
     """
 
     payload = {
@@ -261,22 +249,8 @@ def post(
         payload["session_capability"] = capability
     elif not as_other_browser:
         payload["session_capability"] = _BROWSER["capability"]
-    # A second browser is a different browser: it has its own nonce, which is why
-    # it cannot reproduce the owner's capability.
-    payload["bootstrap_nonce"] = (
-        "b2" * 32 if as_other_browser else _BROWSER["nonce"]
-    )
 
-    response = client.post(ENDPOINT, json=payload)
-    if (
-        response.status_code == 200
-        and not as_other_browser
-        and capability is _UNSET
-    ):
-        handed_over = response.json().get("session_capability")
-        if handed_over is not None:
-            _BROWSER["capability"] = handed_over
-    return response
+    return client.post(ENDPOINT, json=payload)
 
 
 def initialize_recording_sources(client, token, session_id):
@@ -918,31 +892,32 @@ def test_recording_transitions_never_change_attempt_lifecycle_fields(client, db)
 # ---------------------------------------------------------------------------
 
 
-def test_the_first_call_hands_over_a_capability_and_persists_only_its_digest(client, db):
+def test_the_first_call_persists_only_the_digest_of_the_browser_capability(client, db):
     seeded = seed(db)
+    capability = _BROWSER["capability"]
 
     response = post(client, seeded["token"])
 
     assert response.status_code == 200
-    capability = response.json()["session_capability"]
-    assert capability is not None
-    assert _BROWSER["capability"] == capability
+    # The browser generated the capability, so the Backend returns none.
+    assert response.json()["session_capability"] is None
 
     attempt = current_attempt(db)
     assert attempt.active_session_id_hash is not None
-    assert attempt.active_session_id_hash != capability
+    assert attempt.active_session_id_hash == digest_session_capability(capability)
     assert len(attempt.active_session_id_hash) == 64
     # The raw capability is never stored, and the digest is never returned.
     assert capability not in attempt.active_session_id_hash
     assert attempt.active_session_id_hash not in response.text
+    assert capability not in response.text
 
 
-def test_the_capability_is_handed_over_exactly_once(client, db):
+def test_the_capability_is_never_handed_back(client, db):
     seeded = seed(db)
     first = post(client, seeded["token"])
     second = post(client, seeded["token"], source="screen")
 
-    assert first.json()["session_capability"] is not None
+    assert first.json()["session_capability"] is None
     assert second.status_code == 200
     assert second.json()["session_capability"] is None
 
@@ -972,6 +947,14 @@ def test_a_second_browser_cannot_take_over_the_session(client, db):
 
 
 def test_a_second_browser_cannot_take_over_with_its_own_capability(client, db):
+    """The regression that failed CI: a second browser's own capability is refused.
+
+    This test previously posted an explicit capability while still carrying the
+    owner's bootstrap nonce, and the route re-derived the owner's capability from
+    that nonce and answered 200. There is no nonce any more: the only thing that
+    can match the persisted digest is the exact capability the owner generated.
+    """
+
     seeded = seed(db)
     post(client, seeded["token"])
     original_digest = current_attempt(db).active_session_id_hash
@@ -979,11 +962,14 @@ def test_a_second_browser_cannot_take_over_with_its_own_capability(client, db):
     response = post(
         client,
         seeded["token"],
-        capability="A" * 43,
+        capability=browser_capability(),
     )
 
     assert response.status_code == 409
     assert current_attempt(db).active_session_id_hash == original_digest
+    # The refusal carries no capability and no digest.
+    assert "session_capability" not in response.text
+    assert original_digest not in response.text
 
 
 def test_a_blocked_takeover_is_recorded_as_a_concurrent_session_event(client, db):
@@ -1022,8 +1008,8 @@ def test_the_response_never_exposes_the_persisted_digest(client, db):
 def test_the_capability_is_not_logged(client, db, caplog):
     seeded = seed(db)
     caplog.set_level(logging.DEBUG)
+    capability = _BROWSER["capability"]
 
-    response = post(client, seeded["token"])
+    post(client, seeded["token"])
 
-    capability = response.json()["session_capability"]
     assert capability not in caplog.text
