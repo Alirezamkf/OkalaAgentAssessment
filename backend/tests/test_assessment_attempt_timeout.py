@@ -79,6 +79,9 @@ from app.services.recording_interruption import (  # noqa: E402
     InterruptionSource,
     report_source_recovered,
 )
+from app.services.recording_finalization import (  # noqa: E402
+    InconsistentRecordingFinalizationStateError,
+)
 
 BASE = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 TOKEN = "issue137-timeout-token-value"
@@ -2123,6 +2126,75 @@ def test_no_log_record_carries_question_or_option_text(db, clock, caplog):
     text = " ".join(record.getMessage() for record in _service_log_records(caplog))
     assert "Question 1" not in text
     assert "option 1" not in text
+
+
+def test_timeout_finalizes_both_recording_sources_independently(db, clock):
+    world = seed_world(db, deadline_at=BASE - timedelta(seconds=1))
+    recording_row(db, world.attempt.id, "webcam")
+    recording_row(db, world.attempt.id, "screen")
+
+    result = timeout(db, world, clock)
+
+    assert result.transitioned is True
+    assert result.status is AttemptStatus.TIMED_OUT
+    recordings = db.execute(
+        select(RecordingMetadata)
+        .where(RecordingMetadata.attempt_id == world.attempt.id)
+        .order_by(RecordingMetadata.source)
+    ).scalars().all()
+    assert {row.source: row.status for row in recordings} == {
+        "screen": RecordingStatus.COMPLETED,
+        "webcam": RecordingStatus.COMPLETED,
+    }
+    for row in recordings:
+        ended_at = row.ended_at
+        if ended_at.tzinfo is None or ended_at.utcoffset() is None:
+            ended_at = ended_at.replace(tzinfo=timezone.utc)
+        assert ended_at == BASE
+    assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
+
+
+def test_timeout_rolls_back_if_recording_finalization_fails(db, clock, monkeypatch):
+    world = seed_world(db, deadline_at=BASE - timedelta(seconds=1))
+    pending = RecordingMetadata(
+        attempt_id=world.attempt.id,
+        source="webcam",
+        status=RecordingStatus.PENDING,
+        started_at=BASE,
+    )
+    db.add(pending)
+    db.flush()
+    pending_id = pending.id
+    db.commit()
+    score_calls = []
+    monkeypatch.setattr(
+        service, "calculate_official_score", lambda *_args: score_calls.append(True)
+    )
+
+    with pytest.raises(InconsistentRecordingFinalizationStateError):
+        timeout(db, world, clock)
+
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
+    assert db.get(RecordingMetadata, pending_id).status is RecordingStatus.PENDING
+    assert score_calls == []
+
+
+def test_timeout_rolls_back_if_finalization_raises_unexpected_error(
+    db, clock, monkeypatch
+):
+    world = seed_world(db, deadline_at=BASE - timedelta(seconds=1))
+
+    def fail_finalization(*_args, **_kwargs):
+        raise RuntimeError("unexpected finalization failure")
+
+    monkeypatch.setattr(service, "finalize_attempt_recordings", fail_finalization)
+
+    with pytest.raises(RuntimeError, match="unexpected finalization failure"):
+        timeout(db, world, clock)
+
+    assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
+    assert stored_completed_at(db, world.attempt.id) is None
 
 
 def test_the_service_source_logs_no_score_or_answer_field():

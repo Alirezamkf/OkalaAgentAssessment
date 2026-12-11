@@ -7,7 +7,9 @@ This service performs one attempt's timeout: it moves an ``In Progress`` attempt
 whose persisted ``deadline_at`` has been reached to ``Timed Out``, stamps the
 server instant on the existing ``assessment_attempts.completed_at`` column, and
 then asks Issue #135's official scoring service for the score of the attempt it
-just ended.
+just ended. Active webcam and screen rows are finalized in the same timeout
+transaction before it commits; scoring remains in its existing separate
+transaction.
 
 It exposes no endpoint, adds no column, no table, no constraint, and no migration,
 and it never writes, deletes, or recreates a candidate answer. The two columns it
@@ -144,8 +146,8 @@ Timeout processing owns its own transaction, because it has two units of work
 that must not share fate:
 
 1. **Timeout unit.** Lock the attempt, decide, assign ``Timed Out`` and
-   ``completed_at``, flush, commit. Once this commit returns, the ending is
-   durable.
+   ``completed_at``, finalize active recording sources, flush, and commit. Once
+   this commit returns, the attempt ending and recording statuses are durable.
 2. **Scoring unit.** Call ``calculate_official_score``, then commit. This runs in
    a *separate* transaction, opened after the first one closed.
 
@@ -220,6 +222,9 @@ from app.services.official_score_calculation import (
     calculate_official_score,
 )
 from app.services.recording_interruption import get_interruption_state
+from app.services.recording_finalization import (
+    finalize_attempt_recordings,
+)
 
 __all__ = [
     "AttemptNotFoundError",
@@ -439,6 +444,9 @@ def _apply_timeout_transition(
         attempt.status = AttemptStatus.TIMED_OUT
         attempt.completed_at = now
         db.flush()
+        # Keep recording metadata in the timeout unit: either both the attempt
+        # ending and source finalization commit, or the exception rolls both back.
+        finalize_attempt_recordings(db, attempt.id, now_fn=lambda: now)
         db.commit()
 
         logger.info(
@@ -448,11 +456,11 @@ def _apply_timeout_transition(
 
         return True, now
 
-    except (SQLAlchemyError, TimeoutProcessingError):
-        # The ending was not recorded, so nothing may be scored. The rollback
-        # leaves the attempt as it was, and the original error propagates
-        # unchanged: a refusal stays a refusal and a persistence failure stays a
-        # persistence failure.
+    except Exception:
+        # Any failure in the timeout unit, including an unexpected recording
+        # finalization error, must discard the attempt ending and source updates.
+        # The original exception propagates unchanged; a refusal stays a refusal
+        # and a persistence failure stays a persistence failure.
         db.rollback()
         raise
 

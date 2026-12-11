@@ -8,6 +8,11 @@ invitation token, moves the attempt from ``In Progress`` to ``Submitted``, stamp
 the server instant on the existing ``assessment_attempts.completed_at`` column,
 and reports how many snapshot questions were left unanswered.
 
+After the authoritative ``Submitted`` transition, active webcam and screen
+recording rows are finalized in the same caller-owned transaction. Existing
+terminal source states and missing source rows are preserved by the dedicated
+recording-finalization service.
+
 It exposes no endpoint (Issue #134), computes no score (Issue #135), does not
 process a timeout (its own issue), and never touches an answer, the answer key, or
 the question order. It adds no column, no table, no constraint, and no migration.
@@ -99,8 +104,9 @@ ending. Refusing keeps the ending the server's decision.
 
 Transaction ownership
 ---------------------
-The caller owns the transaction: this service flushes but never commits, never
-rolls back, and never begins one, matching every other service in this package.
+The caller owns the transaction: this service flushes the attempt and recording
+changes but never commits, never rolls back, and never begins one. The submission
+API commits them together and rolls them both back on any failure.
 
 Privacy
 -------
@@ -127,6 +133,7 @@ from app.schemas.candidate_assessment_submission import (
 )
 from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.services.invitation_validation import validate_invitation_token
+from app.services.recording_finalization import finalize_attempt_recordings
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +344,8 @@ def submit_candidate_assessment(
     """Submit the candidate's attempt, or confirm it was already submitted.
 
     The caller owns the transaction: this function flushes and returns, and never
-    commits, rolls back, or begins one.
+    commits, rolls back, or begins one. The attempt and recording changes are
+    committed together by the API route.
 
     Args:
         db: Caller-owned session.
@@ -407,6 +415,9 @@ def submit_candidate_assessment(
     attempt.status = AttemptStatus.SUBMITTED
     attempt.completed_at = submitted_at
     db.flush()
+    # The attempt ending is authoritative. Finalize recordings in this same
+    # caller-owned transaction so a recording-state error rolls submission back.
+    finalize_attempt_recordings(db, attempt.id, now_fn=lambda: submitted_at)
 
     logger.info(
         "candidate_assessment_submitted attempt_id=%s status=%s unanswered=%s",
