@@ -1,6 +1,7 @@
 """Issue #117 candidate recording-session API integration tests."""
 
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -31,13 +32,21 @@ from app.models import (
     RecordingMetadata,
 )
 from app.models.recording_metadata import RecordingStatus
-from app.services import invitation_validation, recording_interruption, recording_session
+from app.services import (
+    candidate_reentry,
+    invitation_validation,
+    recording_interruption,
+    recording_session,
+)
+from app.api.v1 import candidate_recordings
 from app.services.recording_interruption import (
     InterruptionSource,
     report_source_recovered,
     report_source_unavailable,
 )
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
+from app.services import session_capability
+from app.services.session_capability import digest_session_capability
 
 ENDPOINT = "/api/v1/candidates/recording-session"
 NOW = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
@@ -110,6 +119,9 @@ def client(db, monkeypatch, server_clock):
     app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr(invitation_validation, "_utc_now", lambda: NOW)
     monkeypatch.setattr(recording_session, "_utc_now", lambda: NOW)
+    # Issue #144: the session ownership guard reads the server clock to decide
+    # whether the attempt's deadline has passed, so it must share the test clock.
+    monkeypatch.setattr(candidate_reentry, "_utc_now", lambda: NOW)
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -175,16 +187,70 @@ def seed(
     return {"attempt": attempt, "token": raw_token}
 
 
-def post(client, token, *, source="webcam", session_id=None, **extra):
-    return client.post(
-        ENDPOINT,
-        json={
-            "token": token,
-            "session_id": str(session_id or uuid4()),
-            "source": source,
-            **extra,
-        },
-    )
+def browser_capability() -> str:
+    """A capability shaped exactly as the browser generates one.
+
+    32 CSPRNG bytes as 43 URL-safe Base64 characters, which is what
+    ``crypto.getRandomValues`` plus URL-safe Base64 without padding produces. The
+    Backend has no generator, so the test stands in for the browser.
+    """
+
+    value = secrets.token_urlsafe(session_capability.CAPABILITY_BYTES)
+    assert len(value) == session_capability.CAPABILITY_LENGTH
+    return value
+
+
+@pytest.fixture(autouse=True)
+def _fresh_browser():
+    """Give each test a brand-new simulated browser.
+
+    Issue #144 has the browser generate its own capability, persist it, and send
+    it on every request. ``post`` plays that browser: it holds one capability per
+    test and resends it verbatim. Resetting per test keeps one test's capability
+    out of the next.
+    """
+
+    _BROWSER["capability"] = browser_capability()
+    yield
+    _BROWSER["capability"] = None
+
+
+# The capability the simulated browser generated and is holding for this test.
+_BROWSER = {"capability": None}
+
+_UNSET = object()
+
+
+def post(
+    client,
+    token,
+    *,
+    source="webcam",
+    session_id=None,
+    as_other_browser=False,
+    capability=_UNSET,
+    **extra,
+):
+    """Post as the owning browser, presenting the capability it generated.
+
+    ``as_other_browser`` sends no capability at all, which is how a second
+    browser that never generated one is simulated. ``capability`` sends an
+    explicit value instead of the held one, which is how a second browser with its
+    own capability is simulated.
+    """
+
+    payload = {
+        "token": token,
+        "session_id": str(session_id or uuid4()),
+        "source": source,
+        **extra,
+    }
+    if capability is not _UNSET:
+        payload["session_capability"] = capability
+    elif not as_other_browser:
+        payload["session_capability"] = _BROWSER["capability"]
+
+    return client.post(ENDPOINT, json=payload)
 
 
 def initialize_recording_sources(client, token, session_id):
@@ -819,3 +885,131 @@ def test_recording_transitions_never_change_attempt_lifecycle_fields(client, db)
     post(client, seeded["token"], status="Failed")
     after = current_attempt(db)
     assert (after.status, after.started_at, after.deadline_at, after.current_question_position) == before_values
+
+
+# ---------------------------------------------------------------------------
+# Issue #144: the initial session handoff and single-browser ownership
+# ---------------------------------------------------------------------------
+
+
+def test_the_first_call_persists_only_the_digest_of_the_browser_capability(client, db):
+    seeded = seed(db)
+    capability = _BROWSER["capability"]
+
+    response = post(client, seeded["token"])
+
+    assert response.status_code == 200
+    # The browser generated the capability, so the Backend returns none.
+    assert response.json()["session_capability"] is None
+
+    attempt = current_attempt(db)
+    assert attempt.active_session_id_hash is not None
+    assert attempt.active_session_id_hash == digest_session_capability(capability)
+    assert len(attempt.active_session_id_hash) == 64
+    # The raw capability is never stored, and the digest is never returned.
+    assert capability not in attempt.active_session_id_hash
+    assert attempt.active_session_id_hash not in response.text
+    assert capability not in response.text
+
+
+def test_the_capability_is_never_handed_back(client, db):
+    seeded = seed(db)
+    first = post(client, seeded["token"])
+    second = post(client, seeded["token"], source="screen")
+
+    assert first.json()["session_capability"] is None
+    assert second.status_code == 200
+    assert second.json()["session_capability"] is None
+
+
+def test_both_sources_share_the_one_capability(client, db):
+    seeded = seed(db)
+    session_id = uuid4()
+
+    initialize_recording_sources(client, seeded["token"], session_id)
+
+    attempt = current_attempt(db)
+    assert attempt.active_session_id_hash is not None
+    rows_by_source = {row.source: row for row in rows(db)}
+    assert set(rows_by_source) == {"webcam", "screen"}
+
+
+def test_a_second_browser_cannot_take_over_the_session(client, db):
+    seeded = seed(db)
+    first = post(client, seeded["token"])
+    original_digest = current_attempt(db).active_session_id_hash
+
+    intruder = post(client, seeded["token"], as_other_browser=True)
+
+    assert first.status_code == 200
+    assert intruder.status_code == 409
+    assert current_attempt(db).active_session_id_hash == original_digest
+
+
+def test_a_second_browser_cannot_take_over_with_its_own_capability(client, db):
+    """The regression that failed CI: a second browser's own capability is refused.
+
+    This test previously posted an explicit capability while still carrying the
+    owner's bootstrap nonce, and the route re-derived the owner's capability from
+    that nonce and answered 200. There is no nonce any more: the only thing that
+    can match the persisted digest is the exact capability the owner generated.
+    """
+
+    seeded = seed(db)
+    post(client, seeded["token"])
+    original_digest = current_attempt(db).active_session_id_hash
+
+    response = post(
+        client,
+        seeded["token"],
+        capability=browser_capability(),
+    )
+
+    assert response.status_code == 409
+    assert current_attempt(db).active_session_id_hash == original_digest
+    # The refusal carries no capability and no digest.
+    assert "session_capability" not in response.text
+    assert original_digest not in response.text
+
+
+def test_a_blocked_takeover_is_recorded_as_a_concurrent_session_event(client, db):
+    seeded = seed(db)
+    post(client, seeded["token"])
+
+    post(client, seeded["token"], as_other_browser=True)
+
+    types = [event.event_type for event in attempt_events(db)]
+    assert AttemptEventType.CONCURRENT_SESSION_BLOCKED in types
+
+
+def test_the_owning_browser_may_repeat_its_request_idempotently(client, db):
+    seeded = seed(db)
+    session_id = uuid4()
+    first = post(client, seeded["token"], session_id=session_id)
+    digest_after_first = current_attempt(db).active_session_id_hash
+
+    again = post(client, seeded["token"], session_id=session_id, source="webcam")
+
+    assert first.status_code == 200
+    assert again.status_code == 200
+    assert current_attempt(db).active_session_id_hash == digest_after_first
+
+
+def test_the_response_never_exposes_the_persisted_digest(client, db):
+    seeded = seed(db)
+
+    response = post(client, seeded["token"])
+
+    digest = current_attempt(db).active_session_id_hash
+    assert digest not in response.text
+    assert "active_session_id_hash" not in response.text
+
+
+def test_the_capability_is_not_logged(client, db, caplog):
+    seeded = seed(db)
+    caplog.set_level(logging.DEBUG)
+    capability = _BROWSER["capability"]
+
+    post(client, seeded["token"])
+
+    assert capability not in caplog.text

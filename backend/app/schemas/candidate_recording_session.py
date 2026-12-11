@@ -13,6 +13,10 @@ from pydantic import Field, SkipValidation, StrictInt, computed_field, field_val
 
 from app.models.recording_metadata import RecordingStatus
 from app.schemas.base import StrictModel
+from app.schemas.candidate_session_capability import (
+    SessionCapabilityRequestFields,
+    SessionCapabilityResponseFields,
+)
 from app.schemas.recording_session import RECORDING_SOURCES, RecordingSource, RecordingSourceResult
 
 MIN_TOKEN_LENGTH = 16
@@ -27,12 +31,18 @@ class CandidateRecordingSessionInputError(ValueError):
     """A fixed, non-sensitive request error."""
 
 
-class CandidateRecordingSessionRequest(StrictModel):
+class CandidateRecordingSessionRequest(SessionCapabilityRequestFields):
     """Initialize one source or request one approved transition for that source.
 
     Omitting status initializes the source as Pending. Supplying status requests
     a transition from its currently persisted status. The backend validates the
     transition graph and remains authoritative.
+
+    Issue #144 adds ``session_capability``, the browser-generated ownership
+    credential. The browser makes it, persists it, and presents it; the Backend
+    only checks its shape and compares its digest. It is inherited from
+    ``SessionCapabilityRequestFields`` so the redaction of the value in
+    ``repr()`` is defined once.
     """
 
     token: Annotated[str, SkipValidation]
@@ -93,8 +103,16 @@ class CandidateRecordingRecoveryState(StrictModel):
         return value
 
 
-class CandidateRecordingSessionResponse(StrictModel):
-    """Persisted source states without attempt identity or private metadata."""
+class CandidateRecordingSessionResponse(SessionCapabilityResponseFields):
+    """Persisted source states without attempt identity or private metadata.
+
+    Issue #144 adds ``session_capability`` as a permanently ``None`` compatibility
+    slot. The browser already holds the capability it generated, so there is
+    nothing for the Backend to hand back, and re-issuing one would recreate the
+    exposure the browser-generated design removes. The key is retained so a
+    client that still reads it does not break while the value it reads is never a
+    credential.
+    """
 
     session_id: UUID
     sources: tuple[RecordingSourceResult, ...]

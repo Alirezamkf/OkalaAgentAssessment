@@ -39,6 +39,12 @@ from app.services.recording_interruption import (
     report_source_recovered,
     report_source_unavailable,
 )
+from app.services.candidate_reentry import (
+    AttemptNotEligibleForSessionError,
+    SessionCapabilityRejectedError,
+    SessionClaimedError,
+    establish_session,
+)
 from app.services.invitation_validation import validate_invitation_token
 from app.services.recording_session import (
     AttemptNotEligibleError,
@@ -156,6 +162,23 @@ def update_candidate_recording_session(
             db.rollback()
             raise _unavailable()
 
+        # Issue #144: every recording-session call passes through the session
+        # ownership guard first. The browser generated its capability and
+        # persisted it before this request, so the first call on an unowned
+        # attempt claims it by storing only the digest; every later call must
+        # present the same capability, and a different browser is refused and
+        # recorded. This runs before any source reaches Recording, so the attempt
+        # is never left unowned for a second browser to take over.
+        #
+        # The Backend holds no derivation key and generates nothing here: there is
+        # no server-side secret to configure, and no recovery path that could
+        # re-issue a capability to a browser that did not generate it.
+        claim = establish_session(
+            db,
+            attempt.id,
+            request.session_capability,
+        )
+
         if request.status is None:
             initialize_source(
                 db,
@@ -237,6 +260,9 @@ def update_candidate_recording_session(
             session_id=request.session_id,
             sources=tuple(_source_result(row) for row in state.sources),
             recovery=_recovery_result(db, attempt.id),
+            # Always None: the browser already holds the capability it
+            # generated, and the Backend never returns the raw value.
+            session_capability=claim.capability,
         )
         db.commit()
         return response
@@ -255,7 +281,33 @@ def update_candidate_recording_session(
         ) from None
     except HTTPException:
         raise
+    except SessionClaimedError:
+        # Issue #144: another browser owns this attempt. The refusal is the same
+        # uniform one used for every other ineligible case, so the response does
+        # not reveal that a session exists and is held elsewhere. The
+        # ConcurrentSessionBlocked event the service appended is committed first,
+        # because the audit trail of a blocked takeover must survive the refusal;
+        # this follows the same pattern the budget-exhausted recovery path above
+        # already uses.
+        db.commit()
+        raise _unavailable() from None
+    except SessionCapabilityRejectedError:
+        # The request is incomplete: claiming an unowned attempt needs the
+        # capability the browser generated for itself, and none usable was
+        # presented. This is the client's error, so it is a 422 rather than a 500,
+        # and the Frontend can fix it by generating a capability, persisting it,
+        # and resending. Nothing was written, so the attempt is still unowned and
+        # still claimable by a corrected request.
+        #
+        # The detail is fixed and carries no input, so the capability cannot be
+        # echoed back through the error body.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A session capability is required to establish a recording session",
+        ) from None
     except (
+        AttemptNotEligibleForSessionError,
         AttemptNotEligibleError,
         SourceNotInitializedError,
         InvalidRecordingTransitionError,

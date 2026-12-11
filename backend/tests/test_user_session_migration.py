@@ -1,4 +1,4 @@
-﻿"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
+"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
 
 import importlib.util
 from pathlib import Path
@@ -56,7 +56,7 @@ def test_migration_chain_has_one_head_after_system_account_revision():
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261208_0000"]
+    assert scripts.get_heads() == ["20261210_0000"]
     revision = scripts.get_revision("20261129_0800")
     assert revision.down_revision == "20261120_0710"
 
