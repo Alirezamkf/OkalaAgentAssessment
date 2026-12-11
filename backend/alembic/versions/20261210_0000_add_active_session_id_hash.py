@@ -1,10 +1,10 @@
 """Add the active session capability digest to assessment attempts.
 
 Issue #144 makes the existing ``assessment_attempts`` row the single durable
-owner of the active browser session. The column stores only the SHA-256 hex
-digest of a server-generated session capability; the raw capability is returned
-once to the browser that started or re-entered the attempt and is never
-persisted.
+owner of the active browser session. The browser generates the session
+capability itself and keeps the raw value in its own storage; the Backend stores
+only that capability's SHA-256 hex digest. The raw capability is never
+persisted, and it is never returned in a Backend response.
 
 The column is nullable with no server default, so every existing attempt keeps
 its current state (``NULL`` = no browser holds ownership) and no row is

@@ -103,8 +103,9 @@ class AssessmentAttempt(Base):
     hr_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     hr_decision_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Issue #144: the digest of the session capability held by the one browser
-    # that currently owns this attempt. Only the SHA-256 hex digest is stored; the
-    # raw capability exists solely in the response that handed it to that browser.
+    # that currently owns this attempt. The browser generates the capability and
+    # keeps the raw value in its own storage; only its SHA-256 hex digest is
+    # stored here, and the raw capability is never returned in a Backend response.
     # NULL means no browser holds ownership, which is the state of every attempt
     # created before this column existed and of every attempt that has never been
     # opened. A fixed 64-character width matches the digest exactly, so a value
