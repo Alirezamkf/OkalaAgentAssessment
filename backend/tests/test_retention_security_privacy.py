@@ -954,6 +954,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        # Issue #46: authenticated, aggregate-only HR score statistics. It
+        # exposes no candidate identity, answers, recordings, or retention controls.
+        "/api/v1/hr/exams/{exam_id}/score-statistics",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",

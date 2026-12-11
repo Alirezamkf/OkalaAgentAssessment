@@ -14,6 +14,7 @@ from app.api.v1.exam_template_questions import (
 )
 from app.api.v1.hr_accounts import router as hr_accounts_router
 from app.api.v1.hr_attempt_event_summary import router as hr_attempt_event_summary_router
+from app.api.v1.hr_exam_score_statistics import router as hr_exam_score_statistics_router
 from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.config import settings
@@ -57,6 +58,7 @@ app.add_middleware(CorrelationIdMiddleware)
 app.include_router(auth_router)
 app.include_router(hr_accounts_router)
 app.include_router(hr_attempt_event_summary_router)
+app.include_router(hr_exam_score_statistics_router)
 app.include_router(candidates_router)
 app.include_router(candidate_recordings_router)
 app.include_router(exams_router)
