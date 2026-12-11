@@ -37,6 +37,8 @@ from app.models import (
     HRUser,
     InvitationStatus,
 )
+from app.models.exam_question import ExamQuestion
+from app.models.exam_question_option import ExamQuestionOption
 from app.services import candidate_identity_lockout as lockout
 from app.services import invitation_validation as validation
 from app.services.invitation_token import (
@@ -638,6 +640,41 @@ def test_verification_cannot_be_redirected_to_another_candidate(client, db):
 # ---------------------------------------------------------------------------
 # Privacy
 # ---------------------------------------------------------------------------
+
+
+def test_verification_never_returns_exam_questions_images_or_answer_keys(client, db):
+    """The real endpoint stays minimal even when protected exam data exists."""
+
+    exam, candidate, invitation, raw = seed(db)
+    question = ExamQuestion(
+        exam_id=exam.id,
+        text="PRIVATE QUESTION CONTENT",
+        score=91,
+        image_reference="private/exam-1/question-1.png",
+    )
+    db.add(question)
+    db.flush()
+    db.add(
+        ExamQuestionOption(
+            exam_question_id=question.id,
+            text="PRIVATE ANSWER KEY OPTION",
+            is_correct=True,
+            position=1,
+        )
+    )
+    db.commit()
+
+    response = post(client, raw, email="sara@example.com", phone="+989121234567")
+
+    assert response.status_code == 200
+    assert response.json() == {"outcome": "Verified"}
+    for protected in (
+        "PRIVATE QUESTION CONTENT",
+        "PRIVATE ANSWER KEY OPTION",
+        "private/exam-1/question-1.png",
+        "91",
+    ):
+        assert protected not in response.text
 
 
 def test_response_contains_only_the_generic_outcome(client, db):
