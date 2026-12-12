@@ -133,7 +133,9 @@ function deniedPath(pathname: string, route: PortalRoute, role: string | null): 
   }
 
   if (role === "HRManagement") return null;
-  if (pathname === "/hr/management") return landingForRole(role);
+  if (pathname === "/hr/management") {
+    return role === "HRAdmin" ? null : landingForRole(role);
+  }
   if (pathname === "/hr/dashboard") {
     return role === "HRAdmin" ? null : landingForRole(role);
   }

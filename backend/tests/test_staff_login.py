@@ -145,6 +145,32 @@ def test_hr_login_returns_hr_identity_and_authoritative_role(client, db) -> None
     assert session_counts(db) == (1, 0)
 
 
+def test_login_session_is_committed_for_the_next_request(client, db) -> None:
+    make_hr(db, username="manager", role=HRRole.HR_MANAGEMENT)
+    db.commit()
+
+    def independent_request_db():
+        with Session(bind=db.get_bind()) as request_db:
+            yield request_db
+
+    app.dependency_overrides[get_db] = independent_request_db
+    try:
+        login = client.post(LOGIN_PATH, json=payload(username="manager"))
+        assert login.status_code == 200
+        token = login.json()["session"]["session_token"]
+
+        accounts = client.get(
+            "/api/v1/hr/accounts",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert accounts.status_code == 200
+        assert [item["username"] for item in accounts.json()["items"]] == [
+            "manager"
+        ]
+    finally:
+        app.dependency_overrides[get_db] = lambda: db
+
+
 def test_technical_login_returns_technical_identity_without_hr_role(client, db) -> None:
     make_technical(db)
 
