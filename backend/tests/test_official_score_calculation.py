@@ -156,13 +156,17 @@ def seed_attempt(db, *, status=AttemptStatus.SUBMITTED, exam_id=1, invitation_id
     return attempt
 
 
-def add_question(db, *, exam_id=1, score=1, correct_position=1, option_count=2):
-    """One exam-owned question with its options, exactly one of them correct.
+def add_question(db, *, invitation_id=1, score=1, correct_position=1, option_count=2):
+    """One invitation-owned question with its options, exactly one correct.
 
     Returns ``(question, correct_option, wrong_option)``.
     """
 
-    question = ExamQuestion(exam_id=exam_id, text="question", score=score)
+    question = ExamQuestion(
+        exam_invitation_id=invitation_id,
+        text="question",
+        score=score,
+    )
     db.add(question)
     db.flush()
 
@@ -170,6 +174,7 @@ def add_question(db, *, exam_id=1, score=1, correct_position=1, option_count=2):
     for position in range(1, option_count + 1):
         option = ExamQuestionOption(
             exam_question_id=question.id,
+            exam_invitation_id=invitation_id,
             text=f"option {position}",
             is_correct=(position == correct_position),
             position=position,
@@ -400,18 +405,14 @@ def test_a_correct_option_of_another_question_earns_nothing(db):
     assert result.max_score == Decimal(10)
 
 
-def test_an_exam_question_not_assigned_to_the_attempt_is_excluded(db):
-    """An unassigned question can never earn points, but it still counts in the max.
-
-    FR-28 puts the maximum over the exam's questions, so the unassigned question's
-    weight stays in the denominator while being unreachable in the numerator.
-    """
+def test_an_unassigned_question_is_excluded_from_the_score_and_max(db):
+    """Only questions in the attempt order contribute to either score."""
 
     attempt = seed_attempt(db)
     assigned_question, assigned_correct, _ = add_question(db, score=2)
     assign(db, attempt, assigned_question, 1)
 
-    # Same exam, same bank, but never assigned to this attempt.
+    # The invitation snapshot includes a question that was not assigned.
     unassigned_question, _, _ = add_question(db, score=99)
 
     answer(db, attempt, assigned_question, assigned_correct)
@@ -420,28 +421,22 @@ def test_an_exam_question_not_assigned_to_the_attempt_is_excluded(db):
 
     assert result.official_score == Decimal(2)
     assert result.assigned_question_count == 1
-    # The exam holds 2 + 99, and FR-28's maximum is the exam's total.
-    assert result.max_score == Decimal(101)
+    assert result.max_score == Decimal(2)
     assert unassigned_question.score == 99
 
 
-def test_max_score_covers_the_whole_exam_while_official_score_covers_the_subset(db):
-    """FR-28: the maximum is the exam's total weight, not the assigned subset's.
-
-    An invitation may carry an HR-selected subset of the exam's questions. The
-    candidate can only earn from what they were given, so ``official_score`` is
-    bounded by the subset, while ``max_score`` reports what the exam is worth.
-    """
+def test_max_score_covers_only_the_invitation_assignment(db):
+    """The maximum uses the attempt's exact assigned snapshot."""
 
     attempt = seed_attempt(db)
 
-    # The exam holds four questions, worth 2 + 3 + 5 + 10 = 20.
+    # The invitation snapshot holds four questions, but only two are assigned.
     in_subset = []
     for weight in (2, 3):
         question, correct, wrong = add_question(db, score=weight)
         in_subset.append((question, correct, wrong))
     for weight in (5, 10):
-        add_question(db, score=weight)  # exam questions, never assigned
+        add_question(db, score=weight)
 
     # The attempt is assigned only the first two, at positions 1 and 2.
     for position, (question, _, _) in enumerate(in_subset, start=1):
@@ -458,45 +453,56 @@ def test_max_score_covers_the_whole_exam_while_official_score_covers_the_subset(
     assert result.official_score == Decimal(2)
     assert result.assigned_question_count == 2
     assert result.correct_question_count == 1
-    # The maximum is the exam's own total, including the two unassigned questions.
-    assert result.max_score == Decimal(20)
+    assert result.max_score == Decimal(5)
 
     official_score, max_score = stored_scores(db, attempt.id)
     assert official_score == Decimal(2)
-    assert max_score == Decimal(20)
+    assert max_score == Decimal(5)
 
 
-def test_max_score_is_the_same_for_two_attempts_on_one_exam(db):
-    """The maximum is a property of the exam, not of the attempt's assignment.
-
-    Two attempts on the same exam, assigned different subsets, must report the
-    same ``max_score`` while their ``official_score`` follows their own answers.
-    """
+def test_two_invitations_have_independent_snapshot_max_scores(db):
+    """Each invitation's maximum uses only the question assigned to it."""
 
     first_attempt = seed_attempt(db, invitation_id=1)
     second_attempt = seed_attempt(db, invitation_id=2)
 
     questions = []
-    for weight in (4, 6, 10):
-        question, correct, wrong = add_question(db, score=weight)
+    for weight in (4, 6):
+        question, correct, wrong = add_question(db, invitation_id=1, score=weight)
         questions.append((question, correct, wrong))
+    second_question, second_correct, _ = add_question(
+        db,
+        invitation_id=2,
+        score=10,
+    )
 
-    # First attempt gets questions 1 and 2; second attempt gets question 3 only.
     assign(db, first_attempt, questions[0][0], 1)
-    assign(db, first_attempt, questions[1][0], 2)
-    assign(db, second_attempt, questions[2][0], 1)
+    assign(db, second_attempt, second_question, 1)
 
     answer(db, first_attempt, questions[0][0], questions[0][1])  # correct -> 4
-    answer(db, second_attempt, questions[2][0], questions[2][1])  # correct -> 10
+    answer(db, second_attempt, second_question, second_correct)  # correct -> 10
 
     first_result = service.calculate_official_score(db, first_attempt.id)
     second_result = service.calculate_official_score(db, second_attempt.id)
 
     assert first_result.official_score == Decimal(4)
     assert second_result.official_score == Decimal(10)
-    # Both see the exam's full 4 + 6 + 10.
-    assert first_result.max_score == Decimal(20)
-    assert second_result.max_score == Decimal(20)
+    assert first_result.max_score == Decimal(4)
+    assert second_result.max_score == Decimal(10)
+
+
+def test_answer_from_another_attempt_cannot_affect_snapshot_score(db):
+    attempt = seed_attempt(db, invitation_id=1)
+    other_attempt = seed_attempt(db, invitation_id=2)
+    question, correct, _ = add_question(db, invitation_id=1, score=6)
+    assign(db, attempt, question, 1)
+
+    answer(db, other_attempt, question, correct)
+
+    result = service.calculate_official_score(db, attempt.id)
+
+    assert result.official_score == Decimal(0)
+    assert result.max_score == Decimal(6)
 
 
 def test_the_service_never_references_the_reusable_question_bank():
@@ -525,11 +531,11 @@ def test_the_service_never_references_the_reusable_question_bank():
     assert "AttemptQuestionOrder" in imported
 
 
-def test_an_assigned_question_from_another_exam_is_refused(db):
-    """An order row pointing outside the attempt's exam fails closed."""
+def test_an_assigned_question_from_another_invitation_is_refused(db):
+    """An order row pointing outside the attempt's invitation fails closed."""
 
-    attempt = seed_attempt(db, exam_id=1)
-    foreign_question, _, _ = add_question(db, exam_id=2, score=5)
+    attempt = seed_attempt(db, invitation_id=1)
+    foreign_question, _, _ = add_question(db, invitation_id=2, score=5)
     assign(db, attempt, foreign_question, 1)
 
     with pytest.raises(service.InconsistentQuestionSnapshotError):
@@ -556,7 +562,11 @@ def test_a_question_with_no_correct_option_never_awards_its_weight(db):
     """
 
     attempt = seed_attempt(db)
-    question = ExamQuestion(exam_id=1, text="question", score=9)
+    question = ExamQuestion(
+        exam_invitation_id=attempt.exam_invitation_id,
+        text="question",
+        score=9,
+    )
     db.add(question)
     db.flush()
     # Two options, neither of them correct.
@@ -564,6 +574,7 @@ def test_a_question_with_no_correct_option_never_awards_its_weight(db):
         db.add(
             ExamQuestionOption(
                 exam_question_id=question.id,
+                exam_invitation_id=attempt.exam_invitation_id,
                 text=f"option {position}",
                 is_correct=False,
                 position=position,
@@ -583,11 +594,16 @@ def test_a_selected_option_on_a_question_with_no_correct_option_scores_zero(db):
     """Selecting an option cannot earn points when no option is marked correct."""
 
     attempt = seed_attempt(db)
-    question = ExamQuestion(exam_id=1, text="question", score=9)
+    question = ExamQuestion(
+        exam_invitation_id=attempt.exam_invitation_id,
+        text="question",
+        score=9,
+    )
     db.add(question)
     db.flush()
     option = ExamQuestionOption(
         exam_question_id=question.id,
+        exam_invitation_id=attempt.exam_invitation_id,
         text="option 1",
         is_correct=False,
         position=1,

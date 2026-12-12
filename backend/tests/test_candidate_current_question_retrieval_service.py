@@ -37,9 +37,9 @@ from app.models import (
     AttemptEvent,
     AttemptStatus,
     Candidate,
+    CandidateAnswer,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -161,33 +161,6 @@ def seed(db, *, question_count=4, attempt_status=AttemptStatus.IN_PROGRESS):
     db.add(exam)
     db.flush()
 
-    questions = []
-    for index in range(question_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Snapshot question {index + 1}",
-            score=10 + index,
-            image_reference=(
-                f"images/question-{index + 1}.png" if index % 2 == 0 else None
-            ),
-        )
-        db.add(question)
-        db.flush()
-        # Option positions are stored non-contiguously on purpose: 10, 20, 30.
-        # Ascending-order assertions then prove the read really sorts by
-        # position rather than by id or by insertion order.
-        for position in (10, 20, 30):
-            db.add(
-                ExamQuestionOption(
-                    exam_question_id=question.id,
-                    text=f"Option {position} of question {index + 1}",
-                    position=position,
-                    is_correct=position == 10,
-                )
-            )
-        questions.append(question)
-    db.flush()
-
     candidate = Candidate(
         first_name="Sara",
         last_name="Ahmadi",
@@ -219,14 +192,32 @@ def seed(db, *, question_count=4, attempt_status=AttemptStatus.IN_PROGRESS):
     db.add(attempt)
     db.flush()
 
-    for question in questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
+    questions = []
+    for index in range(question_count):
+        question = ExamQuestion(
+            exam_invitation_id=invitation.id,
+            text=f"Snapshot question {index + 1}",
+            score=10 + index,
+            image_reference=(
+                f"images/question-{index + 1}.png" if index % 2 == 0 else None
+            ),
         )
+        db.add(question)
+        db.flush()
+        # Option positions are stored non-contiguously on purpose: 10, 20, 30.
+        # Ascending-order assertions then prove the read really sorts by
+        # position rather than by id or by insertion order.
+        for position in (10, 20, 30):
+            db.add(
+                ExamQuestionOption(
+                    exam_invitation_id=invitation.id,
+                    exam_question_id=question.id,
+                    text=f"Option {position} of question {index + 1}",
+                    position=position,
+                    is_correct=position == 10,
+                )
+            )
+        questions.append(question)
     db.flush()
 
     return Seeded(exam, invitation, attempt, questions)
@@ -324,6 +315,60 @@ def test_retrieves_every_position_of_the_persisted_order(db):
     }
     assert {position: question.id for position, question in retrieved.items()} == expected
     assert len({question.id for question in retrieved.values()}) == 4
+
+
+def test_retrieval_restores_the_saved_option_for_this_attempt_and_question(db):
+    seeded = seed(db)
+    persist_order(db, seeded)
+    question_id = question_by_position(db, seeded.attempt.id, 1)
+    selected_option = db.scalar(
+        select(ExamQuestionOption)
+        .where(
+            ExamQuestionOption.exam_invitation_id == seeded.invitation.id,
+            ExamQuestionOption.exam_question_id == question_id,
+        )
+        .order_by(ExamQuestionOption.position)
+    )
+    db.add(
+        CandidateAnswer(
+            attempt_id=seeded.attempt.id,
+            exam_question_id=question_id,
+            selected_option_id=selected_option.id,
+            submitted_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+
+    result = get_candidate_current_question(db, seeded.attempt.id, 1)
+
+    assert result.selected_option_id == selected_option.id
+    assert result.selected_option_id in {option.id for option in result.options}
+
+
+def test_retrieval_does_not_restore_an_answer_from_another_attempt(db):
+    seeded = seed(db)
+    other = seed(db)
+    persist_order(db, seeded)
+    persist_order(db, other)
+    question_id = question_by_position(db, other.attempt.id, 1)
+    option = db.scalar(
+        select(ExamQuestionOption)
+        .where(ExamQuestionOption.exam_question_id == question_id)
+        .order_by(ExamQuestionOption.position)
+    )
+    db.add(
+        CandidateAnswer(
+            attempt_id=other.attempt.id,
+            exam_question_id=question_id,
+            selected_option_id=option.id,
+            submitted_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+
+    result = get_candidate_current_question(db, seeded.attempt.id, 1)
+
+    assert result.selected_option_id is None
 
 
 # ---------------------------------------------------------------------------
@@ -512,7 +557,14 @@ def test_no_score_is_returned(db):
     payload = result.model_dump()
 
     assert "score" not in payload
-    assert set(payload) == {"id", "question_text", "image_reference", "position", "options"}
+    assert set(payload) == {
+        "id",
+        "question_text",
+        "image_reference",
+        "position",
+        "selected_option_id",
+        "options",
+    }
 
 
 def test_no_correctness_flag_is_returned(db):
@@ -613,18 +665,17 @@ def test_repeated_retrieval_after_a_session_refresh_is_identical(db):
 def test_a_question_outside_the_persisted_order_cannot_be_retrieved(db):
     """An unselected question on the exam has no position and cannot be reached."""
 
-    # An extra question created on the exam but never selected for the
-    # invitation, so the persisted order has no position for it.
+    # An extra invitation snapshot is created after the order is persisted,
+    # so it has no position assigned to this attempt.
     seeded = seed(db, question_count=2)
+    persist_order(db, seeded)
     extra = ExamQuestion(
-        exam_id=seeded.exam.id,
+        exam_invitation_id=seeded.invitation.id,
         text="Unselected snapshot question",
         score=99,
     )
     db.add(extra)
     db.commit()
-
-    persist_order(db, seeded)
 
     # The persisted order covers only the two questions the invitation
     # selected; nothing else on the exam is reachable through a position.
@@ -847,8 +898,8 @@ def test_an_invitation_from_another_exam_is_rejected(db):
         get_candidate_current_question(db, seeded.attempt.id, 1)
 
 
-def test_an_order_row_naming_another_exams_question_is_rejected(db):
-    """An order row pointing outside the exam fails closed on the snapshot read."""
+def test_an_order_row_naming_another_invitations_question_is_rejected(db):
+    """An order row pointing outside the invitation fails closed."""
 
     seeded = seed(db)
     persist_order(db, seeded)
@@ -865,8 +916,24 @@ def test_an_order_row_naming_another_exams_question_is_rejected(db):
     )
     db.add(other_exam)
     db.flush()
-    other_question = ExamQuestion(exam_id=other_exam.id, text="Other exam question", score=5)
+
+    other_invitation = ExamInvitation(
+        candidate_id=seeded.invitation.candidate_id,
+        exam_id=other_exam.id,
+        token_hash=hash_invitation_token(generate_invitation_token()),
+        status=InvitationStatus.PENDING,
+        created_at=datetime.now(timezone.utc) - timedelta(days=1),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    db.add(other_invitation)
+    db.flush()
+    other_question = ExamQuestion(
+        exam_invitation_id=other_invitation.id,
+        text="Other invitation question",
+        score=5,
+    )
     db.add(other_question)
+    db.flush()
     db.commit()
 
     # Point the order row at it, which the composite keys normally forbid.

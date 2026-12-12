@@ -128,12 +128,13 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_question_order import AttemptQuestionOrder
 from app.models.candidate_answer import CandidateAnswer
+from app.models.exam_question import ExamQuestion
 from app.models.exam_question_option import ExamQuestionOption
 from app.schemas.candidate_answer_submission import (
     CandidateAnswerSubmissionRequest,
@@ -245,9 +246,19 @@ def _resolve_attempt(
         )
 
     attempt = result.attempt
-    if attempt is None:
+    invitation = result.invitation
+    candidate = result.candidate
+    if (
+        attempt is None
+        or invitation is None
+        or candidate is None
+        or attempt.exam_invitation_id != invitation.id
+        or attempt.candidate_id != invitation.candidate_id
+        or attempt.candidate_id != candidate.id
+        or attempt.exam_id != invitation.exam_id
+    ):
         # Defensive: an IN_PROGRESS outcome is only produced for a resolved
-        # attempt, so this cannot happen through the validation service.
+        # and consistent invitation/attempt/candidate chain.
         raise AnswerNotWritableError(
             "The invitation does not resolve to an attempt that is In Progress"
         )
@@ -345,9 +356,20 @@ def _read_current_question_id(
     """
 
     exam_question_id = db.execute(
-        select(AttemptQuestionOrder.exam_question_id).where(
+        select(AttemptQuestionOrder.exam_question_id)
+        .join(
+            ExamQuestion,
+            and_(
+                ExamQuestion.id == AttemptQuestionOrder.exam_question_id,
+                ExamQuestion.exam_invitation_id
+                == AttemptQuestionOrder.exam_invitation_id,
+            ),
+        )
+        .where(
             AttemptQuestionOrder.attempt_id == attempt.id,
+            AttemptQuestionOrder.exam_invitation_id == attempt.exam_invitation_id,
             AttemptQuestionOrder.position == position,
+            ExamQuestion.exam_invitation_id == attempt.exam_invitation_id,
         )
     ).scalar_one_or_none()
 
@@ -361,21 +383,23 @@ def _read_current_question_id(
 
 def _assert_option_belongs(
     db: Session,
+    invitation_id: int,
     exam_question_id: int,
     selected_option_id: int,
 ) -> None:
     """Refuse an option that is not an option of this exact question.
 
     The question identifier is part of the query, so an option of another
-    question, of another exam, or of the reusable bank is indistinguishable from a
-    missing row here. That is the fail-closed outcome, and it is why the check
-    cannot be satisfied by a valid option identifier alone.
+    question or invitation is indistinguishable from a missing row here. That is
+    the fail-closed outcome, and it is why a valid option identifier alone is
+    insufficient.
     """
 
     exists = db.execute(
         select(ExamQuestionOption.id).where(
             ExamQuestionOption.id == selected_option_id,
             ExamQuestionOption.exam_question_id == exam_question_id,
+            ExamQuestionOption.exam_invitation_id == invitation_id,
         )
     ).scalar_one_or_none()
 
@@ -481,7 +505,12 @@ def save_candidate_answer(
     # option, so there is nothing to check and nothing to resolve.
     selected_option_id = request.selected_option_id
     if selected_option_id is not None:
-        _assert_option_belongs(db, exam_question_id, selected_option_id)
+        _assert_option_belongs(
+            db,
+            attempt.exam_invitation_id,
+            exam_question_id,
+            selected_option_id,
+        )
 
     # Step 5: one row per attempt and question, created or updated, stamped from
     # the server clock.

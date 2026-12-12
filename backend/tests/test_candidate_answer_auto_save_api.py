@@ -83,7 +83,6 @@ from app.models import (  # noqa: E402
     CandidateAnswer,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -352,31 +351,6 @@ def seed_world(
     db.add(exam)
     db.flush()
 
-    questions = []
-    options = {}
-    for index in range(question_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Snapshot question {index + 1}",
-            score=10 + index,
-        )
-        db.add(question)
-        db.flush()
-        questions.append(question)
-
-        question_options = []
-        for option_index in range(options_per_question):
-            option = ExamQuestionOption(
-                exam_question_id=question.id,
-                text=f"Option {option_index + 1} of question {index + 1}",
-                position=option_index + 1,
-                is_correct=option_index == 0,
-            )
-            db.add(option)
-            question_options.append(option)
-        db.flush()
-        options[question.id] = question_options
-
     candidate = Candidate(
         first_name="Sara",
         last_name="Ahmadi",
@@ -398,6 +372,32 @@ def seed_world(
     db.add(invitation)
     db.flush()
 
+    questions = []
+    options = {}
+    for index in range(question_count):
+        question = ExamQuestion(
+            exam_invitation_id=invitation.id,
+            text=f"Snapshot question {index + 1}",
+            score=10 + index,
+        )
+        db.add(question)
+        db.flush()
+        questions.append(question)
+
+        question_options = []
+        for option_index in range(options_per_question):
+            option = ExamQuestionOption(
+                exam_invitation_id=invitation.id,
+                exam_question_id=question.id,
+                text=f"Option {option_index + 1} of question {index + 1}",
+                position=option_index + 1,
+                is_correct=option_index == 0,
+            )
+            db.add(option)
+            question_options.append(option)
+        db.flush()
+        options[question.id] = question_options
+
     attempt = AssessmentAttempt(
         exam_id=exam.id,
         candidate_id=candidate.id,
@@ -408,16 +408,6 @@ def seed_world(
         current_question_position=position,
     )
     db.add(attempt)
-    db.flush()
-
-    for question in questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     ensure_question_order(db, attempt.id)
@@ -440,7 +430,7 @@ def seed_world(
 
 
 def add_foreign_exam_option(db, *, exam_name="Another exam"):
-    """An option belonging to a different exam's question."""
+    """An option belonging to another invitation's snapshot question."""
 
     exam = Exam(
         name=exam_name,
@@ -453,11 +443,29 @@ def add_foreign_exam_option(db, *, exam_name="Another exam"):
     db.add(exam)
     db.flush()
 
-    question = ExamQuestion(exam_id=exam.id, text="Foreign question", score=5)
+    candidate = db.scalar(select(Candidate).order_by(Candidate.id))
+    invitation = ExamInvitation(
+        candidate_id=candidate.id,
+        exam_id=exam.id,
+        token_hash=hash_invitation_token(generate_invitation_token()),
+        status=InvitationStatus.ACCEPTED,
+        created_at=NOW - 2 * DAY,
+        expires_at=NOW + DAY,
+        identity_verified_at=NOW - DAY,
+    )
+    db.add(invitation)
+    db.flush()
+
+    question = ExamQuestion(
+        exam_invitation_id=invitation.id,
+        text="Foreign question",
+        score=5,
+    )
     db.add(question)
     db.flush()
 
     option = ExamQuestionOption(
+        exam_invitation_id=invitation.id,
         exam_question_id=question.id,
         text="Foreign option",
         is_correct=True,
@@ -720,7 +728,7 @@ def test_an_option_of_another_question_is_refused(client, db):
     assert stored_answers(db) == []
 
 
-def test_an_option_of_another_exam_is_refused(client, db):
+def test_an_option_of_another_invitation_is_refused(client, db):
     world = seed_world(db)
     foreign = add_foreign_exam_option(db)
 

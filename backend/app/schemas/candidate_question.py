@@ -47,6 +47,8 @@ class CandidateQuestion(StrictModel):
         Field(max_length=IMAGE_REFERENCE_MAX_LENGTH),
     ] = None
     position: PositiveInt
+    # Candidate's own persisted selection; never an answer-key field.
+    selected_option_id: PositiveInt | None = None
     options: list[CandidateQuestionOption]
 
     @field_validator("image_reference")

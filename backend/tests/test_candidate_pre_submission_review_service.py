@@ -61,6 +61,7 @@ def seed_attempt(
     ordered_question_ids=(101, 102, 103),
     answers=(),
     attempt_id=1,
+    invitation_id=31,
 ):
     now = datetime(2026, 12, 10, tzinfo=timezone.utc)
     db.execute(
@@ -68,7 +69,7 @@ def seed_attempt(
             id=attempt_id,
             exam_id=11,
             candidate_id=21,
-            exam_invitation_id=31,
+            exam_invitation_id=invitation_id,
             status=status,
             created_at=now,
             current_question_position=2,
@@ -82,7 +83,7 @@ def seed_attempt(
             {
                 "id": index,
                 "attempt_id": attempt_id,
-                "exam_invitation_id": 31,
+                "exam_invitation_id": invitation_id,
                 "exam_question_id": question_id,
                 "position": index,
             }
@@ -114,7 +115,7 @@ def test_fully_answered_attempt_returns_only_the_three_counts(db):
         answers=((1, 101, 1001), (1, 102, 1002), (1, 103, 1003)),
     )
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert result == review.CandidatePreSubmissionReview(3, 3, 0)
     assert set(result.__dataclass_fields__) == {
@@ -127,7 +128,7 @@ def test_fully_answered_attempt_returns_only_the_three_counts(db):
 def test_partially_answered_attempt_counts_remaining_questions_as_unanswered(db):
     attempt_id = seed_attempt(db, answers=((1, 102, 1002),))
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert (result.total_questions, result.answered_questions, result.unanswered_questions) == (
         3,
@@ -139,7 +140,7 @@ def test_partially_answered_attempt_counts_remaining_questions_as_unanswered(db)
 def test_no_answer_rows_means_every_ordered_question_is_unanswered(db):
     attempt_id = seed_attempt(db)
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert (result.total_questions, result.answered_questions, result.unanswered_questions) == (
         3,
@@ -151,7 +152,7 @@ def test_no_answer_rows_means_every_ordered_question_is_unanswered(db):
 def test_unvisited_questions_are_included_in_the_unanswered_count(db):
     attempt_id = seed_attempt(db, ordered_question_ids=(101, 102, 103, 104))
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert result.total_questions == 4
     assert result.unanswered_questions == 4
@@ -160,7 +161,7 @@ def test_unvisited_questions_are_included_in_the_unanswered_count(db):
 def test_cleared_answer_is_unanswered(db):
     attempt_id = seed_attempt(db, answers=((1, 101, None),))
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert (result.total_questions, result.answered_questions, result.unanswered_questions) == (
         3,
@@ -181,7 +182,7 @@ def test_duplicate_order_and_foreign_answer_rows_cannot_inflate_counts(db):
         ),
     )
 
-    result = review.get_candidate_pre_submission_review(db, attempt_id)
+    result = review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert (result.total_questions, result.answered_questions, result.unanswered_questions) == (
         2,
@@ -192,7 +193,14 @@ def test_duplicate_order_and_foreign_answer_rows_cannot_inflate_counts(db):
 
 def test_missing_attempt_is_rejected(db):
     with pytest.raises(review.AttemptNotFoundError):
-        review.get_candidate_pre_submission_review(db, 404)
+        review.get_candidate_pre_submission_review(db, 404, 31)
+
+
+def test_attempt_from_another_invitation_is_rejected(db):
+    attempt_id = seed_attempt(db)
+
+    with pytest.raises(review.AttemptNotFoundError):
+        review.get_candidate_pre_submission_review(db, attempt_id, 32)
 
 
 @pytest.mark.parametrize(
@@ -209,7 +217,7 @@ def test_every_non_in_progress_status_is_rejected_before_counting(db, status):
     attempt_id = seed_attempt(db, status=status)
 
     with pytest.raises(review.AttemptNotInProgressError):
-        review.get_candidate_pre_submission_review(db, attempt_id)
+        review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
 
 def test_service_is_read_only_and_preserves_attempt_answer_and_position_state(db):
@@ -243,7 +251,7 @@ def test_service_is_read_only_and_preserves_attempt_answer_and_position_state(db
     db.add(pending_attempt)
     transaction_before = db.in_transaction()
 
-    review.get_candidate_pre_submission_review(db, attempt_id)
+    review.get_candidate_pre_submission_review(db, attempt_id, 31)
 
     assert writes == []
     assert pending_attempt in db.new

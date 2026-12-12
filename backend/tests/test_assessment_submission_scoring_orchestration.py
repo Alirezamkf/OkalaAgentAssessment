@@ -123,7 +123,6 @@ from app.models import (  # noqa: E402
     CandidateAnswer,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -375,31 +374,6 @@ def seed_world(
     db.add(exam)
     db.flush()
 
-    questions = []
-    options = {}
-    for index in range(question_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Snapshot question {index + 1}",
-            score=10 + index,
-        )
-        db.add(question)
-        db.flush()
-        questions.append(question)
-
-        question_options = []
-        for option_index in range(options_per_question):
-            option = ExamQuestionOption(
-                exam_question_id=question.id,
-                text=f"Option {option_index + 1} of question {index + 1}",
-                position=option_index + 1,
-                is_correct=option_index == 0,
-            )
-            db.add(option)
-            question_options.append(option)
-        db.flush()
-        options[question.id] = question_options
-
     candidate = Candidate(
         first_name="Sara",
         last_name="Ahmadi",
@@ -421,6 +395,32 @@ def seed_world(
     db.add(invitation)
     db.flush()
 
+    questions = []
+    options = {}
+    for index in range(question_count):
+        question = ExamQuestion(
+            exam_invitation_id=invitation.id,
+            text=f"Snapshot question {index + 1}",
+            score=10 + index,
+        )
+        db.add(question)
+        db.flush()
+        questions.append(question)
+
+        question_options = []
+        for option_index in range(options_per_question):
+            option = ExamQuestionOption(
+                exam_question_id=question.id,
+                exam_invitation_id=invitation.id,
+                text=f"Option {option_index + 1} of question {index + 1}",
+                position=option_index + 1,
+                is_correct=option_index == 0,
+            )
+            db.add(option)
+            question_options.append(option)
+        db.flush()
+        options[question.id] = question_options
+
     attempt = None
     if create_attempt:
         attempt = AssessmentAttempt(
@@ -435,16 +435,6 @@ def seed_world(
         )
         db.add(attempt)
         db.flush()
-
-    for question in questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
-    db.flush()
 
     if attempt is not None:
         ensure_question_order(db, attempt.id)
