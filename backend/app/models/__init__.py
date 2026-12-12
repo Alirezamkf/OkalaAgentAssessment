@@ -11,7 +11,6 @@ from app.models.exam import Exam, ExamStatus
 from app.models.exam_question import ExamQuestion
 from app.models.exam_question_option import ExamQuestionOption
 from app.models.exam_invitation import ExamInvitation, InvitationStatus
-from app.models.exam_invitation_question import ExamInvitationQuestion
 from app.models.exam_template import ExamTemplate
 from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.exam_template_question_option import ExamTemplateQuestionOption
@@ -34,7 +33,6 @@ __all__ = [
     "HRDecision",
     "Exam",
     "ExamInvitation",
-    "ExamInvitationQuestion",
     "ExamStatus",
     "ExamQuestion",
     "ExamQuestionOption",

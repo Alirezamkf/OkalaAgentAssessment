@@ -8,10 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.exam import Exam
-from app.models.exam_question import ExamQuestion
-from app.models.exam_question_option import ExamQuestionOption
 from app.models.exam_template import ExamTemplate
-from app.models.exam_template_question import ExamTemplateQuestion
 
 
 ExamT = TypeVar("ExamT", bound=Exam)
@@ -130,7 +127,7 @@ def create_exam_from_template(
     created_by_hr_user_id: int,
     template: ExamTemplate | int,
 ) -> Exam:
-    """Create an exam and copy its template questions/options in one transaction."""
+    """Create an exam associated with a template without copying its questions."""
 
     template_id = template.id if isinstance(template, ExamTemplate) else template
     source_template = db.get(ExamTemplate, template_id)
@@ -148,40 +145,11 @@ def create_exam_from_template(
         )
 
     with db.begin_nested():
-        exam = create_exam_with_unique_name(db, name, exam_factory)
-
-        source_questions = db.scalars(
-            select(ExamTemplateQuestion)
-            .where(ExamTemplateQuestion.exam_template_id == template_id)
-            .order_by(ExamTemplateQuestion.position)
-        ).all()
-
-        for source_question in source_questions:
-            validate_template_question_options(source_question.options)
-            copied_question = ExamQuestion(
-                exam_id=exam.id,
-                text=source_question.question_text,
-                score=source_question.score,
-                image_reference=source_question.image_reference,
-            )
-            db.add(copied_question)
-            db.flush()
-
-            for source_option in sorted(source_question.options, key=lambda option: option.position):
-                db.add(ExamQuestionOption(
-                    exam_question_id=copied_question.id,
-                    text=source_option.option_text,
-                    position=source_option.position,
-                    is_correct=source_option.is_correct,
-                ))
-
-        db.flush()
-
-    return exam
+        return create_exam_with_unique_name(db, name, exam_factory)
 
 
 def validate_template_question_options(options) -> None:
-    """Enforce answer option rules before copying a template question into an exam."""
+    """Enforce answer option rules before snapshotting a template question."""
 
     if not 2 <= len(options) <= 6:
         raise ValueError("A template question must have between 2 and 6 options")

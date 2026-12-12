@@ -726,7 +726,7 @@ def register_candidate_route(
     The service flushes and never commits. This route commits exactly once after a
     successful return, so one registration is one committed unit of work. Every
     failure path rolls back explicitly, including a failed commit, so a rejected
-    registration leaves no candidate, invitation, or question-selection record.
+    registration leaves no candidate, invitation, or question snapshot.
     """
 
     # The path is authoritative; a disagreeing body id is refused, never ignored.

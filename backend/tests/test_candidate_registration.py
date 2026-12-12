@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import IntegrityError
@@ -18,9 +18,11 @@ from app.models import (
     Candidate,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
+    ExamTemplate,
+    ExamTemplateQuestion,
+    ExamTemplateQuestionOption,
     HRUser,
 )
 from app.schemas.candidate import CandidateInvitationRequest
@@ -60,24 +62,38 @@ def db():
     # Two PostgreSQL-only constructs need isolation on SQLite: the JSONB
     # server default and the partial unique index on correct options. Both are
     # restored after create_all so global metadata is never left modified.
-    from app.models import AttemptEvent, ExamQuestionOption
+    from app.models import (
+        AttemptEvent,
+        ExamQuestionOption,
+        ExamTemplateQuestionOption,
+    )
 
     column = AttemptEvent.__table__.c.event_metadata
     original_default = column.server_default
-    option_index = next(
-        (index for index in ExamQuestionOption.__table__.indexes
-         if index.name == "uq_exam_question_options_one_correct"),
-        None,
-    )
+    option_indexes = []
+    for option_model in (ExamQuestionOption, ExamTemplateQuestionOption):
+        index = next(
+            (
+                candidate
+                for candidate in option_model.__table__.indexes
+                if candidate.name
+                in {
+                    "uq_exam_question_options_one_correct",
+                    "uq_exam_template_question_options_one_correct",
+                }
+            ),
+            None,
+        )
+        if index is not None:
+            option_model.__table__.indexes.discard(index)
+            option_indexes.append((option_model, index))
     column.server_default = None
-    if option_index is not None:
-        ExamQuestionOption.__table__.indexes.discard(option_index)
     try:
         Base.metadata.create_all(engine)
     finally:
         column.server_default = original_default
-        if option_index is not None:
-            ExamQuestionOption.__table__.indexes.add(option_index)
+        for option_model, index in option_indexes:
+            option_model.__table__.indexes.add(index)
 
     with Session(engine) as session:
         yield session
@@ -106,9 +122,16 @@ def make_exam(
     name: str = "Backend Exam",
 ) -> Exam:
     now = datetime.now(timezone.utc)
+    template = ExamTemplate(
+        name=f"Template for {name}",
+        created_by_hr_user_id=hr.id,
+    )
+    db.add(template)
+    db.flush()
     exam = Exam(
         id=exam_id,
         name=name,
+        exam_template_id=template.id,
         status="Created",
         duration_minutes=25,
         available_from=now,
@@ -129,11 +152,12 @@ def make_question(
     option_count: int = 4,
     correct_count: int = 1,
     blank_option: bool = False,
-) -> ExamQuestion:
-    question = ExamQuestion(
+) -> ExamTemplateQuestion:
+    question = ExamTemplateQuestion(
         id=question_id,
-        exam_id=exam.id,
-        text=f"Question {question_id}",
+        exam_template_id=exam.exam_template_id,
+        question_text=f"Question {question_id}",
+        position=question_id,
         score=score,
     )
     db.add(question)
@@ -141,10 +165,10 @@ def make_question(
     for position in range(1, option_count + 1):
         text = "   " if blank_option and position == 1 else f"Option {position}"
         db.add(
-            ExamQuestionOption(
+            ExamTemplateQuestionOption(
                 id=question_id * 100 + position,
-                exam_question_id=question.id,
-                text=text,
+                exam_template_question_id=question.id,
+                option_text=text,
                 is_correct=position <= correct_count,
                 position=position,
             )
@@ -169,7 +193,7 @@ def make_request(
         "last_name": last_name,
         "email": email,
         "phone": phone,
-        "exam_question_ids": question_ids if question_ids is not None else [1],
+        "exam_template_question_ids": question_ids if question_ids is not None else [1],
     }
     data.update(extra)
     return CandidateInvitationRequest(**data)
@@ -313,10 +337,25 @@ def test_empty_question_selection_rejected(db, seeded):
 
     raw = SimpleNamespace(
         exam_id=1, first_name="Sara", last_name="Ahmadi",
-        email="sara@example.com", phone=None, exam_question_ids=[],
+        email="sara@example.com", phone=None, exam_template_question_ids=[],
     )
     with pytest.raises(registration.InvalidQuestionSelectionError):
         registration.register_candidate_for_exam(db, raw, expires_at=EXPIRES_AT)
+
+    with pytest.raises(ValidationError):
+        make_request(exam_question_ids=[1])
+
+
+def test_exam_without_template_rejects_registration_before_writes(db, seeded):
+    exam = seeded[1]
+    exam.exam_template_id = None
+    db.flush()
+
+    with pytest.raises(registration.InvalidQuestionSelectionError):
+        register(db, make_request())
+
+    assert db.scalar(select(ExamInvitation)) is None
+    assert db.scalar(select(Candidate)) is None
 
 
 def test_duplicate_question_ids_rejected_direct_service_call(db, seeded):
@@ -324,7 +363,7 @@ def test_duplicate_question_ids_rejected_direct_service_call(db, seeded):
 
     raw = SimpleNamespace(
         exam_id=1, first_name="Sara", last_name="Ahmadi",
-        email="sara@example.com", phone=None, exam_question_ids=[1, 1],
+        email="sara@example.com", phone=None, exam_template_question_ids=[1, 1],
     )
     with pytest.raises(registration.InvalidQuestionSelectionError):
         registration.register_candidate_for_exam(db, raw, expires_at=EXPIRES_AT)
@@ -335,7 +374,7 @@ def test_nonexistent_question_id_rejected(db, seeded):
         register(db, make_request(question_ids=[999]))
 
 
-def test_cross_exam_question_id_rejected(db, seeded):
+def test_question_from_another_template_rejected(db, seeded):
     hr, exam, _ = seeded
     other = make_exam(db, hr, exam_id=2, name="Other Exam")
     other_question = make_question(db, other, question_id=2)
@@ -345,15 +384,19 @@ def test_cross_exam_question_id_rejected(db, seeded):
 
 
 def test_invalid_option_count_rejected(db, seeded):
-    from sqlalchemy import delete
-
     # Create a fresh question with only one option (below the 2-option minimum).
-    bad = ExamQuestion(id=50, exam_id=1, text="Bad question", score=10)
+    bad = ExamTemplateQuestion(
+        id=50,
+        exam_template_id=seeded[1].exam_template_id,
+        question_text="Bad question",
+        position=50,
+        score=10,
+    )
     db.add(bad)
     db.flush()
     db.add(
-        ExamQuestionOption(
-            id=5001, exam_question_id=bad.id, text="Only option",
+        ExamTemplateQuestionOption(
+            id=5001, exam_template_question_id=bad.id, option_text="Only option",
             is_correct=True, position=1,
         )
     )
@@ -364,7 +407,7 @@ def test_invalid_option_count_rejected(db, seeded):
 
 def test_blank_option_text_rejected(db, seeded):
     hr, exam, question = seeded
-    question.options[0].text = "   "
+    question.options[0].option_text = "   "
     db.flush()
     with pytest.raises(registration.InvalidQuestionSelectionError):
         register(db, make_request())
@@ -395,32 +438,153 @@ def test_invalid_question_score_rejected(db, seeded):
     fake_question = SimpleNamespace(
         id=1,
         score=0,
+        question_text="Question",
         options=[
-            SimpleNamespace(text="A", is_correct=True),
-            SimpleNamespace(text="B", is_correct=False),
+            SimpleNamespace(option_text="A", is_correct=True),
+            SimpleNamespace(option_text="B", is_correct=False),
         ],
     )
     with pytest.raises(registration.InvalidQuestionSelectionError):
-        registration._validate_question_snapshot(fake_question)
+        registration._validate_template_question(fake_question)
 
 
 # --- 20-23: successful creation, repeats, token security ------------------
 
 def test_successful_invitation_with_exact_selection(db, seeded):
     hr, exam, question = seeded
-    second_question = make_question(db, exam, question_id=2)
+    question.image_reference = "template-question.png"
+    make_question(db, exam, question_id=2)
     db.commit()
     response = register(db, make_request(question_ids=[1, 2]))
     db.commit()
     invitation = db.get(ExamInvitation, response.invitation_id)
     assert invitation.exam_id == exam.id
-    selections = db.scalars(
-        select(ExamInvitationQuestion).where(
-            ExamInvitationQuestion.exam_invitation_id == invitation.id
+    snapshots = db.scalars(
+        select(ExamQuestion)
+        .where(ExamQuestion.exam_invitation_id == invitation.id)
+        .order_by(ExamQuestion.id)
+    ).all()
+    assert len(snapshots) == 2
+    assert [
+        (question.text, question.score, question.image_reference)
+        for question in snapshots
+    ] == [
+        ("Question 1", 10, "template-question.png"),
+        ("Question 2", 10, None),
+    ]
+    assert all(question.exam_invitation_id == invitation.id for question in snapshots)
+    snapshot_options = db.scalars(
+        select(ExamQuestionOption)
+        .where(ExamQuestionOption.exam_invitation_id == invitation.id)
+        .order_by(ExamQuestionOption.exam_question_id, ExamQuestionOption.position)
+    ).all()
+    assert len(snapshot_options) == 8
+    assert all(option.exam_invitation_id == invitation.id for option in snapshot_options)
+    first_snapshot_options = [
+        option for option in snapshot_options
+        if option.exam_question_id == snapshots[0].id
+    ]
+    assert [
+        (option.text, option.position, option.is_correct)
+        for option in first_snapshot_options
+    ] == [
+        ("Option 1", 1, True),
+        ("Option 2", 2, False),
+        ("Option 3", 3, False),
+        ("Option 4", 4, False),
+    ]
+
+
+def test_repeated_invitation_creates_independent_question_and_option_snapshots(
+    db, seeded
+):
+    first = register(db, make_request())
+    db.commit()
+    second = register(db, make_request())
+    db.commit()
+
+    first_question = db.scalar(
+        select(ExamQuestion).where(
+            ExamQuestion.exam_invitation_id == first.invitation_id
+        )
+    )
+    second_question = db.scalar(
+        select(ExamQuestion).where(
+            ExamQuestion.exam_invitation_id == second.invitation_id
+        )
+    )
+    assert first_question.id != second_question.id
+    first_options = db.scalars(
+        select(ExamQuestionOption).where(
+            ExamQuestionOption.exam_question_id == first_question.id
         )
     ).all()
-    assert {s.exam_question_id for s in selections} == {1, 2}
-    assert all(s.exam_id == exam.id for s in selections)
+    second_options = db.scalars(
+        select(ExamQuestionOption).where(
+            ExamQuestionOption.exam_question_id == second_question.id
+        )
+    ).all()
+    assert {option.id for option in first_options}.isdisjoint(
+        option.id for option in second_options
+    )
+
+
+def test_snapshot_is_unchanged_after_template_question_and_option_edits(
+    db, seeded
+):
+    source_question = seeded[2]
+    response = register(db, make_request())
+    db.commit()
+    snapshot = db.scalar(
+        select(ExamQuestion).where(
+            ExamQuestion.exam_invitation_id == response.invitation_id
+        )
+    )
+    snapshot_option = db.scalar(
+        select(ExamQuestionOption).where(
+            ExamQuestionOption.exam_question_id == snapshot.id,
+            ExamQuestionOption.position == 1,
+        )
+    )
+
+    source_question.question_text = "Changed template question"
+    source_question.options[0].option_text = "Changed template option"
+    db.commit()
+    db.expire_all()
+
+    persisted_snapshot = db.get(ExamQuestion, snapshot.id)
+    persisted_option = db.get(ExamQuestionOption, snapshot_option.id)
+    assert persisted_snapshot.text == "Question 1"
+    assert persisted_option.text == "Option 1"
+    assert persisted_option.is_correct is True
+
+
+def test_snapshot_survives_template_question_deletion(db, seeded):
+    source_question = seeded[2]
+    response = register(db, make_request())
+    db.commit()
+    snapshot = db.scalar(
+        select(ExamQuestion).where(
+            ExamQuestion.exam_invitation_id == response.invitation_id
+        )
+    )
+    snapshot_option_count = db.scalar(
+        select(func.count()).select_from(ExamQuestionOption).where(
+            ExamQuestionOption.exam_question_id == snapshot.id
+        )
+    )
+
+    db.delete(source_question)
+    db.commit()
+    db.expire_all()
+
+    assert db.get(ExamTemplateQuestion, source_question.id) is None
+    assert db.get(ExamQuestion, snapshot.id) is not None
+    assert db.scalar(
+        select(func.count()).select_from(ExamQuestionOption).where(
+            ExamQuestionOption.exam_question_id == snapshot.id
+        )
+    ) == snapshot_option_count == 4
 
 
 def test_repeated_registration_creates_independent_invitations(db, seeded):
@@ -520,7 +684,7 @@ def test_token_hash_collision_is_bounded_and_translated(db, seeded, monkeypatch)
             candidate_id=1,
             exam=exam_stub,
             expires_at=expiry,
-            questions=[question_stub],
+            template_questions=[question_stub],
         )
 
     assert attempts["count"] == registration.MAX_TOKEN_PERSIST_ATTEMPTS
@@ -549,22 +713,23 @@ def test_database_failure_rolls_back(db, seeded, monkeypatch):
     with pytest.raises(IntegrityError):
         register(db, make_request())
     assert db.scalar(select(ExamInvitation).where(ExamInvitation.exam_id == 1)) is None
-    assert db.scalar(select(ExamInvitationQuestion)) is None
+    assert db.scalar(select(ExamQuestion)) is None
 
 
 def test_failure_during_selection_persistence_leaves_no_partial_records(db, seeded, monkeypatch):
     original_add = db.add
 
     def failing_add(instance):
-        if isinstance(instance, ExamInvitationQuestion):
-            raise IntegrityError("INSERT", {}, Exception("simulated selection failure"))
+        if isinstance(instance, ExamQuestionOption):
+            raise IntegrityError("INSERT", {}, Exception("simulated snapshot failure"))
         return original_add(instance)
 
     monkeypatch.setattr(db, "add", failing_add)
     with pytest.raises(IntegrityError):
         register(db, make_request())
     assert db.scalar(select(ExamInvitation)) is None
-    assert db.scalar(select(ExamInvitationQuestion)) is None
+    assert db.scalar(select(ExamQuestion)) is None
+    assert db.scalar(select(ExamQuestionOption)) is None
 
 
 # --- 26: client-controlled identifiers ------------------------------------

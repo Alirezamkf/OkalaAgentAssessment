@@ -12,7 +12,6 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.assessment_retention_processing import AssessmentRetentionProcessing
     from app.models.assessment_attempt import AssessmentAttempt
-    from app.models.exam_question import ExamQuestion
     from app.models.exam_invitation import ExamInvitation
     from app.models.exam_template import ExamTemplate
     from app.models.hr_user import HRUser
@@ -84,10 +83,6 @@ class Exam(Base):
     exam_template: Mapped["ExamTemplate | None"] = relationship(back_populates="exams")
     # The creator is exposed only from Exam; HRUser has no reverse Exam relationship.
     creator: Mapped["HRUser"] = relationship()
-    exam_questions: Mapped[list["ExamQuestion"]] = relationship(
-        back_populates="exam",
-        cascade="all, delete-orphan",
-    )
     invitations: Mapped[list["ExamInvitation"]] = relationship(back_populates="exam")
     attempts: Mapped[list["AssessmentAttempt"]] = relationship(
         back_populates="exam",

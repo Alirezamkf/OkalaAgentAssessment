@@ -1,15 +1,14 @@
-"""Issue #80: register a candidate and create one independent exam invitation.
+"""Issue #80: register a candidate and snapshot selected template questions.
 
 The service composes existing, already-tested components:
 
 * ``candidate_identity`` for conservative candidate reuse;
 * ``invitation_token`` for 256-bit tokens, SHA-256 digests and collision handling;
-* the exam-owned ``ExamQuestion`` snapshots and their ``ExamInvitationQuestion``
-  selection associations.
+* invitation-owned copies of selected ``ExamTemplateQuestion`` records.
 
 It deliberately does not commit the caller-owned session. The whole operation
 runs inside a SAVEPOINT so a failure cannot leave a partial candidate,
-invitation, or question-selection record behind.
+invitation, or question snapshot behind.
 """
 
 from datetime import datetime, timezone
@@ -20,8 +19,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.exam import Exam
 from app.models.exam_invitation import ExamInvitation
-from app.models.exam_invitation_question import ExamInvitationQuestion
 from app.models.exam_question import ExamQuestion
+from app.models.exam_question_option import ExamQuestionOption
+from app.models.exam_template import ExamTemplate
+from app.models.exam_template_question import ExamTemplateQuestion
 from app.schemas.candidate import CandidateInvitationRequest, CandidateInvitationResponse
 from app.services.candidate_identity import (
     get_or_create_candidate,
@@ -48,81 +49,101 @@ class ExamNotFoundError(CandidateRegistrationError):
 
 
 class InvalidQuestionSelectionError(CandidateRegistrationError):
-    """The HR-selected question subset is missing, invalid, or cross-exam."""
+    """The HR-selected template question subset is missing or invalid."""
 
 
 class CandidateIdentityConflictError(CandidateRegistrationError):
     """Identity details match conflicting or ambiguous candidate records."""
 
 
-def _validate_question_ids(question_ids: list[int]) -> list[int]:
+def _validate_template_question_ids(
+    template_question_ids: list[int],
+) -> list[int]:
     """Reject empty or duplicate IDs even when the service is called directly."""
-    if not question_ids:
-        raise InvalidQuestionSelectionError("At least one exam question is required")
+    if not template_question_ids:
+        raise InvalidQuestionSelectionError(
+            "At least one exam template question is required"
+        )
 
-    normalized = [int(question_id) for question_id in question_ids]
+    normalized = [int(question_id) for question_id in template_question_ids]
     if any(question_id < 1 for question_id in normalized):
-        raise InvalidQuestionSelectionError("Exam question IDs must be positive")
+        raise InvalidQuestionSelectionError(
+            "Exam template question IDs must be positive"
+        )
     if len(normalized) != len(set(normalized)):
-        raise InvalidQuestionSelectionError("Exam question IDs must be unique")
+        raise InvalidQuestionSelectionError(
+            "Exam template question IDs must be unique"
+        )
     return normalized
 
 
-def _validate_question_snapshot(question: ExamQuestion) -> None:
-    """Validate the exam-owned question snapshot and its options."""
+def _validate_template_question(question: ExamTemplateQuestion) -> None:
+    """Validate a template question before copying it into an invitation."""
     if question.score is None or question.score <= 0:
         raise InvalidQuestionSelectionError(
-            f"Exam question {question.id} must have a positive score"
+            f"Exam template question {question.id} must have a positive score"
         )
 
     options = list(question.options)
     if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
         raise InvalidQuestionSelectionError(
-            f"Exam question {question.id} must have between {MIN_OPTIONS} and "
-            f"{MAX_OPTIONS} options"
+            f"Exam template question {question.id} must have between "
+            f"{MIN_OPTIONS} and {MAX_OPTIONS} options"
         )
 
     for option in options:
-        if not option.text or not option.text.strip():
+        if not option.option_text or not option.option_text.strip():
             raise InvalidQuestionSelectionError(
-                f"Exam question {question.id} has an empty option"
+                f"Exam template question {question.id} has an empty option"
             )
 
     correct = sum(1 for option in options if option.is_correct)
     if correct != 1:
         raise InvalidQuestionSelectionError(
-            f"Exam question {question.id} must have exactly one correct option"
+            f"Exam template question {question.id} must have exactly one "
+            "correct option"
         )
 
 
-def _load_and_validate_questions(
+def _load_and_validate_template_questions(
     db: Session,
     *,
     exam: Exam,
-    question_ids: list[int],
-) -> list[ExamQuestion]:
-    """Load only questions owned by this exam and validate every snapshot."""
-    rows = db.scalars(
-        select(ExamQuestion)
-        .where(
-            ExamQuestion.exam_id == exam.id,
-            ExamQuestion.id.in_(question_ids),
+    template_question_ids: list[int],
+) -> list[ExamTemplateQuestion]:
+    """Load only questions owned by the exam's template and validate each one."""
+    if exam.exam_template_id is None or db.get(
+        ExamTemplate, exam.exam_template_id
+    ) is None:
+        raise InvalidQuestionSelectionError(
+            "The target exam does not have an available question template"
         )
-        .options(selectinload(ExamQuestion.options))
+
+    rows = db.scalars(
+        select(ExamTemplateQuestion)
+        .where(
+            ExamTemplateQuestion.exam_template_id == exam.exam_template_id,
+            ExamTemplateQuestion.id.in_(template_question_ids),
+        )
+        .options(selectinload(ExamTemplateQuestion.options))
     ).all()
     questions = list(rows)
 
     found_ids = {question.id for question in questions}
-    missing = [question_id for question_id in question_ids if question_id not in found_ids]
+    missing = [
+        question_id
+        for question_id in template_question_ids
+        if question_id not in found_ids
+    ]
     if missing:
         raise InvalidQuestionSelectionError(
-            "Every selected question must belong to the target exam"
+            "Every selected question must belong to the target exam template"
         )
 
     by_id = {question.id: question for question in questions}
-    ordered = [by_id[question_id] for question_id in question_ids]
+    ordered = [by_id[question_id] for question_id in template_question_ids]
     for question in ordered:
-        _validate_question_snapshot(question)
+        _validate_template_question(question)
     return ordered
 
 
@@ -132,9 +153,9 @@ def _persist_invitation(
     candidate_id: int,
     exam: Exam,
     expires_at: datetime,
-    questions: list[ExamQuestion],
+    template_questions: list[ExamTemplateQuestion],
 ) -> tuple[ExamInvitation, str]:
-    """Create the invitation and selections; only the digest is persisted.
+    """Create an invitation and independent question/option snapshots.
 
     Returns the persisted invitation and the raw token. The raw token is the only
     copy that will ever exist: it is not stored on the ORM object, not written to
@@ -173,14 +194,29 @@ def _persist_invitation(
                 continue
             raise
 
-        for question in questions:
-            db.add(
-                ExamInvitationQuestion(
-                    exam_invitation_id=invitation.id,
-                    exam_question_id=question.id,
-                    exam_id=exam.id,
-                )
+        for source_question in template_questions:
+            snapshot_question = ExamQuestion(
+                exam_invitation_id=invitation.id,
+                text=source_question.question_text,
+                score=source_question.score,
+                image_reference=source_question.image_reference,
             )
+            db.add(snapshot_question)
+            db.flush()
+
+            for source_option in sorted(
+                source_question.options,
+                key=lambda option: option.position,
+            ):
+                db.add(
+                    ExamQuestionOption(
+                        exam_invitation_id=invitation.id,
+                        exam_question_id=snapshot_question.id,
+                        text=source_option.option_text,
+                        is_correct=source_option.is_correct,
+                        position=source_option.position,
+                    )
+                )
         db.flush()
         return invitation, raw_token
 
@@ -214,15 +250,19 @@ def register_candidate_for_exam(
         InvalidQuestionSelectionError: The selected subset is invalid.
         InvitationTokenUnavailableError: No unique token could be allocated.
     """
-    question_ids = _validate_question_ids(request.exam_question_ids)
+    template_question_ids = _validate_template_question_ids(
+        request.exam_template_question_ids
+    )
 
     # Read-only checks happen before any write.
     exam = db.get(Exam, request.exam_id)
     if exam is None:
         raise ExamNotFoundError(f"Exam {request.exam_id} does not exist")
 
-    questions = _load_and_validate_questions(
-        db, exam=exam, question_ids=question_ids
+    template_questions = _load_and_validate_template_questions(
+        db,
+        exam=exam,
+        template_question_ids=template_question_ids,
     )
 
     match = resolve_candidate(
@@ -253,7 +293,7 @@ def register_candidate_for_exam(
             candidate_id=candidate.id,
             exam=exam,
             expires_at=expires_at,
-            questions=questions,
+            template_questions=template_questions,
         )
 
     return CandidateInvitationResponse(

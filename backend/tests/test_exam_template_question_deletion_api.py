@@ -50,6 +50,7 @@ from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam  # noqa: E402
+from app.models.exam_invitation import ExamInvitation  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.exam_template import ExamTemplate  # noqa: E402
@@ -129,22 +130,29 @@ DDL = [
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
+    "CREATE TABLE exam_invitations ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
+    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, FOREIGN KEY(exam_id) REFERENCES exams(id))",
     "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "exam_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "score INTEGER NOT NULL, "
     "image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
     "CHECK(score > 0), "
-    "UNIQUE(id, exam_id))",
+    "UNIQUE(exam_invitation_id, id))",
     "CREATE TABLE exam_question_options ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "is_correct BOOLEAN NOT NULL, "
     "position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
     "CHECK(position >= 1), "
     "UNIQUE(exam_question_id, position))",
     # Only the columns this suite needs, so a real ``In Progress`` attempt can be
@@ -344,11 +352,18 @@ def make_exam_from_template(db: Session, template: ExamTemplate, creator_id: int
 
 
 def exam_snapshot(db: Session, exam_id: int) -> list[tuple]:
-    """Capture the exam's question and option content as comparable tuples."""
+    """Capture invitation snapshots belonging to this exam."""
 
     db.expire_all()
     questions = list(
-        db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+        db.scalars(
+            select(ExamQuestion)
+            .join(
+                ExamInvitation,
+                ExamInvitation.id == ExamQuestion.exam_invitation_id,
+            )
+            .where(ExamInvitation.exam_id == exam_id)
+        )
     )
     snapshot = []
     for question in questions:
@@ -1009,7 +1024,7 @@ def test_deleting_a_template_question_leaves_an_existing_exam_unchanged(client, 
     headers, template, question = seed(db)
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
     before = exam_snapshot(db, exam.id)
-    assert before  # the copy really happened
+    assert before == []
 
     response = delete(client, template.id, question.id, headers)
 
@@ -1034,7 +1049,7 @@ def test_the_exam_keeps_its_question_and_option_row_counts(client, db):
     db.expire_all()
     questions_before = len(list(db.scalars(select(ExamQuestion))))
     options_before = len(list(db.scalars(select(ExamQuestionOption))))
-    assert questions_before > 0
+    assert questions_before == 0
 
     delete(client, template.id, question.id, headers)
 
@@ -1043,15 +1058,15 @@ def test_the_exam_keeps_its_question_and_option_row_counts(client, db):
     assert len(list(db.scalars(select(ExamQuestionOption)))) == options_before
 
 
-def test_the_deleted_question_is_gone_from_the_template_but_not_the_exam(client, db):
+def test_deleted_question_is_gone_from_template_without_exam_snapshots(client, db):
     headers, template, question = seed(db)
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
 
     delete(client, template.id, question.id, headers)
 
     assert stored_question(db, question.id) is None
-    texts = [entry[0] for entry in exam_snapshot(db, exam.id)]
-    assert "Original question" in texts
+    assert exam.exam_template_id == template.id
+    assert exam_snapshot(db, exam.id) == []
 
 
 def test_the_route_writes_no_exam_owned_rows(client, db):
@@ -1071,16 +1086,18 @@ def test_the_route_writes_no_exam_owned_rows(client, db):
     assert len(list(db.scalars(select(ExamQuestionOption)))) == options_before
 
 
-def test_a_later_exam_does_not_copy_the_deleted_question(client, db):
+def test_a_later_exam_keeps_the_template_without_question_snapshots(client, db):
     headers, template, question = seed(db)
     make_question(db, template, question_text="Survivor", position=2)
 
     delete(client, template.id, question.id, headers)
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
 
-    texts = [entry[0] for entry in exam_snapshot(db, exam.id)]
-    assert "Original question" not in texts
-    assert "Survivor" in texts
+    assert exam.exam_template_id == template.id
+    assert exam_snapshot(db, exam.id) == []
+    assert db.scalars(
+        select(ExamTemplateQuestion.question_text)
+    ).all() == ["Survivor"]
 
 
 # --- No invented exam lock -------------------------------------------------

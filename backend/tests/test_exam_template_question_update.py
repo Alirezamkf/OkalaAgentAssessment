@@ -35,6 +35,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.models.exam import Exam  # noqa: E402
+from app.models.exam_invitation import ExamInvitation  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.exam_template import ExamTemplate  # noqa: E402
@@ -117,22 +118,29 @@ DDL = [
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
+    "CREATE TABLE exam_invitations ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
+    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, FOREIGN KEY(exam_id) REFERENCES exams(id))",
     "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "exam_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "score INTEGER NOT NULL, "
     "image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
     "CHECK(score > 0), "
-    "UNIQUE(id, exam_id))",
+    "UNIQUE(exam_invitation_id, id))",
     "CREATE TABLE exam_question_options ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "is_correct BOOLEAN NOT NULL, "
     "position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
     "CHECK(position >= 1), "
     "UNIQUE(exam_question_id, position))",
 ]
@@ -1196,13 +1204,17 @@ def make_exam_from_template(db: Session, template: ExamTemplate, creator_id: int
 
 
 def exam_snapshot(db: Session, exam_id: int):
-    """Read the exam-owned content as plain tuples so nothing is lazily merged."""
+    """Read snapshots belonging to invitations for this exam."""
 
     db.expire_all()
     questions = list(
         db.scalars(
             select(ExamQuestion)
-            .where(ExamQuestion.exam_id == exam_id)
+            .join(
+                ExamInvitation,
+                ExamInvitation.id == ExamQuestion.exam_invitation_id,
+            )
+            .where(ExamInvitation.exam_id == exam_id)
             .order_by(ExamQuestion.id)
         )
     )
@@ -1240,7 +1252,7 @@ def test_editing_a_template_question_leaves_an_existing_exam_unchanged(db):
     exam = make_exam_from_template(db, template, actor.hr_user.id, "Exam A")
     db.commit()
     before = exam_snapshot(db, exam.id)
-    assert len(before) == 1
+    assert before == []
 
     call_update(
         db,
@@ -1270,8 +1282,7 @@ def test_editing_a_template_question_leaves_an_existing_exam_unchanged(db):
     assert exam_snapshot(db, exam.id) == before
 
 
-def test_existing_exam_option_correctness_survives_a_template_edit(db):
-    """The answer key of a created exam must not move when the template changes."""
+def test_template_option_correctness_updates_without_exam_snapshots(db):
 
     actor, template = seed(db)
     question = make_question(db, template, options_count=3)
@@ -1279,20 +1290,6 @@ def test_existing_exam_option_correctness_survives_a_template_edit(db):
 
     exam = make_exam_from_template(db, template, actor.hr_user.id, "Exam B")
     db.commit()
-
-    db.expire_all()
-    exam_question = db.scalars(
-        select(ExamQuestion).where(ExamQuestion.exam_id == exam.id)
-    ).one()
-    before_correct = [
-        (option.text, option.is_correct)
-        for option in db.scalars(
-            select(ExamQuestionOption)
-            .where(ExamQuestionOption.exam_question_id == exam_question.id)
-            .order_by(ExamQuestionOption.position)
-        )
-    ]
-    assert before_correct == [("Option 1", True), ("Option 2", False), ("Option 3", False)]
 
     # Move the correct answer to a different option in the template.
     call_update(
@@ -1304,20 +1301,14 @@ def test_existing_exam_option_correctness_survives_a_template_edit(db):
     )
     db.commit()
 
-    db.expire_all()
-    after_correct = [
-        (option.text, option.is_correct)
-        for option in db.scalars(
-            select(ExamQuestionOption)
-            .where(ExamQuestionOption.exam_question_id == exam_question.id)
-            .order_by(ExamQuestionOption.position)
-        )
-    ]
-    assert after_correct == before_correct
+    assert exam_snapshot(db, exam.id) == []
+    assert [
+        (option.option_text, option.is_correct)
+        for option in stored_options(db, question.id)
+    ] == [("Moved 1", False), ("Moved 2", False), ("Moved 3", True)]
 
 
-def test_a_new_exam_receives_the_updated_template_content(db):
-    """Future exams must pick up the edit, which is the point of a template."""
+def test_a_new_exam_keeps_the_updated_template_association_without_snapshots(db):
 
     actor, template = seed(db)
     question = make_question(db, template, options_count=3)
@@ -1342,13 +1333,15 @@ def test_a_new_exam_receives_the_updated_template_content(db):
     later = make_exam_from_template(db, template, actor.hr_user.id, "Exam After")
     db.commit()
 
-    snapshot = exam_snapshot(db, later.id)
-    assert len(snapshot) == 1
-    _id, text, score, _image, options = snapshot[0]
-    assert text == "Updated for future exams"
-    assert score == 15
-    assert [option[1] for option in options] == ["Future 1", "Future 2"]
-    assert [option[3] for option in options] == [False, True]
+    assert later.exam_template_id == template.id
+    assert exam_snapshot(db, later.id) == []
+    stored = stored_question(db, question.id)
+    assert stored.question_text == "Updated for future exams"
+    assert stored.score == 15
+    assert [option.option_text for option in stored_options(db, question.id)] == [
+        "Future 1",
+        "Future 2",
+    ]
 
 
 def test_the_service_writes_no_exam_owned_rows(db):

@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.exam import Exam
@@ -70,16 +69,26 @@ def db():
             "CHECK(available_until > available_from))"
         )
         connection.exec_driver_sql(
+            "CREATE TABLE exam_invitations ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
+            "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+            "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
+            "expires_at DATETIME NOT NULL, FOREIGN KEY(exam_id) REFERENCES exams(id))"
+        )
+        connection.exec_driver_sql(
             "CREATE TABLE exam_questions ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_invitation_id INTEGER NOT NULL, "
             "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-            "FOREIGN KEY(exam_id) REFERENCES exams(id), UNIQUE(id, exam_id))"
+            "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id), "
+            "UNIQUE(exam_invitation_id, id))"
         )
         connection.exec_driver_sql(
             "CREATE TABLE exam_question_options ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
+            "exam_invitation_id INTEGER NOT NULL, "
             "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-            "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+            "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+            "REFERENCES exam_questions(exam_invitation_id, id), "
             "UNIQUE(exam_question_id, position))"
         )
 
@@ -169,7 +178,7 @@ def exam_dates() -> tuple[datetime, datetime]:
     return now, now + timedelta(days=7)
 
 
-def test_create_exam_from_template_copies_all_question_and_option_fields(db: Session) -> None:
+def test_create_exam_keeps_template_without_creating_question_snapshots(db: Session) -> None:
     hr_user, template = create_template(db)
     available_from, available_until = exam_dates()
 
@@ -185,20 +194,13 @@ def test_create_exam_from_template_copies_all_question_and_option_fields(db: Ses
     db.commit()
 
     assert exam.exam_template_id == template.id
-    copied_questions = db.query(ExamQuestion).filter_by(exam_id=exam.id).order_by(ExamQuestion.id).all()
-    assert [(question.text, question.score, question.image_reference) for question in copied_questions] == [
-        ("First question", 10, "first.png"),
-        ("Second question", 20, None),
-    ]
-
-    first_options = db.query(ExamQuestionOption).filter_by(exam_question_id=copied_questions[0].id).order_by(ExamQuestionOption.position).all()
-    assert [(option.text, option.position, option.is_correct) for option in first_options] == [
-        ("A", 1, False),
-        ("B", 2, True),
-    ]
+    assert db.query(ExamQuestion).count() == 0
+    assert db.query(ExamQuestionOption).count() == 0
+    assert db.query(ExamTemplateQuestion).count() == 2
+    assert db.query(ExamTemplateQuestionOption).count() == 4
 
 
-def test_template_copies_are_independent_across_multiple_exams(db: Session) -> None:
+def test_multiple_exams_share_template_without_question_copies(db: Session) -> None:
     hr_user, template = create_template(db)
     available_from, available_until = exam_dates()
 
@@ -207,13 +209,12 @@ def test_template_copies_are_independent_across_multiple_exams(db: Session) -> N
     second = create_exam_from_template(db, name="Exam Two", duration_minutes=20, available_from=available_from, available_until=available_until, created_by_hr_user_id=hr_user.id, template=template)
     db.commit()
 
-    first_questions = db.query(ExamQuestion).filter_by(exam_id=first.id).all()
-    second_questions = db.query(ExamQuestion).filter_by(exam_id=second.id).all()
-    assert {question.id for question in first_questions}.isdisjoint(question.id for question in second_questions)
-    assert len(first_questions) == len(second_questions) == 2
+    assert first.exam_template_id == second.exam_template_id == template.id
+    assert db.query(ExamQuestion).count() == 0
+    assert db.query(ExamQuestionOption).count() == 0
 
 
-def test_editing_template_after_creation_does_not_change_exam_copies(db: Session) -> None:
+def test_template_edits_remain_on_template_and_do_not_create_exam_snapshots(db: Session) -> None:
     hr_user, template = create_template(db)
     available_from, available_until = exam_dates()
     exam = create_exam_from_template(db, name="Stable Exam", duration_minutes=25, available_from=available_from, available_until=available_until, created_by_hr_user_id=hr_user.id, template=template)
@@ -224,33 +225,33 @@ def test_editing_template_after_creation_does_not_change_exam_copies(db: Session
     source_question.options[0].option_text = "Edited option"
     db.commit()
 
-    copied_question = db.query(ExamQuestion).filter_by(exam_id=exam.id, text="First question").one()
-    copied_option = db.query(ExamQuestionOption).filter_by(exam_question_id=copied_question.id, position=1).one()
-    assert copied_question.text == "First question"
-    assert copied_option.text == "A"
+    persisted_source = db.query(ExamTemplateQuestion).filter_by(id=1).one()
+    assert persisted_source.question_text == "Edited source"
+    assert persisted_source.options[0].option_text == "Edited option"
+    assert db.query(ExamQuestion).count() == 0
+    assert db.query(ExamQuestionOption).count() == 0
 
 
-def test_copy_failure_rolls_back_exam_and_previous_copies(db: Session) -> None:
+def test_exam_creation_does_not_insert_question_snapshots(db: Session) -> None:
     hr_user, template = create_template(db)
     available_from, available_until = exam_dates()
 
     db.execute(text(
-        "CREATE TRIGGER fail_second_exam_question BEFORE INSERT ON exam_questions "
-        "WHEN NEW.text = 'Second question' BEGIN SELECT RAISE(ABORT, 'forced copy failure'); END"
+        "CREATE TRIGGER reject_exam_snapshot BEFORE INSERT ON exam_questions "
+        "BEGIN SELECT RAISE(ABORT, 'exam creation must not insert snapshots'); END"
     ))
 
-    with pytest.raises(IntegrityError):
-        create_exam_from_template(
-            db,
-            name="Rollback Exam",
-            duration_minutes=25,
-            available_from=available_from,
-            available_until=available_until,
-            created_by_hr_user_id=hr_user.id,
-            template=template,
-        )
+    exam = create_exam_from_template(
+        db,
+        name="No Snapshot Exam",
+        duration_minutes=25,
+        available_from=available_from,
+        available_until=available_until,
+        created_by_hr_user_id=hr_user.id,
+        template=template,
+    )
+    db.commit()
 
-    db.rollback()
-    assert db.query(Exam).filter_by(name="Rollback Exam").count() == 0
+    assert db.query(Exam).filter_by(id=exam.id).count() == 1
     assert db.query(ExamQuestion).count() == 0
     assert db.query(ExamQuestionOption).count() == 0

@@ -4,11 +4,11 @@ These tests run against real SQLAlchemy sessions over in-memory SQLite, followin
 the established exam-service test pattern: the schema is created from explicit
 DDL that mirrors the ORM constraints, foreign keys are enforced, and the ORM
 models are used for every read and write. Nothing about persistence, the cascade
-behaviour, the rollback, or the snapshot copies is simulated.
+behaviour, or the rollback is simulated.
 
-The snapshot tests use the real ``create_exam_from_template`` implementation, not
-a mocked assumption, so the independence of exam-owned content is proven against
-the actual copying code.
+The exam tests use the real ``create_exam_from_template`` implementation and
+assert that creation retains the template relationship without creating
+Exam-owned snapshots.
 
 PRD position asserted here: FR-01's historical edit lock (page 6, section 7.1)
 governs an actual exam's content, not reusable template content, so a template
@@ -35,6 +35,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.models.exam import Exam  # noqa: E402
+from app.models.exam_invitation import ExamInvitation  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.exam_template import ExamTemplate  # noqa: E402
@@ -109,22 +110,29 @@ DDL = [
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
+    "CREATE TABLE exam_invitations ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
+    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, FOREIGN KEY(exam_id) REFERENCES exams(id))",
     "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "exam_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "score INTEGER NOT NULL, "
     "image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
     "CHECK(score > 0), "
-    "UNIQUE(id, exam_id))",
+    "UNIQUE(exam_invitation_id, id))",
     "CREATE TABLE exam_question_options ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "is_correct BOOLEAN NOT NULL, "
     "position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
     "CHECK(position >= 1), "
     "UNIQUE(exam_question_id, position))",
 ]
@@ -726,11 +734,18 @@ def make_exam_from_template(
 
 
 def exam_snapshot(db: Session, exam_id: int) -> list[tuple]:
-    """Capture the exam's question and option content as comparable tuples."""
+    """Capture invitation snapshots belonging to this exam."""
 
     db.expire_all()
     questions = list(
-        db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+        db.scalars(
+            select(ExamQuestion)
+            .join(
+                ExamInvitation,
+                ExamInvitation.id == ExamQuestion.exam_invitation_id,
+            )
+            .where(ExamInvitation.exam_id == exam_id)
+        )
     )
     snapshot = []
     for question in questions:
@@ -759,7 +774,7 @@ def test_deleting_a_template_question_leaves_an_existing_exam_unchanged(db):
     actor, template, question = seed(db)
     exam = make_exam_from_template(db, template, actor.hr_user.id)
     before = exam_snapshot(db, exam.id)
-    assert before  # the copy really happened
+    assert before == []
 
     delete_template_question(
         db, actor, exam_template_id=template.id, question_id=question.id
@@ -791,6 +806,7 @@ def test_the_exam_keeps_its_question_and_option_row_counts(db):
     db.expire_all()
     questions_before = len(list(db.scalars(select(ExamQuestion))))
     options_before = len(list(db.scalars(select(ExamQuestionOption))))
+    assert questions_before == options_before == 0
 
     delete_template_question(
         db, actor, exam_template_id=template.id, question_id=question.id
@@ -802,8 +818,7 @@ def test_the_exam_keeps_its_question_and_option_row_counts(db):
     assert len(list(db.scalars(select(ExamQuestionOption)))) == options_before
 
 
-def test_the_deleted_question_is_gone_from_the_template_but_not_the_exam(db):
-    """The two stores diverge, which is the whole point of the copy."""
+def test_deleted_question_is_removed_from_the_template_without_exam_snapshots(db):
 
     actor, template, question = seed(db)
     exam = make_exam_from_template(db, template, actor.hr_user.id)
@@ -814,7 +829,7 @@ def test_the_deleted_question_is_gone_from_the_template_but_not_the_exam(db):
     db.commit()
 
     assert question_count(db) == 0
-    assert len(exam_snapshot(db, exam.id)) == 1
+    assert exam_snapshot(db, exam.id) == []
 
 
 def test_the_service_reads_no_exam_owned_rows(db, monkeypatch):
@@ -842,7 +857,7 @@ def test_the_service_reads_no_exam_owned_rows(db, monkeypatch):
     assert touched == []
 
 
-def test_a_later_exam_does_not_copy_the_deleted_question(db):
+def test_a_later_exam_keeps_the_template_without_question_snapshots(db):
     actor, template, question = seed(db)
     make_question(db, template, position=2, question_text="Survivor")
 
@@ -853,12 +868,12 @@ def test_a_later_exam_does_not_copy_the_deleted_question(db):
 
     later = make_exam_from_template(db, template, actor.hr_user.id)
 
-    texts = [entry[0] for entry in exam_snapshot(db, later.id)]
-    assert "Survivor" in texts
-    assert "Original question" not in texts
+    assert later.exam_template_id == template.id
+    assert exam_snapshot(db, later.id) == []
+    assert {item.question_text for item in template.questions} == {"Survivor"}
 
 
-def test_an_exam_created_before_the_deletion_keeps_the_deleted_question(db):
+def test_an_exam_created_before_deletion_has_no_exam_level_snapshot(db):
     actor, template, question = seed(db)
     old_exam = make_exam_from_template(db, template, actor.hr_user.id)
 
@@ -867,12 +882,11 @@ def test_an_exam_created_before_the_deletion_keeps_the_deleted_question(db):
     )
     db.commit()
 
-    texts = [entry[0] for entry in exam_snapshot(db, old_exam.id)]
-    assert "Original question" in texts
+    assert old_exam.exam_template_id == template.id
+    assert exam_snapshot(db, old_exam.id) == []
 
 
-def test_deleting_every_template_question_leaves_the_exam_intact(db):
-    """A template emptied of content must not hollow out an existing exam."""
+def test_deleting_every_template_question_leaves_exam_association_intact(db):
 
     actor, template, question = seed(db)
     exam = make_exam_from_template(db, template, actor.hr_user.id)
