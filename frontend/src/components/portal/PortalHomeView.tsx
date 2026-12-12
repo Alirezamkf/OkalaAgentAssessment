@@ -6,6 +6,7 @@ import CanvasParticleAnimation from "./CanvasParticleAnimation";
 import { StaffHeader } from "../common/StaffHeader";
 import "@/styles/portal-management.css";
 import "@/styles/portal-exam.css";
+import "@/styles/portal-card-interactions.css";
 
 export const PortalHomeView: React.FC = () => {
   const {
