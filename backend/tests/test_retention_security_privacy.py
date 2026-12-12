@@ -931,6 +931,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # statuses; it exposes no candidate database ID, token, answers, keys,
         # question content, scores, or recording data.
         "/api/v1/exams/{exam_id}/candidates",
+        # Issue #159: authenticated HR exam attempt listing, scoped to one exam.
+        "/api/v1/exams/{exam_id}/attempts",
         # Issue #77: authenticated HR exam publication. It accepts no request
         # body, takes the exam id in the path, and returns the persisted exam
         # configuration with status Published. Eligibility, the FR-08 validation,
@@ -993,11 +995,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert [path for path in paths if "recording" in path.lower()] == [
         "/api/v1/candidates/recording-session"
     ]
-    # Issue #37 adds exactly one attempt surface. A second one is a regression, so
-    # pin the set rather than dropping "attempts" from the banned fragments.
-    assert [path for path in paths if "attempts" in path.lower()] == [
-        "/api/v1/hr/attempts/{attempt_id}/event-summary"
-    ]
+    # Only the two explicitly approved HR attempt routes are permitted.
+    assert {path for path in paths if "attempts" in path.lower()} == {
+        "/api/v1/exams/{exam_id}/attempts",
+        "/api/v1/hr/attempts/{attempt_id}/event-summary",
+    }
 
 
 # --- 5. Logs, diagnostics, and error responses -----------------------------
