@@ -938,6 +938,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # exposes no question text, option text, answer key, candidate, or
         # attempt data, and it creates no invitation.
         "/api/v1/exams/{exam_id}/publication",
+        # Issue #155: authenticated HR exam cancellation. It accepts no request
+        # body, takes the exam id in the path, and returns the persisted exam
+        # configuration with status Cancelled. Which exam states are cancellable,
+        # which attempt states move, and the recording finalization are decided by
+        # the Issue #154 service. It exposes no question text, option text, answer
+        # key, candidate identity, attempt identifier, or recording data, and it
+        # deletes nothing: cancellation closes recording sources, it does not
+        # change retention.
+        "/api/v1/exams/{exam_id}/cancellation",
         # Issue #84: authenticated HR candidate registration. It accepts candidate
         # contact details and an explicit ExamQuestion selection and returns the
         # created invitation with the raw invitation token once. The token is a

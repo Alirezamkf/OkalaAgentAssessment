@@ -97,6 +97,11 @@ from app.services.candidate_registration import (
     InvalidQuestionSelectionError,
     register_candidate_for_exam,
 )
+from app.services.exam_cancellation import (
+    ExamCancellationNotFoundError,
+    ExamCancellationRecordingFinalizationError,
+    cancel_exam,
+)
 from app.services.exam_creation import create_exam
 from app.services.exam_name import ExamNameConflictError
 from app.services.exam_publication import (
@@ -271,6 +276,49 @@ def _publish_failed() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Exam could not be published",
+    )
+
+
+def _cancellation_not_found() -> HTTPException:
+    """Return a fresh 404 for an unknown exam id on the cancellation route.
+
+    Built separately from the other not-found builders so the cancellation route
+    can diverge in wording without silently changing another route. The detail
+    does not echo the requested id, so the response says only that no such exam
+    exists.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam not found",
+    )
+
+
+def _cancellation_recording_failed() -> HTTPException:
+    """Return a fresh 500 for a recording source that could not be closed.
+
+    The service's own message names the attempt id and the recording source
+    status. That is operational data, but it is still internal detail, so the
+    response carries a fixed string instead: a client learns that the exam was
+    not cancelled and nothing about which attempt or source caused it.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam could not be cancelled",
+    )
+
+
+def _cancellation_failed() -> HTTPException:
+    """Return a fresh 500 for a persistence failure during cancellation.
+
+    Fixed and generic, like the other persistence failures: nothing about the
+    database, the statement, the driver, or the stack reaches the client.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Exam could not be cancelled",
     )
 
 
@@ -741,3 +789,107 @@ def register_candidate_route(
         raise
 
     return response
+
+
+@router.post(
+    "/exams/{exam_id}/cancellation",
+    response_model=ExamResponse,
+    status_code=status.HTTP_200_OK,
+)
+def cancel_exam_route(
+    exam_id: int,
+    actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> ExamResponse:
+    """Cancel one exam and return its updated representation.
+
+    ``POST`` is the method because cancellation is a lifecycle transition on a
+    sub-resource of the exam, not a representation replacement (``PUT``) and not
+    a field edit (``PATCH``). The path names that sub-resource explicitly, so the
+    operation cannot be confused with a configuration update on
+    ``/exams/{exam_id}`` or with the publication transition on
+    ``/exams/{exam_id}/publication``.
+
+    The route owns no business rule. Which exam states are cancellable, which
+    attempt states move, the exam-first lock order, the ascending-id attempt
+    walk, the recording finalization, and the idempotent return are all decided
+    by ``app.services.exam_cancellation.cancel_exam``. The handler never reads
+    ``Exam.status``, never queries ``AssessmentAttempt``, never writes an ORM
+    field, and never inspects a recording. It also creates no attempt event: the
+    approved PRD event list defines none for cancellation, and the service
+    records none.
+
+    No request body
+    ---------------
+    The handler declares no body parameter, so FastAPI reads no payload from the
+    request. A client cannot supply an attempt id, an attempt status, a target
+    exam status, or a cancellation timestamp: the path id is the only input, and
+    every other value is decided server-side. A body sent anyway is ignored
+    rather than trusted, which is the same contract the publication route has.
+
+    ``actor`` is required for authentication and authorization only. The PRD does
+    not make cancellation conditional on who created the exam, so the actor's
+    identity is not passed to the service and cannot influence the outcome.
+
+    Authorization
+    -------------
+    ``get_authenticated_hr`` admits all three persisted HR roles: ``HR``,
+    ``HRAdmin``, and ``HRManagement``. ``get_hr_management_actor`` is deliberately
+    not used: it is scoped to account management and would wrongly exclude the
+    ordinary ``HR`` role from cancelling an exam. Technical Support cannot reach
+    this handler, because that identity authenticates through the separate
+    Technical Support boundary and never resolves to an ``AuthenticatedHR``.
+
+    Idempotency
+    -----------
+    A repeat cancellation of an already-``Cancelled`` exam is a success, not a
+    conflict: the service returns the exam unchanged and this route answers 200
+    with status ``Cancelled``. That follows the service's contract and keeps a
+    retried request safe.
+
+    Transaction ownership
+    ---------------------
+    The service flushes and never commits. This route commits exactly once after
+    a successful return, so one cancellation is one committed unit of work, and
+    the exam status, the attempt statuses, and the closed recording sources are
+    committed together or not at all.
+
+    Every failure path rolls back explicitly, including a failed commit. The
+    service isolates its own writes in a savepoint, so a recording-finalization
+    failure has already discarded the partial cancellation; the rollback here
+    then releases the exam row lock and guarantees the exam is left in its
+    pre-cancellation state. A second rollback is a harmless no-op.
+    """
+
+    try:
+        exam = cancel_exam(db, exam_id=exam_id)
+        # The service flushed but did not commit; the route owns the commit.
+        db.commit()
+    except ExamCancellationNotFoundError:
+        # Raised before any write, so there is nothing to discard. The rollback
+        # still runs to release the row lock taken by the retrieval query.
+        db.rollback()
+        raise _cancellation_not_found() from None
+    except ExamCancellationRecordingFinalizationError:
+        # Raised from inside the service's savepoint, which it already rolled
+        # back, so no partial cancellation survives. This rollback releases the
+        # exam row lock and leaves the session usable.
+        db.rollback()
+        raise _cancellation_recording_failed() from None
+    except SQLAlchemyError:
+        # The service already rolled back for its own database failures. A failed
+        # commit lands here instead, so this rollback discards any partially
+        # applied status change. A second rollback is a harmless no-op.
+        db.rollback()
+        raise _cancellation_failed() from None
+    except Exception:
+        # Anything else is a defect this route does not understand, so it is not
+        # translated into an HTTP response: the exception propagates unchanged
+        # and the server's own error handling decides what the client sees. The
+        # rollback still runs first, so an unexpected failure cannot leave a
+        # partially applied cancellation or a session holding a failed unit of
+        # work.
+        db.rollback()
+        raise
+
+    return ExamResponse.model_validate(exam)
