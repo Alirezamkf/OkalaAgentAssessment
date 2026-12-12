@@ -1,0 +1,361 @@
+﻿"""API tests for the authenticated HR exam-attempt listing endpoint."""
+
+import os
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+
+from app.api.dependencies.hr_auth import get_authenticated_hr  # noqa: E402
+from app.api.v1 import hr_exam_attempt_listing as listing_module  # noqa: E402
+from app.core.password import hash_password  # noqa: E402
+from app.database.connection import get_db  # noqa: E402
+from app.domain.hr_roles import HRRole  # noqa: E402
+from app.main import app  # noqa: E402
+from app.services.user_session import issue_session  # noqa: E402
+
+PASSWORD = "a-very-strong-password"
+URL = "/api/v1/exams/{exam_id}/attempts"
+
+DDL = (
+    "CREATE TABLE users ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
+    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
+    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
+    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
+    "is_system_account BOOLEAN NOT NULL DEFAULT 0, role VARCHAR(32))",
+    "CREATE TABLE user_sessions ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
+    "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, revoked_at DATETIME)",
+    "CREATE TABLE exams ("
+    "id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL UNIQUE, "
+    "exam_template_id INTEGER, status VARCHAR(20) NOT NULL DEFAULT 'Created', "
+    "duration_minutes INTEGER NOT NULL DEFAULT 25, "
+    "available_from DATETIME NOT NULL, available_until DATETIME NOT NULL)",
+    "CREATE TABLE candidates ("
+    "id INTEGER PRIMARY KEY, first_name VARCHAR(100) NOT NULL, "
+    "last_name VARCHAR(100) NOT NULL, email VARCHAR(320), phone VARCHAR(50))",
+    "CREATE TABLE assessment_attempts ("
+    "id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, "
+    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
+    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
+    "created_at DATETIME NOT NULL, started_at DATETIME, completed_at DATETIME, "
+    "deadline_at DATETIME, current_question_position INTEGER, "
+    "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
+    "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
+    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME)",
+    "CREATE TABLE attempt_events ("
+    "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
+    "event_type VARCHAR(50) NOT NULL, occurred_at DATETIME NOT NULL, "
+    "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
+)
+
+
+@pytest.fixture
+def db():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    with engine.begin() as connection:
+        for statement in DDL:
+            connection.exec_driver_sql(statement)
+    session = Session(engine, expire_on_commit=False, autoflush=False)
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
+def client(db):
+    overrides = dict(app.dependency_overrides)
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(overrides)
+
+
+def make_user(db, username, role):
+    role_value = role.value if isinstance(role, HRRole) else role
+    user = __import__("app.models.hr_user", fromlist=["HRUser"]).HRUser(
+        username=username,
+        password_hash=hash_password(PASSWORD),
+        first_name="Test",
+        last_name="User",
+        position="Recruiter" if role_value != "TechnicalSupport" else "Support",
+        role=role_value,
+    )
+    db.add(user)
+    db.commit()
+    issued = issue_session(db, user.id)
+    db.commit()
+    return {"Authorization": f"Bearer {issued.raw_token}"}
+
+
+def seed_exam(db, exam_id=100):
+    db.execute(
+        text(
+            "INSERT INTO exams (id, name, status, duration_minutes, "
+            "available_from, available_until) "
+            "VALUES (:id, :name, 'Published', 25, :start, :end)"
+        ),
+        {
+            "id": exam_id,
+            "name": f"Exam {exam_id}",
+            "start": "2026-03-01 09:00:00",
+            "end": "2026-03-02 09:00:00",
+        },
+    )
+
+
+def seed_candidate(db, candidate_id, first_name="Sara", last_name="Ahmadi"):
+    db.execute(
+        text(
+            "INSERT INTO candidates (id, first_name, last_name, email, phone) "
+            "VALUES (:id, :first_name, :last_name, :email, :phone)"
+        ),
+        {
+            "id": candidate_id,
+            "first_name": first_name,
+            "last_name": last_name,
+            "email": f"candidate{candidate_id}@example.test",
+            "phone": f"+100000000{candidate_id:02d}",
+        },
+    )
+
+
+def seed_attempt(
+    db,
+    attempt_id,
+    candidate_id,
+    status="Submitted",
+    exam_id=100,
+    official_score=None,
+    max_score=None,
+):
+    db.execute(
+        text(
+            "INSERT INTO assessment_attempts "
+            "(id, exam_id, candidate_id, exam_invitation_id, status, created_at, "
+            "started_at, completed_at, official_score, max_score) "
+            "VALUES (:id, :exam_id, :candidate_id, :invitation_id, :status, "
+            ":created_at, :started_at, :completed_at, :official_score, :max_score)"
+        ),
+        {
+            "id": attempt_id,
+            "exam_id": exam_id,
+            "candidate_id": candidate_id,
+            "invitation_id": attempt_id,
+            "status": status,
+            "created_at": "2026-03-01 08:00:00",
+            "started_at": "2026-03-01 09:00:00",
+            "completed_at": "2026-03-01 09:10:00",
+            "official_score": (
+                None if official_score is None else float(official_score)
+            ),
+            "max_score": None if max_score is None else float(max_score),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "role",
+    [HRRole.HR, HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT],
+)
+def test_all_hr_roles_can_list_attempts(client, db, role):
+    headers = make_user(db, f"hr-{role.value}", role)
+    seed_exam(db)
+    seed_candidate(db, 1)
+    seed_attempt(db, 11, 1, official_score=Decimal("8.50"),
+                 max_score=Decimal("10.00"))
+    db.commit()
+
+    response = client.get(URL.format(exam_id=100), headers=headers)
+
+    assert response.status_code == 200
+    row = response.json()[0]
+    assert row["attempt_id"] == 11
+    assert row["candidate_id"] == 1
+    assert row["first_name"] == "Sara"
+    assert row["status"] == "Submitted"
+    assert row["official_score"] == "8.50"
+    assert row["max_score"] == "10.00"
+    assert len(row) == 12
+    assert not {
+        "token", "token_hash", "answers", "answer_key",
+        "questions", "recording", "storage_reference",
+    } & set(row)
+
+
+def test_listing_is_scoped_to_exam_and_empty_exam_returns_empty_list(client, db):
+    headers = make_user(db, "hr-scope", HRRole.HR)
+    seed_exam(db, 100)
+    seed_exam(db, 200)
+    seed_exam(db, 300)
+    seed_candidate(db, 1)
+    seed_candidate(db, 2)
+    seed_attempt(db, 11, 1, exam_id=100)
+    seed_attempt(db, 22, 2, exam_id=200)
+    db.commit()
+
+    scoped = client.get(URL.format(exam_id=100), headers=headers)
+    other_exam = client.get(URL.format(exam_id=200), headers=headers)
+    empty = client.get(URL.format(exam_id=300), headers=headers)
+
+    assert scoped.status_code == 200
+    assert [row["attempt_id"] for row in scoped.json()] == [11]
+    assert other_exam.status_code == 200
+    assert [row["attempt_id"] for row in other_exam.json()] == [22]
+    assert empty.status_code == 200
+    assert empty.json() == []
+
+
+@pytest.mark.parametrize(
+    "attempt_status",
+    [
+        "Not Started",
+        "In Progress",
+        "Submitted",
+        "Timed Out",
+        "Interrupted",
+        "Cancelled",
+    ],
+)
+def test_status_filter_accepts_every_supported_status(
+    client, db, attempt_status
+):
+    headers = make_user(db, f"hr-filter-{attempt_status}", HRRole.HR)
+    seed_exam(db)
+    seed_candidate(db, 1)
+    seed_candidate(db, 2)
+    seed_attempt(db, 11, 1, status=attempt_status)
+    other_status = "Submitted" if attempt_status != "Submitted" else "In Progress"
+    seed_attempt(db, 12, 2, status=other_status)
+    db.commit()
+
+    response = client.get(
+        URL.format(exam_id=100),
+        params={"status": attempt_status},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert [row["attempt_id"] for row in response.json()] == [11]
+    assert all(row["status"] == attempt_status for row in response.json())
+
+
+def test_invalid_status_is_rejected_with_422(client, db):
+    headers = make_user(db, "hr-invalid-filter", HRRole.HR)
+    response = client.get(
+        URL.format(exam_id=100),
+        params={"status": "Unknown"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+
+
+def test_missing_exam_returns_404(client, db):
+    headers = make_user(db, "hr-missing-exam", HRRole.HR)
+
+    response = client.get(URL.format(exam_id=999), headers=headers)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Exam not found"}
+
+
+@pytest.mark.parametrize("role", ["candidate", "TechnicalSupport"])
+def test_candidate_and_technical_support_are_rejected(
+    client, db, role, monkeypatch
+):
+    headers = make_user(db, f"denied-{role}", role)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("HR attempt listing service must not run")
+
+    monkeypatch.setattr(listing_module, "list_exam_attempts", must_not_run)
+
+    response = client.get(URL.format(exam_id=100), headers=headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid authentication credentials"}
+
+
+def test_missing_authentication_is_rejected(client):
+    response = client.get(URL.format(exam_id=100))
+    assert response.status_code == 401
+
+
+def test_database_failure_returns_safe_500(client, db, monkeypatch):
+    headers = make_user(db, "hr-db-failure", HRRole.HR)
+
+    def fail(*args, **kwargs):
+        raise SQLAlchemyError("secret SQL and token details")
+
+    monkeypatch.setattr(listing_module, "list_exam_attempts", fail)
+
+    response = client.get(URL.format(exam_id=100), headers=headers)
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": "Exam attempts could not be listed"
+    }
+    assert "secret SQL" not in response.text
+    assert "token details" not in response.text
+
+
+def test_route_delegates_filter_to_service(client, db, monkeypatch):
+    headers = make_user(db, "hr-delegate", HRRole.HR)
+    captured = {}
+
+    from app.services.exam_attempt_listing import AttemptListingItem
+    from datetime import datetime, timezone
+
+    def stub(db_session, *, exam_id, status=None, now_fn=None):
+        captured.update(
+            db=db_session,
+            exam_id=exam_id,
+            status=status,
+        )
+        return [
+            AttemptListingItem(
+                attempt_id=7,
+                candidate_id=8,
+                first_name="Test",
+                last_name="Candidate",
+                email=None,
+                phone=None,
+                status=status,
+                started_at=None,
+                completed_at=None,
+                net_duration_seconds=None,
+                official_score=None,
+                max_score=None,
+            )
+        ]
+
+    monkeypatch.setattr(listing_module, "list_exam_attempts", stub)
+
+    response = client.get(
+        URL.format(exam_id=42),
+        params={"status": "In Progress"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()[0]["attempt_id"] == 7
+    assert captured["db"] is db
+    assert captured["exam_id"] == 42
+    assert captured["status"].value == "In Progress"
