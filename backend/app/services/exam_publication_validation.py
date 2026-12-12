@@ -1,10 +1,8 @@
 """Exam publication validation service (Issue #75).
 
-This module answers exactly one question: **is this exam's own content and
-configuration complete enough to be published?** It is a pure, read-only
-predicate. It never writes, never flushes, never commits, and never rolls back,
-so it cannot mutate the exam, its questions, its options, or the template the
-exam was copied from.
+This module answers exactly one question: **is this exam's source template
+content and configuration complete enough to be published?** It is a pure,
+read-only predicate. It never writes, flushes, commits, or rolls back.
 
 Governing PRD rules
 -------------------
@@ -61,13 +59,9 @@ Relationship to other validators
 The same content rules already exist in three places, each for a different
 subject, and none of them can be reused unchanged:
 
-* ``app.services.candidate_registration._validate_question_snapshot`` validates
-  an exam-owned snapshot, but it is private, it raises on the first problem
-  instead of collecting all of them, and it does not check question text. HR
-  needs the whole list, so publication validation collects violations.
 * ``app.services.exam_name.validate_template_question_options`` validates
-  *template* options and reads ``option_text``; ``ExamQuestionOption`` exposes
-  ``text``. It also raises on the first problem.
+  *template* options but raises on the first problem. Publication validation
+  collects all violations for HR.
 * ``app.schemas.exam_template_question`` validates HR input at the API boundary,
   before persistence.
 
@@ -77,12 +71,10 @@ The shared bounds are imported rather than restated: ``MIN_OPTIONS`` /
 The blank-text rule mirrors ``_non_empty_text`` in
 ``app/schemas/exam_template_question.py`` (strip, then require non-empty).
 
-Snapshot independence
----------------------
-Validation reads ``ExamQuestion`` and ``ExamQuestionOption`` only. It never
-imports or queries ``ExamTemplateQuestion`` or ``ExamTemplateQuestionOption``,
-and those tables carry no foreign key to the exam snapshot tables, so editing or
-deleting a template question after the exam was created cannot change a result.
+Candidate snapshot independence
+-------------------------------
+Validation reads only the source template attached to the Exam. It neither reads
+nor creates invitation-owned Candidate Snapshot rows.
 """
 
 from __future__ import annotations
@@ -96,7 +88,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.exam import Exam
-from app.models.exam_question import ExamQuestion
+from app.models.exam_template import ExamTemplate
+from app.models.exam_template_question import ExamTemplateQuestion
 from app.schemas.exam import MAX_DURATION_MINUTES, MIN_DURATION_MINUTES
 from app.schemas.exam_template_question import MAX_OPTIONS, MIN_OPTIONS
 
@@ -134,6 +127,7 @@ class ExamPublicationViolationCode(str, Enum):
     """
 
     NO_QUESTIONS = "no_questions"
+    TEMPLATE_NOT_FOUND = "template_not_found"
     QUESTION_TEXT_EMPTY = "question_text_empty"
     QUESTION_SCORE_NOT_POSITIVE = "question_score_not_positive"
     QUESTION_OPTION_COUNT = "question_option_count"
@@ -148,8 +142,8 @@ class ExamPublicationViolation:
     """One reason the exam cannot be published.
 
     ``question_id`` is ``None`` for exam-level violations and the offending
-    ``ExamQuestion.id`` for question-level ones, so HR can be pointed at the
-    exact question that needs fixing.
+    ``ExamTemplateQuestion.id`` for question-level ones, so HR can be pointed
+    at the exact source question that needs fixing.
     """
 
     code: ExamPublicationViolationCode
@@ -261,13 +255,15 @@ def _exam_level_violations(exam: Exam) -> list[ExamPublicationViolation]:
     return violations
 
 
-def _question_violations(question: ExamQuestion) -> list[ExamPublicationViolation]:
-    """Check one exam-owned question snapshot against FR-02 and DD-03."""
+def _question_violations(
+    question: ExamTemplateQuestion,
+) -> list[ExamPublicationViolation]:
+    """Check one template question against FR-02 and DD-03."""
 
     violations: list[ExamPublicationViolation] = []
     question_id = question.id
 
-    if _is_blank(question.text):
+    if _is_blank(question.question_text):
         violations.append(
             ExamPublicationViolation(
                 code=ExamPublicationViolationCode.QUESTION_TEXT_EMPTY,
@@ -299,7 +295,7 @@ def _question_violations(question: ExamQuestion) -> list[ExamPublicationViolatio
             )
         )
 
-    if any(_is_blank(option.text) for option in options):
+    if any(_is_blank(option.option_text) for option in options):
         violations.append(
             ExamPublicationViolation(
                 code=ExamPublicationViolationCode.OPTION_TEXT_EMPTY,
@@ -308,9 +304,8 @@ def _question_violations(question: ExamQuestion) -> list[ExamPublicationViolatio
             )
         )
 
-    # The database enforces *at most* one correct option, and only on PostgreSQL
-    # through the partial unique index. It never enforces *at least* one, so a
-    # question with zero correct options is insertable in production and must be
+    # The database enforces at most one correct option through a partial unique
+    # index. It does not enforce at least one, so zero correct options must be
     # rejected here.
     correct_count = sum(1 for option in options if option.is_correct)
     if correct_count != 1:
@@ -330,10 +325,10 @@ def validate_exam_for_publication(
     *,
     exam_id: int,
 ) -> ExamPublicationValidation:
-    """Validate one exam's own content and configuration for publication.
+    """Validate the Exam's associated template and configuration for publication.
 
-    The exam is loaded with its ``ExamQuestion`` snapshots and their
-    ``ExamQuestionOption`` rows. Template tables are never read.
+    Questions and options are loaded from the Exam's ``ExamTemplate``. No
+    invitation-owned Candidate Snapshot is read or created.
 
     Args:
         db: Caller-owned session. This function performs reads only; it does not
@@ -343,38 +338,58 @@ def validate_exam_for_publication(
 
     Returns:
         An ``ExamPublicationValidation`` carrying every violation found, in a
-        deterministic order: exam-level violations first, then each question in
-        ascending ``id`` order with its own violations in a fixed sequence.
+        deterministic order: exam-level violations first, then each source
+        question in ascending ``id`` order with its own violations in a fixed
+        sequence.
 
     Raises:
         ExamPublicationNotFoundError: No exam exists with that id.
     """
 
-    exam = db.scalars(select(Exam).where(Exam.id == exam_id)).one_or_none()
-    if exam is None:
-        logger.warning("exam_publication_validation_rejected reason=exam_not_found")
-        raise ExamPublicationNotFoundError("Exam does not exist")
+    with db.no_autoflush:
+        exam = db.scalars(select(Exam).where(Exam.id == exam_id)).one_or_none()
+        if exam is None:
+            logger.warning("exam_publication_validation_rejected reason=exam_not_found")
+            raise ExamPublicationNotFoundError("Exam does not exist")
 
-    questions = db.scalars(
-        select(ExamQuestion)
-        .where(ExamQuestion.exam_id == exam_id)
-        .order_by(ExamQuestion.id)
-        .options(selectinload(ExamQuestion.options))
-    ).all()
+        violations = _exam_level_violations(exam)
+        template = None
+        if exam.exam_template_id is not None:
+            template = db.scalars(
+                select(ExamTemplate).where(
+                    ExamTemplate.id == exam.exam_template_id
+                )
+            ).one_or_none()
 
-    violations = _exam_level_violations(exam)
-
-    if not questions:
-        violations.append(
-            ExamPublicationViolation(
-                code=ExamPublicationViolationCode.NO_QUESTIONS,
-                question_id=None,
-                detail="Exam must contain at least one question",
+        if template is None:
+            violations.append(
+                ExamPublicationViolation(
+                    code=ExamPublicationViolationCode.TEMPLATE_NOT_FOUND,
+                    question_id=None,
+                    detail="Exam must be associated with an existing template",
+                )
             )
-        )
+        else:
+            questions = db.scalars(
+                select(ExamTemplateQuestion)
+                .where(
+                    ExamTemplateQuestion.exam_template_id == template.id
+                )
+                .order_by(ExamTemplateQuestion.id)
+                .options(selectinload(ExamTemplateQuestion.options))
+            ).all()
 
-    for question in questions:
-        violations.extend(_question_violations(question))
+            if not questions:
+                violations.append(
+                    ExamPublicationViolation(
+                        code=ExamPublicationViolationCode.NO_QUESTIONS,
+                        question_id=None,
+                        detail="Exam template must contain at least one question",
+                    )
+                )
+
+            for question in questions:
+                violations.extend(_question_violations(question))
 
     result = ExamPublicationValidation(
         exam_id=exam_id,

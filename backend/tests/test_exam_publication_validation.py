@@ -36,12 +36,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import Session
 
 from app.models.exam import Exam, ExamStatus
-from app.models.exam_question import ExamQuestion
-from app.models.exam_question_option import ExamQuestionOption
+from app.models.exam_template_question import ExamTemplateQuestion
 from app.services.exam_publication_validation import (
     ExamPublicationNotFoundError,
     ExamPublicationValidation,
@@ -89,15 +88,6 @@ SCHEMA_DDL = (
     "available_until DATETIME NOT NULL, created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
-    "CREATE TABLE exam_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), UNIQUE(id, exam_id))",
-    "CREATE TABLE exam_question_options ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
-    "UNIQUE(exam_question_id, position))",
 )
 
 
@@ -143,8 +133,12 @@ def make_exam(
     available_until: datetime = AVAILABLE_UNTIL,
     status: ExamStatus = ExamStatus.CREATED,
     exam_template_id: int | None = None,
+    use_template: bool = True,
 ) -> Exam:
     """Persist one exam with the supplied configuration."""
+
+    if exam_template_id is None and use_template:
+        exam_template_id = make_template(db)
 
     exam = Exam(
         name=name,
@@ -167,8 +161,8 @@ def make_question(
     text_value: str = "What is 2 + 2?",
     score: int = 1,
     options: list[tuple[str, bool]] | None = None,
-) -> ExamQuestion:
-    """Persist one exam-owned question with its options.
+) -> ExamTemplateQuestion:
+    """Persist one source-template question with its options.
 
     ``options`` is a list of ``(text, is_correct)`` pairs. The default is a valid
     two-option single-answer question.
@@ -177,25 +171,19 @@ def make_question(
     if options is None:
         options = [("4", True), ("5", False)]
 
-    question = ExamQuestion(
-        exam_id=exam.id,
-        text=text_value,
-        score=score,
-    )
-    db.add(question)
-    db.flush()
+    if exam.exam_template_id is None:
+        raise ValueError("Exam must have a template before adding template questions")
 
-    for position, (option_text, is_correct) in enumerate(options, start=1):
-        db.add(
-            ExamQuestionOption(
-                exam_question_id=question.id,
-                text=option_text,
-                is_correct=is_correct,
-                position=position,
-            )
-        )
-    db.flush()
-    return question
+    question_id = make_template_question(
+        db,
+        exam.exam_template_id,
+        question_text=text_value,
+        score=score,
+        options=options,
+    )
+    return db.scalars(
+        select(ExamTemplateQuestion).where(ExamTemplateQuestion.id == question_id)
+    ).one()
 
 
 def make_template(db: Session, *, name: str = "Template") -> int:
@@ -217,7 +205,7 @@ def make_template_question(
     template_id: int,
     *,
     question_text: str = "Template question",
-    position: int = 1,
+    position: int | None = None,
     score: int = 1,
     options: list[tuple[str, bool]] | None = None,
 ) -> int:
@@ -225,6 +213,15 @@ def make_template_question(
 
     if options is None:
         options = [("A", True), ("B", False)]
+
+    if position is None:
+        position = db.execute(
+            text(
+                "SELECT COALESCE(MAX(position), 0) + 1 "
+                "FROM exam_template_questions WHERE exam_template_id = :template_id"
+            ),
+            {"template_id": template_id},
+        ).scalar_one()
 
     db.execute(
         text(
@@ -276,7 +273,7 @@ def codes_for_question(result: ExamPublicationValidation, question_id: int) -> l
 
 
 def exam_snapshot(db: Session, exam_id: int) -> tuple:
-    """Capture every persisted value that validation must never change."""
+    """Capture the exam and its source content for read-only assertions."""
 
     exam_row = db.execute(
         text(
@@ -288,17 +285,21 @@ def exam_snapshot(db: Session, exam_id: int) -> tuple:
     ).one()
     question_rows = db.execute(
         text(
-            "SELECT id, exam_id, text, score, image_reference "
-            "FROM exam_questions WHERE exam_id = :id ORDER BY id"
+            "SELECT q.id, q.exam_template_id, q.question_text, q.position, "
+            "q.score, q.image_reference FROM exam_template_questions q "
+            "JOIN exams e ON e.exam_template_id = q.exam_template_id "
+            "WHERE e.id = :id ORDER BY q.id"
         ),
         {"id": exam_id},
     ).all()
     option_rows = db.execute(
         text(
-            "SELECT o.id, o.exam_question_id, o.text, o.is_correct, o.position "
-            "FROM exam_question_options o "
-            "JOIN exam_questions q ON q.id = o.exam_question_id "
-            "WHERE q.exam_id = :id ORDER BY o.id"
+            "SELECT o.id, o.exam_template_question_id, o.option_text, "
+            "o.is_correct, o.position FROM exam_template_question_options o "
+            "JOIN exam_template_questions q "
+            "ON q.id = o.exam_template_question_id "
+            "JOIN exams e ON e.exam_template_id = q.exam_template_id "
+            "WHERE e.id = :id ORDER BY o.id"
         ),
         {"id": exam_id},
     ).all()
@@ -353,6 +354,26 @@ def test_exam_with_one_valid_question_is_publishable(db: Session) -> None:
     assert result.is_publishable is True
     assert result.violations == ()
     assert result.exam_id == exam.id
+
+
+def test_exam_without_a_template_is_not_publishable(db: Session) -> None:
+    exam = make_exam(db, use_template=False)
+
+    result = validate_exam_for_publication(db, exam_id=exam.id)
+
+    assert result.is_publishable is False
+    assert codes(result) == ["template_not_found"]
+    assert result.violations[0].question_id is None
+
+
+def test_exam_with_a_nonexistent_template_is_not_publishable(db: Session) -> None:
+    exam = make_exam(db)
+    exam.exam_template_id = 999
+
+    result = validate_exam_for_publication(db, exam_id=exam.id)
+
+    assert result.is_publishable is False
+    assert codes(result) == ["template_not_found"]
 
 
 def test_exam_with_two_valid_questions_is_publishable(db: Session) -> None:
@@ -786,8 +807,8 @@ def test_violation_order_is_stable(db: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_validation_reads_exam_snapshot_not_template(db: Session) -> None:
-    """A template question cannot satisfy validation for an exam with no snapshot."""
+def test_validation_reads_the_exam_associated_template(db: Session) -> None:
+    """The source-template content is the Exam's publication content."""
 
     template_id = make_template(db)
     make_template_question(db, template_id, question_text="Template question")
@@ -795,17 +816,15 @@ def test_validation_reads_exam_snapshot_not_template(db: Session) -> None:
 
     result = validate_exam_for_publication(db, exam_id=exam.id)
 
-    assert result.is_publishable is False
-    assert codes(result) == ["no_questions"]
+    assert result.is_publishable is True
+    assert result.violations == ()
 
 
-def test_editing_template_after_creation_does_not_change_validation(db: Session) -> None:
+def test_editing_template_changes_publication_validation(db: Session) -> None:
     template_id = make_template(db)
     template_question_id = make_template_question(db, template_id)
 
     exam = make_exam(db, exam_template_id=template_id)
-    make_question(db, exam, text_value="Snapshot question", score=2)
-
     before = validate_exam_for_publication(db, exam_id=exam.id)
     assert before.is_publishable is True
 
@@ -825,17 +844,18 @@ def test_editing_template_after_creation_does_not_change_validation(db: Session)
 
     after = validate_exam_for_publication(db, exam_id=exam.id)
 
-    assert after.is_publishable is True
-    assert after == before
+    assert after.is_publishable is False
+    assert codes_for_question(after, template_question_id) == [
+        "question_score_not_positive",
+        "question_correct_option_count",
+    ]
 
 
-def test_deleting_template_question_does_not_affect_validation(db: Session) -> None:
+def test_deleting_all_template_questions_makes_exam_unpublishable(db: Session) -> None:
     template_id = make_template(db)
     template_question_id = make_template_question(db, template_id)
 
     exam = make_exam(db, exam_template_id=template_id)
-    make_question(db, exam, text_value="Snapshot question")
-
     before = validate_exam_for_publication(db, exam_id=exam.id)
     assert before.is_publishable is True
 
@@ -852,30 +872,28 @@ def test_deleting_template_question_does_not_affect_validation(db: Session) -> N
 
     after = validate_exam_for_publication(db, exam_id=exam.id)
 
-    assert after.is_publishable is True
-    assert after == before
+    assert after.is_publishable is False
+    assert codes(after) == ["no_questions"]
 
 
-def test_adding_template_question_does_not_add_exam_questions(db: Session) -> None:
+def test_template_questions_are_validated_without_creating_snapshots(db: Session) -> None:
     template_id = make_template(db)
     make_template_question(db, template_id, position=1)
 
     exam = make_exam(db, exam_template_id=template_id)
-    make_question(db, exam)
-
     make_template_question(db, template_id, position=2, question_text="Second")
 
     result = validate_exam_for_publication(db, exam_id=exam.id)
 
     assert result.is_publishable is True
     assert db.execute(
-        text("SELECT COUNT(*) FROM exam_questions WHERE exam_id = :id"),
-        {"id": exam.id},
-    ).scalar_one() == 1
+        text("SELECT COUNT(*) FROM exam_template_questions WHERE exam_template_id = :id"),
+        {"id": template_id},
+    ).scalar_one() == 2
 
 
-def test_validation_does_not_query_template_tables(db: Session) -> None:
-    """The service must not read template tables at all.
+def test_validation_uses_template_models_not_candidate_snapshot_models() -> None:
+    """The service reads source content and never imports candidate snapshots.
 
     Asserted at source level so a future edit cannot quietly reintroduce a
     template dependency that the behavioural tests would not catch.
@@ -895,16 +913,12 @@ def test_validation_does_not_query_template_tables(db: Session) -> None:
             for alias in node.names:
                 imported_names.add(alias.name)
 
-    forbidden = {
-        "ExamTemplateQuestion",
-        "ExamTemplateQuestionOption",
-        "exam_template_question",
-        "exam_template_question_option",
-    }
+    forbidden = {"ExamQuestion", "ExamQuestionOption"}
     assert not (imported_names & forbidden), (
-        f"publication validation must not import template models: "
+        f"publication validation must not import Candidate Snapshot models: "
         f"{imported_names & forbidden}"
     )
+    assert "ExamTemplateQuestion" in imported_names
 
 
 # ---------------------------------------------------------------------------
@@ -989,14 +1003,15 @@ def test_validation_does_not_commit_pending_changes(db: Session) -> None:
     # after it, not the fixture's own inserts.
     db.commit()
 
-    question.text = "Changed but not committed"
+    question.question_text = "Changed but not committed"
 
     validate_exam_for_publication(db, exam_id=exam.id)
 
     db.rollback()
 
     reloaded = db.execute(
-        text("SELECT text FROM exam_questions WHERE id = :id"), {"id": question.id}
+        text("SELECT question_text FROM exam_template_questions WHERE id = :id"),
+        {"id": question.id},
     ).scalar_one()
     assert reloaded == "What is 2 + 2?"
 
@@ -1109,7 +1124,7 @@ def test_result_is_immutable(db: Session) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Malformed snapshot data
+# Malformed Template data
 # ---------------------------------------------------------------------------
 
 
@@ -1132,7 +1147,7 @@ def test_question_with_null_score_is_reported_not_raised(db: Session) -> None:
 def test_question_with_null_text_is_reported_not_raised(db: Session) -> None:
     exam = make_exam(db)
     question = make_question(db, exam)
-    question.text = None  # type: ignore[assignment]
+    question.question_text = None  # type: ignore[assignment]
 
     with db.no_autoflush:
         result = validate_exam_for_publication(db, exam_id=exam.id)
