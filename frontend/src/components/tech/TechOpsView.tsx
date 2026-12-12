@@ -47,8 +47,10 @@ export const TechOpsView: React.FC = () => {
         subtitle="مرکز پایش سلامت زیرساخت و رخدادهای عملیات (TechnicalOps)"
         userName={displayName}
         userRole={displayRole}
+        userSystemRole={currentUser?.role ?? null}
         profileImage={currentUser?.profileImageReference}
         onLogout={logoutStaff}
+        onDashboard={() => navigate("portal-home")}
       />
 
       {/* Mobile Tab Strip */}

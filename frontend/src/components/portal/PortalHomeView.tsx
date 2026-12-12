@@ -118,8 +118,10 @@ export const PortalHomeView: React.FC = () => {
         subtitle="سامانه یکپارچه ارزیابی هوشمند"
         userName={displayName}
         userRole={displayRole}
+        userSystemRole={currentUser?.role ?? null}
         profileImage={currentUser?.profileImageReference}
         onLogout={logoutStaff}
+        onDashboard={() => navigate("portal-home")}
       />
 
       {/* Main Content Container */}

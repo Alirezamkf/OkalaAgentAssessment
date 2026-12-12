@@ -89,15 +89,9 @@ const AuthenticatedProfileAvatar: React.FC<{
 };
 
 export const HrManagementView: React.FC = () => {
-  const {
-    currentUser,
-    navigate,
-    logoutStaff,
-    showToast,
-  } = useApp();
+  const { currentUser, navigate, logoutStaff, showToast } = useApp();
   const isHrManagement = currentUser?.role === "HRManagement";
-  const canManageAccounts =
-    isHrManagement || currentUser?.role === "HRAdmin";
+  const canManageAccounts = isHrManagement || currentUser?.role === "HRAdmin";
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("accounts");
   const [searchQuery, setSearchQuery] = useState("");
@@ -110,8 +104,9 @@ export const HrManagementView: React.FC = () => {
   const [accountsTotal, setAccountsTotal] = useState(0);
   const [isLoadingAccounts, setIsLoadingAccounts] = useState(true);
   const [accountsError, setAccountsError] = useState<string | null>(null);
-  const [confirmTarget, setConfirmTarget] =
-    useState<HrAccountListItem | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<HrAccountListItem | null>(
+    null,
+  );
   const [isChangingRole, setIsChangingRole] = useState(false);
 
   const [accountKind, setAccountKind] = useState<AccountKind>("HR");
@@ -139,10 +134,7 @@ export const HrManagementView: React.FC = () => {
   );
 
   const loadAccounts = useCallback(
-    async (
-      signal?: AbortSignal,
-      requestedPage = page,
-    ): Promise<boolean> => {
+    async (signal?: AbortSignal, requestedPage = page): Promise<boolean> => {
       setIsLoadingAccounts(true);
       try {
         const result = await listHrAccounts(
@@ -186,12 +178,7 @@ export const HrManagementView: React.FC = () => {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [
-    activeTab,
-    canManageAccounts,
-    loadAccounts,
-    searchQuery,
-  ]);
+  }, [activeTab, canManageAccounts, loadAccounts, searchQuery]);
 
   const displayName = currentUser
     ? `${currentUser.firstName} ${currentUser.lastName}`
@@ -225,8 +212,7 @@ export const HrManagementView: React.FC = () => {
   };
 
   const generateRandomPassword = () => {
-    const chars =
-      "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#$";
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#$";
     const randomValues = new Uint32Array(12);
     crypto.getRandomValues(randomValues);
     const password = Array.from(
@@ -354,12 +340,14 @@ export const HrManagementView: React.FC = () => {
         subtitle="سامانه منابع انسانی و ارزیابی"
         userName={displayName}
         userRole={displayRole}
+        userSystemRole={currentUser?.role ?? null}
         profileImage={currentUser?.profileImageReference}
         onLogout={logoutStaff}
+        onDashboard={() => navigate("portal-home")}
       />
 
       <main className="hr-management__main">
-        <nav className="mb-6 flex items-center gap-1 overflow-x-auto rounded-xl border border-border-hairline bg-surface-card p-2">
+        {/* <nav className="mb-6 flex items-center gap-1 overflow-x-auto rounded-xl border border-border-hairline bg-surface-card p-2">
           <button
             type="button"
             onClick={() => navigate("hr-exam", { hrExamSection: "results" })}
@@ -413,7 +401,7 @@ export const HrManagementView: React.FC = () => {
             <span className="material-symbols-outlined text-[16px]">home</span>
             <span>بازگشت به صفحه اصلی</span>
           </button>
-        </nav>
+        </nav> */}
 
         <section className="hr-management__hero">
           <div className="hr-management__hero-copy">
@@ -539,10 +527,8 @@ export const HrManagementView: React.FC = () => {
                 </thead>
                 <tbody className="hr-management__table-body">
                   {accounts.map((account) => {
-                    const isTechnical =
-                      account.role === "TechnicalSupport";
-                    const initials =
-                      `${account.first_name[0] ?? ""}${account.last_name[0] ?? ""}`;
+                    const isTechnical = account.role === "TechnicalSupport";
+                    const initials = `${account.first_name[0] ?? ""}${account.last_name[0] ?? ""}`;
                     return (
                       <tr
                         key={account.id}
@@ -612,7 +598,11 @@ export const HrManagementView: React.FC = () => {
                   })}
                   {!isLoadingAccounts && accountsError && (
                     <tr>
-                      <td colSpan={5} className="hr-management__empty-state" role="alert">
+                      <td
+                        colSpan={5}
+                        className="hr-management__empty-state"
+                        role="alert"
+                      >
                         <span>{accountsError}</span>
                         <button
                           type="button"
@@ -626,7 +616,11 @@ export const HrManagementView: React.FC = () => {
                   )}
                   {isLoadingAccounts && (
                     <tr>
-                      <td colSpan={5} className="hr-management__empty-state" aria-live="polite">
+                      <td
+                        colSpan={5}
+                        className="hr-management__empty-state"
+                        aria-live="polite"
+                      >
                         در حال دریافت حساب‌ها...
                       </td>
                     </tr>
@@ -634,12 +628,12 @@ export const HrManagementView: React.FC = () => {
                   {!isLoadingAccounts &&
                     !accountsError &&
                     accounts.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="hr-management__empty-state">
-                        حسابی مطابق فیلترهای انتخاب‌شده یافت نشد.
-                      </td>
-                    </tr>
-                  )}
+                      <tr>
+                        <td colSpan={5} className="hr-management__empty-state">
+                          حسابی مطابق فیلترهای انتخاب‌شده یافت نشد.
+                        </td>
+                      </tr>
+                    )}
                 </tbody>
               </table>
             </div>
@@ -700,9 +694,8 @@ export const HrManagementView: React.FC = () => {
                 </span>
                 <div className="hr-management__created-copy">
                   <p className="hr-management__created-title">
-                    حساب {createdAccount.firstName} {createdAccount.lastName}{" "}
-                    با نقش {roleLabels[createdAccount.role]} در Backend ایجاد
-                    شد.
+                    حساب {createdAccount.firstName} {createdAccount.lastName} با
+                    نقش {roleLabels[createdAccount.role]} در Backend ایجاد شد.
                   </p>
                   <p className="hr-management__created-detail">
                     شناسه: {toFa(createdAccount.id)} — نام کاربری:{" "}
@@ -763,7 +756,9 @@ export const HrManagementView: React.FC = () => {
                       className="hr-management__field-input"
                     >
                       <option value="HR">HR — منابع انسانی</option>
-                      <option value="HRAdmin">HRAdmin — مدیر منابع انسانی</option>
+                      <option value="HRAdmin">
+                        HRAdmin — مدیر منابع انسانی
+                      </option>
                     </select>
                   ) : (
                     <input
@@ -977,10 +972,7 @@ export const HrManagementView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={
-                    isCreatingAccount ||
-                    !canManageAccounts
-                  }
+                  disabled={isCreatingAccount || !canManageAccounts}
                   className="hr-management__form-submit"
                 >
                   <span className="material-symbols-outlined hr-management__submit-icon">

@@ -33,8 +33,10 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
         subtitle="سامانه ارزیابی تخصصی و نظارت"
         userName={displayName}
         userRole={displayRole}
+        userSystemRole={currentUser?.role ?? null}
         profileImage={currentUser?.profileImageReference}
         onLogout={logoutStaff}
+        onDashboard={() => navigate("portal-home")}
       />
 
       {/* Mobile Nav Strip */}
