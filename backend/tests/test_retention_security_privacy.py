@@ -912,6 +912,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts",
         "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
+        # Issue #245: authenticated technical-support account and profile-image
+        # management routes; these expose no assessment or retention data.
+        "/api/v1/hr/technical-support-accounts",
+        "/api/v1/hr/profile-images",
+        "/api/v1/hr/profile-images/{image_reference}",
         # Issue #64: authenticated HR exam creation only. It accepts a name,
         # duration, and availability window and returns the persisted exam
         # configuration; it exposes no candidate, question, answer, or key data.

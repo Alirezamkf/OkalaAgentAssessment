@@ -53,12 +53,13 @@ duration it read before that commit. ``exam_update``'s own module note asks for
 exactly this: the attempt-start operation must acquire the same exam-row lock
 before transitioning an attempt to ``In Progress``.
 
-What the exam lock does **not** fix is cancellation. No service currently writes
-``ExamStatus.CANCELLED`` or ``AttemptStatus.CANCELLED``, so the cancellation race
-described in the contract cannot fire yet and cannot be closed here. This service
-takes the lock in the approved order so that a future cancellation writer which
-does the same will serialize against it; until that writer exists, cancellation
-concurrency remains a documented limitation.
+Cancellation is the other writer of this pair. Issue #154 added
+``app.services.exam_cancellation.cancel_exam()``, which writes
+``ExamStatus.CANCELLED`` and ``AttemptStatus.CANCELLED`` after taking the exam row
+``FOR UPDATE`` first and then each open attempt in ascending ``id`` order. That is
+a subsequence of the order above, so the two transactions serialize rather than
+race, and neither can deadlock against the other. The guarantee holds only while
+every cancellation writer keeps taking the exam lock first.
 
 Transaction ownership
 ---------------------

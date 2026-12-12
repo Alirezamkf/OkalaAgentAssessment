@@ -309,20 +309,111 @@ operation must acquire the same exam-row lock before it transitions an attempt t
 `test_concurrent_exam_duration_update_and_startup_serialize`, and the held-lock
 test is `test_startup_waits_for_a_held_exam_row_lock`.
 
-#### The race this does **not** close: exam cancellation
+#### Exam cancellation: the race it closes, and the one it does not
 
-**No service currently writes `ExamStatus.CANCELLED` or `AttemptStatus.CANCELLED`.**
-`exam_publication.publish_exam()` only moves `Created → Published` and explicitly
-rejects `Cancelled` as an input, and no code assigns `AttemptStatus` anywhere
-except Issue #110's constructor default. The §6.1 behaviour "HR cancels the exam →
-open attempts become `Cancelled`" is unimplemented, and there is no cancellation
-service.
+**Issue #154 added the cancellation writer this section previously described as
+missing.** `app.services.exam_cancellation.cancel_exam()` now writes
+`ExamStatus.CANCELLED` and `AttemptStatus.CANCELLED`. It locks the exam row
+`FOR UPDATE` first, then each open attempt in ascending `id` order, and locks no
+invitation row: a subsequence of the approved order above, so it serializes
+against Issue #120 rather than deadlocking with it.
 
-The cancellation race is therefore **latent, not live**: one of its two
-participants does not exist. Issue #120 takes the lock in the approved order so
-that a future cancellation writer which does the same will serialize against it,
-but it does **not** claim to have closed the race. That remains a documented
-limitation until a cancellation service exists and follows this order.
+The behaviour is therefore no longer latent **for the transactions that
+actually contend for the exam row**: Issue #120's startup orchestration and
+`cancel_exam` itself. That is narrower than "cancellation is closed", and the
+next subsection states the remaining gap precisely. The dependence that does
+exist is explicit rather than incidental: any later cancellation writer must
+take the exam row `FOR UPDATE` first, exactly as `cancel_exam` does.
+
+What backs that claim is narrower than the Issue #120 evidence above, and the
+difference is worth stating plainly. Issue #120's contention tests run against a
+real server; **cancellation has no equivalent.** There is no
+`test_exam_cancellation_postgres.py`, and `backend/tests/test_exam_cancellation.py`
+runs entirely on SQLite in memory, where `FOR UPDATE` is a no-op and two sessions
+cannot block each other on a row lock. The cancellation guarantee therefore rests
+on three things that are tested -- the statement is built in the locking form, the
+lock order is a subsequence of the approved order, and the re-read after locking
+decides the write -- plus the documented design. The contention itself has not
+been observed. Closing that gap needs the same disposable-server harness Issue
+#120 uses.
+
+Two details of the cancellation contract belong here because they are decided
+by the same reasoning this section uses:
+
+- Cancellation must not overwrite a concurrent terminal transition. An attempt
+  that was `In Progress` when the cancellation transaction built its candidate
+  list may be `Timed Out` or `Interrupted` by the time its row lock is granted,
+  so `cancel_exam` re-reads each attempt **after** locking it and preserves a
+  status it no longer recognises as open. A blind write from the earlier read
+  would silently reverse a timeout worker's work.
+- `Cancelled` is not an event. §8 closes the attempt event list at eleven
+  values, so cancellation is represented by the two persisted statuses and by
+  nothing else. This is a documented scope decision in Issue #154, not an
+  omission.
+
+#### The race cancellation does not close: concurrent attempt preparation
+
+`cancel_exam` is not the only writer that can create or change an attempt on a
+cancelled exam, and the transaction that prepares an attempt does not take the
+exam lock. This is a bounded gap, not a claim that cancellation is complete.
+
+What the prepare path actually does
+(`app.services.candidate_assessment_attempt_preparation.prepare_candidate_assessment_attempt`):
+
+1. `validate_invitation_token(..., for_update=True)` takes `SELECT ... FOR
+   UPDATE` on the **invitation** row (`invitation_validation.py:332-338`).
+2. Under that lock it reads the exam with **no row lock**
+   (`invitation_validation.py:353-365`).
+3. It then reads the invitation's attempt, or inserts a new one in `Not
+   Started` (`candidate_assessment_attempt_preparation.py:205`).
+
+Its order is therefore invitation-first, and it never acquires the exam lock.
+It is consequently **not synchronized** with `cancel_exam`, which locks the exam
+before collecting and locking open attempts.
+
+The bounded race, in order:
+
+1. `cancel_exam` locks the exam row and reads its open-attempt candidate list.
+2. A concurrent `prepare_candidate_assessment_attempt` creates a new `Not
+   Started` attempt for one of that exam's invitations.
+3. That attempt is absent from the candidate list cancellation already built, so
+   it is never locked and never cancelled.
+4. The transaction commits: the exam finishes as `Cancelled` while the new
+   attempt remains `Not Started`.
+
+This attempt must not be read as usable. A later preparation against the same
+invitation is refused, because `evaluate_invitation_eligibility` treats a
+`Cancelled` exam as authoritative for every one of its invitations
+(`invitation_validation.py:239-243`) and preparation maps that outcome to
+`UNUSABLE_INVITATION`. The candidate cannot start it.
+
+The damage is therefore bounded to a stale `Not Started` row on a cancelled
+exam: a lifecycle inconsistency for reporting, not a usable attempt. It is still
+a real inconsistency, and cancellation does **not** close it.
+
+##### Proposed follow-up design (not implemented)
+
+Recorded as a proposal for a later issue. **No code changes for this proposal
+are part of Issue #154.**
+
+1. An unlocked, column-only lookup from the invitation token hash to `exam_id`,
+   used solely to discover which exam row to lock. No eligibility or timing
+   decision is taken from it, matching the discovery read Issue #120 already
+   uses (see "What Issue #120 actually implements", step 1).
+2. `SELECT ... FOR SHARE` on `exams` with `populate_existing=True`.
+3. Continue through the existing invitation `FOR UPDATE` preparation flow
+   unchanged. The exam is re-read under the shared lock, so a committed
+   `Cancelled` status is visible to the eligibility decision.
+
+This would align preparation with the approved `exam -> invitation -> attempt`
+order and coordinate it with `cancel_exam`'s exam `FOR UPDATE`. `FOR SHARE`
+rather than `FOR UPDATE` because preparation never writes the exam row: a shared
+lock blocks only against a writer, and does not serialize concurrent
+preparations for different invitations behind one exam row.
+
+It requires real PostgreSQL contention tests before the behaviour is described
+as verified. `FOR SHARE` is a no-op on SQLite, so no in-memory test can show the
+wait; only the disposable-server harness Issue #120's tests already use can.
 
 #### Deadlock analysis
 
@@ -332,11 +423,26 @@ limitation until a cancellation service exists and follows this order.
   for the exam or the attempt.
 - Issue #116 holds the attempt lock only, and never waits for the exam or the
   invitation.
-- Issue #120 is the only transaction holding more than one, and it acquires them
-  in the stated order.
+- `cancel_exam` holds the exam lock and then attempt locks, and never waits for
+  an invitation row: a subsequence of the approved order.
+- Issue #120 acquires all three in the stated order.
 
-No inversion exists **provided** no future service takes attempt-then-exam. That
-is a constraint on future work, not a defect in this one.
+That list is **incomplete** without the preparation path, which does not follow
+the order.
+`app.services.candidate_assessment_attempt_preparation.prepare_candidate_assessment_attempt`
+takes the invitation row `FOR UPDATE` first, reads the exam **without any row
+lock**, and then reads or inserts the attempt. It is invitation-first, and it
+never acquires the exam lock at all. Because it takes no exam lock it cannot
+deadlock with `cancel_exam` -- it never waits on a row `cancel_exam` holds -- but
+it is equally not serialized against it. That is the gap described in the
+previous subsection.
+
+No inversion exists among the writers that take more than one lock in the
+approved order. That is **not** a blanket guarantee: it holds for Issue #120,
+`cancel_exam`, and the single-lock writers above, and it does not extend to
+`prepare_candidate_assessment_attempt`, which is invitation-first and
+exam-unlocked. It also remains a constraint on future work: no service may take
+attempt-then-exam.
 
 ### Consistency requirements, as implemented
 
@@ -594,9 +700,18 @@ and a migration.
    non-null when `status = 'In Progress'`, so an `In Progress` row with a NULL
    deadline is representable. Issue #120 enforces the pairing in code and asserts
    it in tests; the database does not.
-3. **The unresolved exam-cancellation race.** No cancellation service exists, so
-   the race is latent rather than live. Issue #120 takes the lock in the approved
-   order but does not claim to close it.
+3. **The exam-cancellation race, partly closed and unverified.** Issue #154
+   added `exam_cancellation.cancel_exam()`, which takes the exam row `FOR
+   UPDATE` first and then each open attempt in ascending `id` order, so it is
+   designed to serialize against Issue #120 instead of racing with it. Two
+   limits apply. First, it is **unverified against a real server**: the
+   cancellation suite is SQLite-only, where `FOR UPDATE` is a no-op, so unlike
+   Issue #120's `*_postgres.py` suite nothing here has watched two transactions
+   contend for the exam row. Second, it is **not closed against the preparation
+   path**: `prepare_candidate_assessment_attempt` is invitation-first and never
+   locks the exam, so it can insert a `Not Started` attempt after cancellation
+   has read its candidate list. See "The race cancellation does not close:
+   concurrent attempt preparation".
 4. **`Interrupted` is both a source status and an attempt status.** They are
    different columns with different meanings, and the PRD uses the same word for
    both. Issue #120 writes neither on the interruption path.
