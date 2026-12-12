@@ -15,6 +15,7 @@ export interface HrAccountListItem {
   last_name: string;
   position: string;
   role: BackendStaffRole;
+  account_type: "HR" | "TechnicalSupport";
   profile_image_reference: string | null;
   profile_image_url: string | null;
   is_system_account: boolean;
@@ -23,12 +24,17 @@ export interface HrAccountListItem {
 export interface HrAccountListQuery {
   search?: string;
   account_type?: "HR" | "TechnicalSupport";
+  role?: BackendStaffRole;
   sort?: "name" | "username";
+  page?: number;
+  page_size?: number;
 }
 
 export interface HrAccountListResponse {
   items: HrAccountListItem[];
   total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface HrAccountCreateRequest {
@@ -38,6 +44,7 @@ export interface HrAccountCreateRequest {
   last_name: string;
   position: string;
   role: CreatableHrRole;
+  profile_image_reference?: string | null;
 }
 
 export interface HrAccountCreateWithProfileImageRequest
@@ -64,7 +71,6 @@ export interface TechnicalSupportAccountCreateRequest {
   first_name: string;
   last_name: string;
   position: string;
-  role: "TechnicalSupport";
   profile_image_reference?: string | null;
 }
 
@@ -175,6 +181,83 @@ async function requestJson<T>(
   return parse(payload);
 }
 
+function parseAccountList(payload: unknown): HrAccountListResponse {
+  const validRoles: BackendStaffRole[] = [
+    "HR",
+    "HRAdmin",
+    "HRManagement",
+    "TechnicalSupport",
+  ];
+  if (
+    !isRecord(payload) ||
+    !Array.isArray(payload.items) ||
+    typeof payload.total !== "number" ||
+    !Number.isSafeInteger(payload.total) ||
+    typeof payload.page !== "number" ||
+    typeof payload.page_size !== "number"
+  ) {
+    throw new HrAccountApiError("پاسخ فهرست حساب‌ها معتبر نیست.", 502);
+  }
+
+  const items = payload.items.map((item): HrAccountListItem => {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "number" ||
+      !Number.isSafeInteger(item.id) ||
+      typeof item.username !== "string" ||
+      typeof item.first_name !== "string" ||
+      typeof item.last_name !== "string" ||
+      typeof item.position !== "string" ||
+      typeof item.role !== "string" ||
+      !validRoles.includes(item.role as BackendStaffRole) ||
+      (item.account_type !== "HR" &&
+        item.account_type !== "TechnicalSupport") ||
+      (item.profile_image_reference !== null &&
+        typeof item.profile_image_reference !== "string") ||
+      (item.profile_image_url !== null &&
+        typeof item.profile_image_url !== "string") ||
+      typeof item.is_system_account !== "boolean"
+    ) {
+      throw new HrAccountApiError("اطلاعات یکی از حساب‌ها معتبر نیست.", 502);
+    }
+
+    return {
+      id: item.id,
+      username: item.username,
+      first_name: item.first_name,
+      last_name: item.last_name,
+      position: item.position,
+      role: item.role as BackendStaffRole,
+      account_type: item.account_type,
+      profile_image_reference: item.profile_image_reference,
+      profile_image_url: item.profile_image_url,
+      is_system_account: item.is_system_account,
+    };
+  });
+  return {
+    items,
+    total: payload.total,
+    page: payload.page,
+    page_size: payload.page_size,
+  };
+}
+
+export function listHrAccounts(
+  query: HrAccountListQuery,
+  signal?: AbortSignal,
+): Promise<HrAccountListResponse> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  return requestJson(
+    `/api/v1/hr/accounts${suffix}`,
+    { method: "GET", signal },
+    parseAccountList,
+  );
+}
+
 export function createHrAccount(
   request: HrAccountCreateRequest,
 ): Promise<HrAccountCreatedResponse> {
@@ -187,6 +270,101 @@ export function createHrAccount(
     },
     parseHrAccountCreatedResponse,
   );
+}
+
+export function createTechnicalSupportAccount(
+  request: TechnicalSupportAccountCreateRequest,
+): Promise<TechnicalSupportAccountCreatedResponse> {
+  return requestJson(
+    "/api/v1/hr/technical-support-accounts",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    (payload) => {
+      if (
+        !isRecord(payload) ||
+        typeof payload.id !== "number" ||
+        !Number.isSafeInteger(payload.id) ||
+        typeof payload.username !== "string" ||
+        payload.role !== "TechnicalSupport" ||
+        payload.status !== "created"
+      ) {
+        throw new HrAccountApiError(
+          "پاسخ ایجاد حساب تیم فنی معتبر نیست.",
+          502,
+        );
+      }
+      return {
+        id: payload.id,
+        username: payload.username,
+        role: "TechnicalSupport",
+        status: "created",
+      };
+    },
+  );
+}
+
+export function uploadProfileImage(file: File): Promise<ProfileImageUploadResponse> {
+  const body = new FormData();
+  body.append("file", file);
+  return requestJson(
+    "/api/v1/hr/profile-images",
+    { method: "POST", body },
+    (payload) => {
+      if (
+        !isRecord(payload) ||
+        typeof payload.profile_image_reference !== "string" ||
+        typeof payload.profile_image_url !== "string"
+      ) {
+        throw new HrAccountApiError(
+          "پاسخ بارگذاری تصویر معتبر نیست.",
+          502,
+        );
+      }
+      return {
+        profile_image_reference: payload.profile_image_reference,
+        profile_image_url: payload.profile_image_url,
+      };
+    },
+  );
+}
+
+export async function fetchProfileImage(
+  reference: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await authenticatedApiRequest(
+    `/api/v1/hr/profile-images/${encodeURIComponent(reference)}`,
+    { method: "GET", signal },
+  );
+  if (!response.ok) {
+    throw new HrAccountApiError(
+      `دریافت تصویر با خطای ${response.status} مواجه شد.`,
+      response.status,
+    );
+  }
+  const contentType = response.headers.get("content-type");
+  if (contentType !== "image/png" && contentType !== "image/jpeg") {
+    throw new HrAccountApiError("نوع تصویر دریافتی معتبر نیست.", 502);
+  }
+  return response.blob();
+}
+
+export async function deleteUnattachedProfileImage(
+  reference: string,
+): Promise<void> {
+  const response = await authenticatedApiRequest(
+    `/api/v1/hr/profile-images/${encodeURIComponent(reference)}`,
+    { method: "DELETE" },
+  );
+  if (!response.ok) {
+    throw new HrAccountApiError(
+      `پاک‌سازی تصویر با خطای ${response.status} مواجه شد.`,
+      response.status,
+    );
+  }
 }
 
 export function changeHrAdminRole(

@@ -44,7 +44,10 @@ def provision_technical_user(
     *,
     username: str,
     password: str,
-    display_name: str,
+    display_name: str | None = None,
+    first_name: str | None = None,
+    last_name: str = "",
+    position: str = "Technical Support",
     profile_image_reference: str | None = None,
 ) -> HRUser:
     """Administratively create a Technical Support row in ``users``.
@@ -55,9 +58,12 @@ def provision_technical_user(
     """
 
     username = username.strip()
-    display_name = display_name.strip()
-    if not username or not display_name or not password:
-        raise ValueError("username, password, and display_name are required")
+    if first_name is not None:
+        first_name = first_name.strip()
+    last_name = last_name.strip()
+    display_name = (display_name or f"{first_name or ''} {last_name}").strip()
+    if not username or not display_name or not password or not position.strip():
+        raise ValueError("username, name, password, and position are required")
 
     existing = db.scalar(select(HRUser).where(HRUser.username == username))
     if existing is not None:
@@ -68,9 +74,9 @@ def provision_technical_user(
     user = HRUser(
         username=username,
         password_hash=hash_password(password),
-        first_name=display_name,
-        last_name="",
-        position="Technical Support",
+        first_name=first_name or display_name,
+        last_name=last_name,
+        position=position.strip(),
         role="TechnicalSupport",
         display_name=display_name,
         profile_image_reference=profile_image_reference,

@@ -31,6 +31,13 @@ from app.services.hr_role_resolution import (
     resolve_hr_role_for_user,
 )
 from app.services.user_session import AuthenticatedHR
+from app.storage.question_image_service import QuestionImageService
+from app.storage.question_image_interface import QuestionImageReadError
+from app.services.technical_authentication import (
+    TechnicalUsernameConflictError,
+    TechnicalUsernameTakenError,
+    provision_technical_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +103,8 @@ def create_hr_account(
     last_name: str,
     position: str,
     role: HRRole = HRRole.HR,
+    profile_image_reference: str | None = None,
+    profile_image_service: QuestionImageService | None = None,
 ) -> HRUser:
     """Create one ordinary HR account with its authoritative role.
 
@@ -120,6 +129,9 @@ def create_hr_account(
         raise HRAuthorizationError(
             "this role cannot be granted by the authenticated role"
         )
+    _validate_profile_image_reference(
+        profile_image_reference, profile_image_service
+    )
 
     username = username.strip()
     if not username:
@@ -136,7 +148,7 @@ def create_hr_account(
         last_name=last_name.strip(),
         position=position.strip(),
         role=role.value,
-        profile_image_reference=None,
+        profile_image_reference=profile_image_reference,
     )
     db.add(user)
     try:
@@ -152,6 +164,58 @@ def create_hr_account(
         role.value,
     )
     return user
+
+
+def create_technical_support_account(
+    db: Session,
+    actor: AuthenticatedHR,
+    *,
+    username: str,
+    password: str,
+    first_name: str,
+    last_name: str,
+    position: str,
+    profile_image_reference: str | None = None,
+    profile_image_service: QuestionImageService | None = None,
+) -> HRUser:
+    """Create one TechnicalSupport user row for an authorized HR manager."""
+
+    require_hr_management_access(actor)
+    if not username.strip() or not first_name.strip() or not last_name.strip():
+        raise HRManagementOperationError("Required account fields must not be blank")
+    if not position.strip() or not password:
+        raise HRManagementOperationError("Required account fields must not be blank")
+    _validate_profile_image_reference(
+        profile_image_reference, profile_image_service
+    )
+    try:
+        return provision_technical_user(
+            db,
+            username=username,
+            password=password,
+            first_name=first_name,
+            last_name=last_name,
+            position=position,
+            profile_image_reference=profile_image_reference,
+        )
+    except (TechnicalUsernameConflictError, TechnicalUsernameTakenError):
+        raise HRUsernameConflictError("username is already in use") from None
+
+
+def _validate_profile_image_reference(
+    reference: str | None,
+    service: QuestionImageService | None,
+) -> None:
+    """Accept only image references that exist in the configured image store."""
+
+    if reference is None:
+        return
+    if service is None:
+        raise HRManagementOperationError("Profile image storage is unavailable")
+    try:
+        service.retrieve(reference)
+    except (QuestionImageReadError, ValueError):
+        raise HRManagementOperationError("Profile image reference is invalid") from None
 
 
 def _load_target(db: Session, target_hr_user_id: int) -> tuple[HRUser, HRRole]:

@@ -1,11 +1,17 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useApp } from "../../context/AppContext";
 import {
   changeHrAdminRole,
   createHrAccount as createHrAccountRequest,
+  createTechnicalSupportAccount,
+  deleteUnattachedProfileImage,
+  fetchProfileImage,
+  listHrAccounts,
+  uploadProfileImage,
+  type BackendStaffRole,
   type CreatableHrRole,
   type HrAccountListItem,
 } from "../../services/hrAccounts";
@@ -21,12 +27,12 @@ interface CreatedAccountNotice {
   firstName: string;
   lastName: string;
   username: string;
-  role: CreatableHrRole;
+  role: BackendStaffRole;
 }
 
 const PROFILE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-const PROFILE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const unavailableAccounts: HrAccountListItem[] = [];
+const PROFILE_IMAGE_TYPES = ["image/jpeg", "image/png"];
+const ACCOUNT_PAGE_SIZE = 25;
 
 const roleLabels: Record<string, string> = {
   HR: "منابع انسانی",
@@ -38,6 +44,49 @@ const roleLabels: Record<string, string> = {
 function isApiError(error: unknown): error is Error {
   return error instanceof Error;
 }
+
+const AuthenticatedProfileAvatar: React.FC<{
+  reference: string | null;
+  alt: string;
+  initials: string;
+  className: string;
+}> = ({ reference, alt, initials, className }) => {
+  const [loadedImage, setLoadedImage] = useState<{
+    reference: string;
+    url: string;
+  }>();
+
+  useEffect(() => {
+    if (!reference) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void fetchProfileImage(reference, controller.signal)
+      .then((blob) => {
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setLoadedImage({ reference, url: objectUrl });
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [reference]);
+
+  return (
+    <AvatarImg
+      src={loadedImage?.reference === reference ? loadedImage.url : undefined}
+      alt={alt}
+      initials={initials}
+      className={className}
+    />
+  );
+};
 
 export const HrManagementView: React.FC = () => {
   const {
@@ -56,6 +105,11 @@ export const HrManagementView: React.FC = () => {
     "all" | AccountKind
   >("all");
   const [sortKey, setSortKey] = useState<"name" | "username">("name");
+  const [page, setPage] = useState(1);
+  const [accounts, setAccounts] = useState<HrAccountListItem[]>([]);
+  const [accountsTotal, setAccountsTotal] = useState(0);
+  const [isLoadingAccounts, setIsLoadingAccounts] = useState(true);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] =
     useState<HrAccountListItem | null>(null);
   const [isChangingRole, setIsChangingRole] = useState(false);
@@ -84,36 +138,60 @@ export const HrManagementView: React.FC = () => {
     [profileImagePreview],
   );
 
-  const filteredAccounts = useMemo(() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
-    return unavailableAccounts
-      .filter((account) => {
-        const isTechnical = account.role === "TechnicalSupport";
-        const matchesKind =
-          accountKindFilter === "all" ||
-          (accountKindFilter === "TechnicalSupport"
-            ? isTechnical
-            : !isTechnical);
-        const fullName =
-          `${account.first_name} ${account.last_name}`.toLocaleLowerCase();
-        return (
-          matchesKind &&
-          (!query ||
-            fullName.includes(query) ||
-            account.username.toLocaleLowerCase().includes(query) ||
-            account.position.toLocaleLowerCase().includes(query) ||
-            roleLabels[account.role].toLocaleLowerCase().includes(query))
+  const loadAccounts = useCallback(
+    async (
+      signal?: AbortSignal,
+      requestedPage = page,
+    ): Promise<boolean> => {
+      setIsLoadingAccounts(true);
+      try {
+        const result = await listHrAccounts(
+          {
+            search: searchQuery.trim() || undefined,
+            account_type:
+              accountKindFilter === "all" ? undefined : accountKindFilter,
+            sort: sortKey,
+            page: requestedPage,
+            page_size: ACCOUNT_PAGE_SIZE,
+          },
+          signal,
         );
-      })
-      .sort((left, right) =>
-        sortKey === "username"
-          ? left.username.localeCompare(right.username, "en")
-          : `${left.first_name} ${left.last_name}`.localeCompare(
-              `${right.first_name} ${right.last_name}`,
-              "fa",
-            ),
-      );
-  }, [accountKindFilter, searchQuery, sortKey]);
+        setAccounts(result.items);
+        setAccountsTotal(result.total);
+        setAccountsError(null);
+        return true;
+      } catch (error) {
+        if (!signal?.aborted) {
+          const message = isApiError(error)
+            ? error.message
+            : "دریافت فهرست حساب‌ها ناموفق بود.";
+          setAccountsError(message);
+        }
+        return false;
+      } finally {
+        if (!signal?.aborted) setIsLoadingAccounts(false);
+      }
+    },
+    [accountKindFilter, page, searchQuery, sortKey],
+  );
+
+  useEffect(() => {
+    if (!canManageAccounts || activeTab !== "accounts") return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(
+      () => void loadAccounts(controller.signal),
+      searchQuery.trim() ? 250 : 0,
+    );
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [
+    activeTab,
+    canManageAccounts,
+    loadAccounts,
+    searchQuery,
+  ]);
 
   const displayName = currentUser
     ? `${currentUser.firstName} ${currentUser.lastName}`
@@ -127,7 +205,7 @@ export const HrManagementView: React.FC = () => {
     if (!file) return;
 
     if (!PROFILE_IMAGE_TYPES.includes(file.type)) {
-      showToast("فرمت تصویر باید JPEG، PNG یا WebP باشد.", "warning");
+      showToast("فرمت تصویر باید JPEG یا PNG باشد.", "warning");
       event.target.value = "";
       return;
     }
@@ -180,31 +258,30 @@ export const HrManagementView: React.FC = () => {
       showToast("رمز عبور باید حداقل ۸ کاراکتر باشد.", "warning");
       return;
     }
-    if (accountKind === "TechnicalSupport") {
-      showToast(
-        "ساخت حساب تیم فنی تا زمان ارائه API مربوط در Backend در دسترس نیست.",
-        "warning",
-      );
-      return;
-    }
-    if (profileImage) {
-      showToast(
-        "API بارگذاری تصویر در Backend موجود نیست؛ حساب را بدون تصویر ثبت کنید یا پس از تکمیل API دوباره اقدام کنید.",
-        "warning",
-      );
-      return;
-    }
-
     setIsCreatingAccount(true);
+    let uploadedReference: string | undefined;
     try {
-      const result = await createHrAccountRequest({
+      if (profileImage) {
+        const uploaded = await uploadProfileImage(profileImage);
+        uploadedReference = uploaded.profile_image_reference;
+      }
+      const requestFields = {
         username: newUsername.trim(),
         password: newPassword,
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         position: position.trim(),
-        role: isHrManagement ? newRole : "HR",
-      });
+        ...(uploadedReference
+          ? { profile_image_reference: uploadedReference }
+          : {}),
+      };
+      const result =
+        accountKind === "TechnicalSupport"
+          ? await createTechnicalSupportAccount(requestFields)
+          : await createHrAccountRequest({
+              ...requestFields,
+              role: isHrManagement ? newRole : "HR",
+            });
       setCreatedAccount({
         id: result.id,
         firstName: firstName.trim(),
@@ -218,8 +295,21 @@ export const HrManagementView: React.FC = () => {
       setNewPassword("");
       setPosition("");
       setNewRole("HR");
+      clearProfileImage();
       showToast("حساب با موفقیت در Backend ایجاد شد.", "success");
+      setPage(1);
+      await loadAccounts(undefined, 1);
     } catch (error) {
+      if (uploadedReference) {
+        try {
+          await deleteUnattachedProfileImage(uploadedReference);
+        } catch {
+          showToast(
+            "ساخت حساب ناموفق بود و تصویر بارگذاری‌شده پاک‌سازی نشد.",
+            "warning",
+          );
+        }
+      }
       showToast(
         isApiError(error)
           ? `ایجاد حساب ناموفق بود: ${error.message}`
@@ -244,6 +334,7 @@ export const HrManagementView: React.FC = () => {
         "success",
       );
       setConfirmTarget(null);
+      await loadAccounts();
     } catch (error) {
       showToast(
         isApiError(error)
@@ -386,7 +477,10 @@ export const HrManagementView: React.FC = () => {
                   <input
                     type="search"
                     value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onChange={(event) => {
+                      setSearchQuery(event.target.value);
+                      setPage(1);
+                    }}
                     placeholder="جستجو بر اساس نام، نام کاربری یا سمت..."
                     className="hr-management__search-input"
                     aria-label="جستجو در حساب‌ها"
@@ -394,11 +488,12 @@ export const HrManagementView: React.FC = () => {
                 </div>
                 <select
                   value={accountKindFilter}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setAccountKindFilter(
                       event.target.value as "all" | AccountKind,
-                    )
-                  }
+                    );
+                    setPage(1);
+                  }}
                   className="hr-management__sort-select"
                   aria-label="فیلتر نوع حساب"
                 >
@@ -408,9 +503,10 @@ export const HrManagementView: React.FC = () => {
                 </select>
                 <select
                   value={sortKey}
-                  onChange={(event) =>
-                    setSortKey(event.target.value as "name" | "username")
-                  }
+                  onChange={(event) => {
+                    setSortKey(event.target.value as "name" | "username");
+                    setPage(1);
+                  }}
                   className="hr-management__sort-select"
                   aria-label="مرتب‌سازی حساب‌ها"
                 >
@@ -424,11 +520,6 @@ export const HrManagementView: React.FC = () => {
                   فهرست حساب‌ها
                 </span>
               </div>
-            </div>
-
-            <div className="hr-management__api-notice" role="status">
-              API فهرست حساب‌های HR و تیم فنی هنوز در Backend ارائه نشده است؛
-              اطلاعات نمایشی این بخش تا زمان آماده‌شدن API قابل دریافت نیست.
             </div>
 
             <div className="hr-management__table-scroll">
@@ -447,7 +538,7 @@ export const HrManagementView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="hr-management__table-body">
-                  {filteredAccounts.map((account) => {
+                  {accounts.map((account) => {
                     const isTechnical =
                       account.role === "TechnicalSupport";
                     const initials =
@@ -459,12 +550,8 @@ export const HrManagementView: React.FC = () => {
                       >
                         <td className="hr-management__table-cell hr-management__table-cell--account">
                           <div className="hr-management__account-identity">
-                            <AvatarImg
-                              src={
-                                account.profile_image_url ??
-                                account.profile_image_reference ??
-                                undefined
-                              }
+                            <AuthenticatedProfileAvatar
+                              reference={account.profile_image_reference}
                               alt={`${account.first_name} ${account.last_name}`}
                               initials={initials}
                               className="hr-management__account-avatar"
@@ -523,20 +610,68 @@ export const HrManagementView: React.FC = () => {
                       </tr>
                     );
                   })}
-                  {filteredAccounts.length === 0 && (
+                  {!isLoadingAccounts && accountsError && (
+                    <tr>
+                      <td colSpan={5} className="hr-management__empty-state" role="alert">
+                        <span>{accountsError}</span>
+                        <button
+                          type="button"
+                          onClick={() => void loadAccounts()}
+                          className="hr-management__list-retry"
+                        >
+                          تلاش دوباره
+                        </button>
+                      </td>
+                    </tr>
+                  )}
+                  {isLoadingAccounts && (
+                    <tr>
+                      <td colSpan={5} className="hr-management__empty-state" aria-live="polite">
+                        در حال دریافت حساب‌ها...
+                      </td>
+                    </tr>
+                  )}
+                  {!isLoadingAccounts &&
+                    !accountsError &&
+                    accounts.length === 0 && (
                     <tr>
                       <td colSpan={5} className="hr-management__empty-state">
-                        داده‌ای برای نمایش در دسترس نیست.
+                        حسابی مطابق فیلترهای انتخاب‌شده یافت نشد.
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
+            <div className="hr-management__pagination">
+              <span className="hr-management__pagination-summary">
+                {toFa(accountsTotal)} حساب — صفحه {toFa(page)}
+              </span>
+              <div className="hr-management__pagination-controls">
+                <button
+                  type="button"
+                  disabled={page <= 1 || isLoadingAccounts}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                  className="hr-management__page-button hr-management__page-button--idle"
+                >
+                  قبلی
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    page * ACCOUNT_PAGE_SIZE >= accountsTotal ||
+                    isLoadingAccounts
+                  }
+                  onClick={() => setPage((value) => value + 1)}
+                  className="hr-management__page-button hr-management__page-button--idle"
+                >
+                  بعدی
+                </button>
+              </div>
+            </div>
             {isHrManagement && (
               <p className="hr-management__list-note">
-                عملیات اعطا یا لغو HRAdmin از API موجود Backend استفاده می‌کند
-                و فقط برای حساب‌های HR فعال می‌شود.
+                عملیات اعطا یا لغو HRAdmin فقط برای حساب‌های HR فعال است.
               </p>
             )}
           </section>
@@ -781,12 +916,12 @@ export const HrManagementView: React.FC = () => {
                   ref={fileInputRef}
                   id="hr-management-profile-image"
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/jpeg,image/png"
                   onChange={handleProfileImageChange}
                   className="hr-management__profile-file"
                 />
                 <p className="hr-management__profile-hint">
-                  فرمت‌های JPEG، PNG و WebP تا حجم ۵ مگابایت
+                  فرمت‌های JPEG و PNG تا حجم ۵ مگابایت
                 </p>
                 {profileImage && profileImagePreview && (
                   <div className="hr-management__profile-preview">
@@ -819,17 +954,10 @@ export const HrManagementView: React.FC = () => {
                 )}
               </div>
 
-              {accountKind === "TechnicalSupport" && (
-                <p className="hr-management__api-notice" role="status">
-                  نقش حساب تیم فنی همیشه TechnicalSupport است. ایجاد این نوع
-                  حساب تا اضافه‌شدن API مربوط در Backend غیرفعال است.
-                </p>
-              )}
               {profileImage && (
                 <p className="hr-management__api-notice" role="status">
-                  Backend فعلی API امن بارگذاری تصویر ندارد؛ تصویر فقط برای
-                  پیش‌نمایش انتخاب شده و به صورت Data URL ذخیره یا ارسال
-                  نمی‌شود.
+                  تصویر پس از اعتبارسنجی سمت سرور بارگذاری می‌شود و فقط
+                  reference امن آن به حساب متصل خواهد شد.
                 </p>
               )}
               {!isHrManagement && accountKind === "HR" && (
@@ -851,8 +979,7 @@ export const HrManagementView: React.FC = () => {
                   type="submit"
                   disabled={
                     isCreatingAccount ||
-                    !canManageAccounts ||
-                    accountKind === "TechnicalSupport"
+                    !canManageAccounts
                   }
                   className="hr-management__form-submit"
                 >
