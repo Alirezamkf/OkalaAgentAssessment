@@ -135,8 +135,7 @@
   border-top: 1px solid var(--color-border);
 }
 
-.assessment-root .hr-exams-layout__candidate-preview,
-.assessment-root .hr-exams-layout__management-link {
+.assessment-root .hr-exams-layout__candidate-preview {
   display: flex;
   width: 100%;
   align-items: center;
@@ -175,16 +174,6 @@
 
 .assessment-root .hr-exams-layout__candidate-preview-icon {
   color: var(--color-primary);
-}
-
-.assessment-root .hr-exams-layout__management-link {
-  color: var(--color-text-secondary);
-  font-weight: 500;
-}
-
-.assessment-root .hr-exams-layout__management-link:hover {
-  background: var(--color-surface);
-  color: var(--color-text-primary);
 }
 
 .assessment-root .hr-exams-layout__content {

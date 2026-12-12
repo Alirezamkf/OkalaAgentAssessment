@@ -1,7 +1,6 @@
 import React from "react";
 import { StaffLoginView } from "./components/auth/StaffLoginView";
 import { CandidatePortalView } from "./components/candidate/CandidatePortalView";
-import { PortalQuickSwitcher } from "./components/common/PortalQuickSwitcher";
 import { ToastContainer } from "./components/common/ToastContainer";
 import { CandidatesView } from "./components/hr/CandidatesView";
 import { ExamDetailReportView } from "./components/hr/ExamDetailReportView";
@@ -38,7 +37,6 @@ const MainRouter: React.FC = () => {
       {route === "candidate" && <CandidatePortalView />}
 
       <ToastContainer />
-      <PortalQuickSwitcher />
     </>
   );
 };

@@ -59,14 +59,6 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => navigate('portal-home')}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-surface px-3 py-1.5 text-[12px] font-bold text-text-secondary"
-        >
-          <span className="material-symbols-outlined text-[16px]">home</span>
-          <span>بازگشت به خانه</span>
-        </button>
       </div>
 
       {/* Fixed Desktop Right Sidebar */}
@@ -106,14 +98,6 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
         <div className="hr-exams-layout__sidebar-footer">
           <button
             type="button"
-            onClick={() => navigate('portal-home')}
-            className="mb-2 flex w-full items-center gap-2 rounded-xl border border-border-hairline px-3.5 py-2.5 text-[12.5px] font-semibold text-text-secondary transition-colors hover:bg-surface hover:text-text-main"
-          >
-            <span className="material-symbols-outlined text-[18px]">home</span>
-            <span>بازگشت به خانه</span>
-          </button>
-          <button
-            type="button"
             onClick={() => navigate('candidate')}
             className="hr-exams-layout__candidate-preview"
           >
@@ -124,17 +108,6 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
               <span>پیش‌نمایش پورتال داوطلب</span>
             </span>
           </button>
-
-          {currentUser?.role === 'HRManagement' && (
-            <button
-              type="button"
-              onClick={() => navigate('hr-management')}
-              className="hr-exams-layout__management-link"
-            >
-              <span className="material-symbols-outlined hr-exams-layout__management-icon">manage_accounts</span>
-              <span>پنل مدیریت ادمین‌ها</span>
-            </button>
-          )}
         </div>
       </aside>
 
