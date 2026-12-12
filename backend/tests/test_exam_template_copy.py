@@ -13,6 +13,8 @@ from app.models.exam_template import ExamTemplate
 from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.exam_template_question_option import ExamTemplateQuestionOption
 from app.models.hr_user import HRUser
+from app.schemas.exam import ExamCreateRequest
+from app.services.exam_creation import create_exam
 from app.services.exam_name import create_exam_from_template
 
 
@@ -241,14 +243,16 @@ def test_exam_creation_does_not_insert_question_snapshots(db: Session) -> None:
         "BEGIN SELECT RAISE(ABORT, 'exam creation must not insert snapshots'); END"
     ))
 
-    exam = create_exam_from_template(
+    exam = create_exam(
         db,
-        name="No Snapshot Exam",
-        duration_minutes=25,
-        available_from=available_from,
-        available_until=available_until,
+        request=ExamCreateRequest(
+            name="No Snapshot Exam",
+            exam_template_id=template.id,
+            duration_minutes=25,
+            available_from=available_from,
+            available_until=available_until,
+        ),
         created_by_hr_user_id=hr_user.id,
-        template=template,
     )
     db.commit()
 

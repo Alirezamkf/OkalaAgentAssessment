@@ -127,25 +127,24 @@ def create_exam_from_template(
     created_by_hr_user_id: int,
     template: ExamTemplate | int,
 ) -> Exam:
-    """Create an exam associated with a template without copying its questions."""
+    """Compatibility wrapper for the canonical exam creation service."""
 
     template_id = template.id if isinstance(template, ExamTemplate) else template
-    source_template = db.get(ExamTemplate, template_id)
-    if source_template is None:
-        raise ValueError("Exam template does not exist")
+    from app.schemas.exam import ExamCreateRequest
+    from app.services.exam_creation import create_exam
 
-    def exam_factory(final_name: str) -> Exam:
-        return Exam(
-            name=final_name,
-            duration_minutes=duration_minutes,
-            available_from=available_from,
-            available_until=available_until,
-            created_by_hr_user_id=created_by_hr_user_id,
-            exam_template_id=template_id,
-        )
-
-    with db.begin_nested():
-        return create_exam_with_unique_name(db, name, exam_factory)
+    request = ExamCreateRequest(
+        name=name,
+        exam_template_id=template_id,
+        duration_minutes=duration_minutes,
+        available_from=available_from,
+        available_until=available_until,
+    )
+    return create_exam(
+        db,
+        request=request,
+        created_by_hr_user_id=created_by_hr_user_id,
+    )
 
 
 def validate_template_question_options(options) -> None:

@@ -42,6 +42,7 @@ DurationMinutes = Annotated[
     StrictInt,
     Field(ge=MIN_DURATION_MINUTES, le=MAX_DURATION_MINUTES),
 ]
+ExamTemplateId = Annotated[StrictInt, Field(gt=0)]
 
 
 def _require_timezone_aware(value: datetime, label: str) -> datetime:
@@ -62,17 +63,17 @@ def _require_ordered_window(available_from: datetime, available_until: datetime)
 class ExamCreateRequest(StrictModel):
     """HR payload for creating an exam.
 
-    ``id``, ``status``, ``created_by_hr_user_id``, and ``exam_template_id`` are
-    intentionally absent. ``StrictModel`` forbids extras, so a client that
-    supplies any of them is rejected instead of silently ignored. The initial
-    ``Created`` status comes from the ORM default and the database server
-    default.
+    ``exam_template_id`` identifies the source template. ``id``, ``status``,
+    and ``created_by_hr_user_id`` remain system-managed and are not accepted.
+    ``StrictModel`` forbids extras, so a client that supplies those fields is
+    rejected instead of silently ignored.
     """
 
     # No length constraint here: ``normalize_exam_name`` is the single source of
     # truth for the 200-character limit and for rejecting blank names, and it
     # measures the normalized value rather than the raw one.
     name: str
+    exam_template_id: ExamTemplateId
     duration_minutes: DurationMinutes = DEFAULT_DURATION_MINUTES
     available_from: datetime
     available_until: datetime
@@ -171,6 +172,7 @@ class ExamResponse(StrictModel):
 
     id: int
     name: str
+    exam_template_id: int | None
     duration_minutes: int
     available_from: datetime
     available_until: datetime

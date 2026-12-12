@@ -36,6 +36,10 @@ SCHEMA_DDL = (
     "last_name VARCHAR(100) NOT NULL, "
     "position VARCHAR(150) NOT NULL, "
     "display_name VARCHAR(255), profile_image_reference VARCHAR(500), is_system_account BOOLEAN NOT NULL DEFAULT 0, role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
+    "CREATE TABLE exam_templates ("
+    "id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, description TEXT, "
+    "created_by_hr_user_id INTEGER NOT NULL, created_at DATETIME, updated_at DATETIME, "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
     "CREATE TABLE exams ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL UNIQUE, "
@@ -46,6 +50,7 @@ SCHEMA_DDL = (
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
 )
@@ -68,6 +73,10 @@ def engine():
             "INSERT INTO users (id, username, password_hash, first_name, "
             "last_name, position) VALUES (1, 'hr1', 'hash', 'A', 'B', 'Recruiter')"
         )
+        connection.exec_driver_sql(
+            "INSERT INTO exam_templates (id, name, created_by_hr_user_id) "
+            "VALUES (1, 'Template', 1)"
+        )
 
     try:
         yield engine
@@ -87,6 +96,7 @@ def db(engine):
 def make_request(**overrides) -> ExamCreateRequest:
     data = {
         "name": "20261201",
+        "exam_template_id": 1,
         "duration_minutes": 25,
         "available_from": AVAILABLE_FROM,
         "available_until": AVAILABLE_UNTIL,
@@ -101,6 +111,7 @@ def make_request(**overrides) -> ExamCreateRequest:
 def test_creates_one_exam_with_the_default_duration(db: Session) -> None:
     request = ExamCreateRequest(
         name="20261201",
+        exam_template_id=1,
         available_from=AVAILABLE_FROM,
         available_until=AVAILABLE_UNTIL,
     )
@@ -109,6 +120,7 @@ def test_creates_one_exam_with_the_default_duration(db: Session) -> None:
     db.commit()
 
     assert exam.duration_minutes == 25
+    assert exam.exam_template_id == 1
     assert db.query(Exam).count() == 1
 
 
@@ -202,6 +214,7 @@ def test_returned_object_matches_the_persisted_record(db: Session) -> None:
     assert exam.available_until == persisted.available_until
     assert exam.status == persisted.status
     assert exam.created_by_hr_user_id == persisted.created_by_hr_user_id
+    assert exam.exam_template_id == persisted.exam_template_id
 
 
 # --- Name allocation ------------------------------------------------------
@@ -319,6 +332,19 @@ def test_unknown_creator_rolls_back_and_propagates(db: Session) -> None:
         create_exam(db, request=make_request(), created_by_hr_user_id=999)
 
     # Nothing was left behind and the session is usable again.
+    assert db.query(Exam).count() == 0
+
+
+def test_unknown_template_is_rejected_without_creating_an_exam(db: Session) -> None:
+    from app.services.exam_creation import ExamTemplateNotFoundError
+
+    with pytest.raises(ExamTemplateNotFoundError):
+        create_exam(
+            db,
+            request=make_request(exam_template_id=999),
+            created_by_hr_user_id=1,
+        )
+
     assert db.query(Exam).count() == 0
 
 

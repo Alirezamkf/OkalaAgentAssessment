@@ -26,8 +26,10 @@ from app.models import (
     HRUser,
 )
 from app.schemas.candidate import CandidateInvitationRequest
+from app.schemas.exam import ExamCreateRequest
 from app.services import candidate_registration as registration
 from app.services.candidate_identity import get_or_create_candidate
+from app.services.exam_creation import create_exam
 from app.services.invitation_token import InvitationTokenUnavailableError
 
 EXPIRES_AT = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -128,18 +130,18 @@ def make_exam(
     )
     db.add(template)
     db.flush()
-    exam = Exam(
-        id=exam_id,
-        name=name,
-        exam_template_id=template.id,
-        status="Created",
-        duration_minutes=25,
-        available_from=now,
-        available_until=now + timedelta(days=7),
+    exam = create_exam(
+        db,
+        request=ExamCreateRequest(
+            name=name,
+            exam_template_id=template.id,
+            duration_minutes=25,
+            available_from=now,
+            available_until=now + timedelta(days=7),
+        ),
         created_by_hr_user_id=hr.id,
     )
-    db.add(exam)
-    db.flush()
+    assert exam.id == exam_id
     return exam
 
 

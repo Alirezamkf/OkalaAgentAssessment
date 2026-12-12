@@ -39,7 +39,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -271,7 +270,7 @@ def seed(
     if question_count > 0:
         for index in range(question_count):
             question = ExamQuestion(
-                exam_id=exam.id,
+                exam_invitation_id=invitation.id,
                 text=f"Question {index + 1}",
                 score=10,
             )
@@ -280,19 +279,13 @@ def seed(
             for position in (1, 2, 3):
                 db.add(
                     ExamQuestionOption(
+                        exam_invitation_id=invitation.id,
                         exam_question_id=question.id,
                         text=f"Option {position} of question {index + 1}",
                         position=position,
                         is_correct=position == 1,
                     )
                 )
-            db.add(
-                ExamInvitationQuestion(
-                    exam_invitation_id=invitation.id,
-                    exam_question_id=question.id,
-                    exam_id=exam.id,
-                )
-            )
         db.flush()
 
     if seed_order:

@@ -26,12 +26,11 @@ duplicate positions, but attaches no product semantics to the value.
 
 Snapshot immutability
 ---------------------
-An actual exam holds independent copies (``ExamQuestion`` and
-``ExamQuestionOption``) with no foreign key back to the template. Copying happens
-once, in ``create_exam_from_template``. Editing a template question therefore
-cannot reach an existing exam, and this service adds no relationship, no
-propagation query, and no update against exam-owned tables. The immutability is
-structural, and the tests prove it against the real copying implementation.
+An exam retains its source template association, while each invitation owns
+independent ``ExamQuestion`` and ``ExamQuestionOption`` snapshots created during
+candidate registration. Editing a template question therefore cannot reach an
+existing invitation snapshot, and this service adds no propagation query or
+update against snapshot tables.
 
 Transaction contract
 --------------------

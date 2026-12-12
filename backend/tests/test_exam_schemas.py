@@ -31,6 +31,7 @@ TEHRAN = timezone(timedelta(hours=3, minutes=30))
 def create_payload(**overrides):
     data = {
         "name": "20261201",
+        "exam_template_id": 1,
         "duration_minutes": 25,
         "available_from": datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc),
         "available_until": datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc),
@@ -46,6 +47,7 @@ def test_valid_complete_create_request():
     request = ExamCreateRequest(**create_payload())
 
     assert request.name == "20261201"
+    assert request.exam_template_id == 1
     assert request.duration_minutes == 25
     assert request.available_from == datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
     assert request.available_until == datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc)
@@ -157,6 +159,20 @@ def test_missing_availability_window_is_rejected():
         ExamCreateRequest(**payload)
 
 
+@pytest.mark.parametrize("value", [0, -1, True, 1.5, "1"])
+def test_invalid_exam_template_id_is_rejected(value):
+    with pytest.raises(ValidationError):
+        ExamCreateRequest(**create_payload(exam_template_id=value))
+
+
+def test_missing_exam_template_id_is_rejected():
+    payload = create_payload()
+    del payload["exam_template_id"]
+
+    with pytest.raises(ValidationError):
+        ExamCreateRequest(**payload)
+
+
 # --- Create request: name handling ----------------------------------------
 
 
@@ -214,7 +230,6 @@ def test_name_is_normalized_by_the_existing_helper_not_reimplemented():
         ("id", 7),
         ("status", "Published"),
         ("created_by_hr_user_id", 3),
-        ("exam_template_id", 11),
     ],
 )
 def test_system_managed_fields_are_rejected_on_create(field, value):
@@ -226,6 +241,7 @@ def test_created_status_is_not_part_of_the_create_contract():
     assert "status" not in ExamCreateRequest.model_fields
     assert set(ExamCreateRequest.model_fields) == {
         "name",
+        "exam_template_id",
         "duration_minutes",
         "available_from",
         "available_until",
@@ -397,6 +413,7 @@ def test_response_exposes_the_expected_field_set():
     assert set(ExamResponse.model_fields) == {
         "id",
         "name",
+        "exam_template_id",
         "duration_minutes",
         "available_from",
         "available_until",
@@ -414,7 +431,6 @@ def test_response_exposes_no_questions_options_or_answer_keys():
         "is_correct",
         "score",
         "created_by_hr_user_id",
-        "exam_template_id",
     }
 
     assert exposed.isdisjoint(forbidden)
@@ -432,6 +448,7 @@ def test_response_serializes_each_exam_status(status, serialized):
     response = ExamResponse(
         id=1,
         name="20261201",
+        exam_template_id=1,
         duration_minutes=25,
         available_from=datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc),
         available_until=datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc),
@@ -457,6 +474,7 @@ def test_response_round_trips_from_an_exam_orm_instance():
 
     assert response.id == 42
     assert response.name == "20261201 (2)"
+    assert response.exam_template_id is None
     assert response.duration_minutes == 20
     assert response.status is ExamStatus.PUBLISHED
     assert response.available_from == exam.available_from

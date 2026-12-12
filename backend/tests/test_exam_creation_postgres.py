@@ -54,6 +54,12 @@ def hr_user_id(engine):
             text("DELETE FROM exams WHERE name LIKE :prefix"), {"prefix": "ISSUE63_%"}
         )
         connection.execute(
+            text(
+                "DELETE FROM exam_templates WHERE name LIKE :prefix"
+            ),
+            {"prefix": "ISSUE63_TEMPLATE_%"},
+        )
+        connection.execute(
             text("DELETE FROM users WHERE username = :u"), {"u": username}
         )
         hr_id = connection.execute(
@@ -73,13 +79,43 @@ def hr_user_id(engine):
                 text("DELETE FROM exams WHERE name LIKE :prefix"), {"prefix": "ISSUE63_%"}
             )
             connection.execute(
+                text("DELETE FROM exam_templates WHERE name LIKE :prefix"),
+                {"prefix": "ISSUE63_TEMPLATE_%"},
+            )
+            connection.execute(
                 text("DELETE FROM users WHERE username = :u"), {"u": username}
             )
 
 
-def make_request(name: str) -> ExamCreateRequest:
+@pytest.fixture
+def exam_template_id(engine, hr_user_id):
+    with engine.begin() as connection:
+        template_id = connection.execute(
+            text(
+                "INSERT INTO exam_templates (name, created_by_hr_user_id) "
+                "VALUES (:name, :owner_id) RETURNING id"
+            ),
+            {"name": f"ISSUE63_TEMPLATE_{os.getpid()}", "owner_id": hr_user_id},
+        ).scalar_one()
+
+    try:
+        yield template_id
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM exams WHERE name LIKE :prefix"),
+                {"prefix": "ISSUE63_%"},
+            )
+            connection.execute(
+                text("DELETE FROM exam_templates WHERE id = :id"),
+                {"id": template_id},
+            )
+
+
+def make_request(name: str, exam_template_id: int) -> ExamCreateRequest:
     return ExamCreateRequest(
         name=name,
+        exam_template_id=exam_template_id,
         duration_minutes=25,
         available_from=AVAILABLE_FROM,
         available_until=AVAILABLE_UNTIL,
@@ -103,7 +139,7 @@ def create_in_own_transaction(engine, request: ExamCreateRequest, hr_id: int, ba
 
 
 def test_concurrent_creations_with_the_same_name_all_get_unique_names(
-    engine, hr_user_id
+    engine, hr_user_id, exam_template_id
 ) -> None:
     """N simultaneous creations of one requested name must not collide."""
 
@@ -114,7 +150,12 @@ def test_concurrent_creations_with_the_same_name_all_get_unique_names(
     lock = threading.Lock()
 
     def worker() -> None:
-        outcome = create_in_own_transaction(engine, make_request(requested), hr_user_id, barrier)
+        outcome = create_in_own_transaction(
+            engine,
+            make_request(requested, exam_template_id),
+            hr_user_id,
+            barrier,
+        )
         with lock:
             results.append(outcome)
 
@@ -138,7 +179,7 @@ def test_concurrent_creations_with_the_same_name_all_get_unique_names(
     assert all(name.startswith(f"{requested} (") for name in suffixes)
 
 
-def test_concurrent_creations_persist_every_record(engine, hr_user_id) -> None:
+def test_concurrent_creations_persist_every_record(engine, hr_user_id, exam_template_id) -> None:
     """No creation is lost: the row count matches the number of successes."""
 
     requested = "ISSUE63_COUNT"
@@ -148,7 +189,12 @@ def test_concurrent_creations_persist_every_record(engine, hr_user_id) -> None:
     lock = threading.Lock()
 
     def worker() -> None:
-        outcome = create_in_own_transaction(engine, make_request(requested), hr_user_id, barrier)
+        outcome = create_in_own_transaction(
+            engine,
+            make_request(requested, exam_template_id),
+            hr_user_id,
+            barrier,
+        )
         with lock:
             results.append(outcome)
 
@@ -169,7 +215,9 @@ def test_concurrent_creations_persist_every_record(engine, hr_user_id) -> None:
     assert persisted == workers
 
 
-def test_sequential_creations_produce_the_expected_suffix_sequence(engine, hr_user_id) -> None:
+def test_sequential_creations_produce_the_expected_suffix_sequence(
+    engine, hr_user_id, exam_template_id
+) -> None:
     """Sanity check on real PostgreSQL: suffixes follow (2), (3), (4)."""
 
     requested = "ISSUE63_SEQ"
@@ -177,7 +225,11 @@ def test_sequential_creations_produce_the_expected_suffix_sequence(engine, hr_us
     for _ in range(3):
         session = Session(engine)
         try:
-            exam = create_exam(session, request=make_request(requested), created_by_hr_user_id=hr_user_id)
+            exam = create_exam(
+                session,
+                request=make_request(requested, exam_template_id),
+                created_by_hr_user_id=hr_user_id,
+            )
             session.commit()
             names.append(exam.name)
         finally:
@@ -186,12 +238,14 @@ def test_sequential_creations_produce_the_expected_suffix_sequence(engine, hr_us
     assert names == [requested, f"{requested} (2)", f"{requested} (3)"]
 
 
-def test_created_status_and_duration_are_persisted_on_postgres(engine, hr_user_id) -> None:
+def test_created_status_and_duration_are_persisted_on_postgres(
+    engine, hr_user_id, exam_template_id
+) -> None:
     session = Session(engine)
     try:
         exam = create_exam(
             session,
-            request=make_request("ISSUE63_FIELDS"),
+            request=make_request("ISSUE63_FIELDS", exam_template_id),
             created_by_hr_user_id=hr_user_id,
         )
         session.commit()

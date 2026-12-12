@@ -30,10 +30,15 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.exam import Exam, ExamStatus
+from app.models.exam_template import ExamTemplate
 from app.schemas.exam import ExamCreateRequest
 from app.services.exam_name import create_exam_with_unique_name
 
 logger = logging.getLogger(__name__)
+
+
+class ExamTemplateNotFoundError(Exception):
+    """The requested source template does not exist."""
 
 
 def create_exam(
@@ -65,13 +70,13 @@ def create_exam(
 
     Returns:
         The flushed ``Exam`` with its database-assigned ``id``, the final
-        assigned ``name`` (which may carry a ``(2)``/``(3)`` suffix), and
-        ``Created`` status.
+        assigned ``name`` (which may carry a ``(2)``/``(3)`` suffix), source
+        Template association, and ``Created`` status.
     """
-
     def exam_factory(final_name: str) -> Exam:
         return Exam(
             name=final_name,
+            exam_template_id=request.exam_template_id,
             duration_minutes=request.duration_minutes,
             available_from=request.available_from,
             available_until=request.available_until,
@@ -82,6 +87,9 @@ def create_exam(
         )
 
     try:
+        if db.get(ExamTemplate, request.exam_template_id) is None:
+            raise ExamTemplateNotFoundError("Exam template does not exist")
+
         exam = create_exam_with_unique_name(db, request.name, exam_factory)
         # The helper flushes inside its savepoint, which is enough for the
         # constraints on ``exams``. Flushing again is a no-op when nothing is

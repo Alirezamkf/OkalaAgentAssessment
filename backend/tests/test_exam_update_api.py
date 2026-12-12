@@ -345,6 +345,7 @@ def test_response_matches_the_exam_response_schema(client, db) -> None:
     assert set(response.json()) == {
         "id",
         "name",
+        "exam_template_id",
         "duration_minutes",
         "available_from",
         "available_until",

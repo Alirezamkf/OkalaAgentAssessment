@@ -90,7 +90,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -318,7 +317,7 @@ def delete_issue120_rows(connection) -> None:
         {"pattern": PREFIX_PATTERN},
     )
     # Issue #126: startup now persists a question order per attempt, so the
-    # cleanup must remove the order rows and the exam's question content too.
+    # cleanup removes order rows and invitation-owned snapshot content.
     connection.execute(
         text(
             f"DELETE FROM attempt_question_orders WHERE attempt_id IN ({owned_attempts})"
@@ -327,7 +326,7 @@ def delete_issue120_rows(connection) -> None:
     )
     connection.execute(
         text(
-            "DELETE FROM exam_invitation_questions WHERE exam_invitation_id IN ("
+            "DELETE FROM exam_question_options WHERE exam_invitation_id IN ("
             "  SELECT i.id FROM exam_invitations i"
             "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
@@ -337,18 +336,10 @@ def delete_issue120_rows(connection) -> None:
     )
     connection.execute(
         text(
-            "DELETE FROM exam_question_options WHERE exam_question_id IN ("
-            "  SELECT q.id FROM exam_questions q"
-            "  JOIN exams e ON e.id = q.exam_id"
+            "DELETE FROM exam_questions WHERE exam_invitation_id IN ("
+            "  SELECT i.id FROM exam_invitations i"
+            "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
-            ")"
-        ),
-        {"pattern": PREFIX_PATTERN},
-    )
-    connection.execute(
-        text(
-            "DELETE FROM exam_questions WHERE exam_id IN ("
-            "  SELECT id FROM exams WHERE name LIKE :pattern ESCAPE '!'"
             ")"
         ),
         {"pattern": PREFIX_PATTERN},
@@ -429,8 +420,8 @@ def seed(
     window is wide around "now", so an eligible row stays eligible across the
     lock wait, and only the measured instants carry meaning.
 
-    ``question_count`` snapshot questions are created and selected for the
-    invitation, because startup persists the question order through Issue #123
+    ``question_count`` snapshot questions are created for the invitation,
+    because startup persists the question order through Issue #123
     before activating; ``current_question_position`` seeds the attempt's cursor
     for resume and terminal-state tests.
 
@@ -513,7 +504,7 @@ def seed(
         if question_count > 0:
             for index in range(question_count):
                 question = ExamQuestion(
-                    exam_id=exam.id,
+                    exam_invitation_id=invitation.id,
                     text=f"Question {index + 1}",
                     score=10,
                 )
@@ -522,19 +513,13 @@ def seed(
                 for position in (1, 2, 3):
                     session.add(
                         ExamQuestionOption(
+                            exam_invitation_id=invitation.id,
                             exam_question_id=question.id,
                             text=f"Option {position} of question {index + 1}",
                             position=position,
                             is_correct=position == 1,
                         )
                     )
-                session.add(
-                    ExamInvitationQuestion(
-                        exam_invitation_id=invitation.id,
-                        exam_question_id=question.id,
-                        exam_id=exam.id,
-                    )
-                )
             session.flush()
 
         if seed_order:

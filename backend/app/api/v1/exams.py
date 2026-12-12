@@ -102,7 +102,7 @@ from app.services.exam_cancellation import (
     ExamCancellationRecordingFinalizationError,
     cancel_exam,
 )
-from app.services.exam_creation import create_exam
+from app.services.exam_creation import ExamTemplateNotFoundError, create_exam
 from app.services.exam_name import ExamNameConflictError
 from app.services.exam_publication import (
     ExamPublishIneligibleStateError,
@@ -159,6 +159,15 @@ def _exam_not_found() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="Exam not found",
+    )
+
+
+def _exam_template_not_found() -> HTTPException:
+    """Return a fixed 404 when an exam's source template is unavailable."""
+
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Exam template not found",
     )
 
 
@@ -434,6 +443,9 @@ def create_exam_route(
         )
         # The service flushed but did not commit; the route owns the commit.
         db.commit()
+    except ExamTemplateNotFoundError:
+        db.rollback()
+        raise _exam_template_not_found() from None
     except ExamNameConflictError:
         # Not a SQLAlchemyError, and the service does not roll back for it, so
         # the session still holds the failed unit of work at this point.
