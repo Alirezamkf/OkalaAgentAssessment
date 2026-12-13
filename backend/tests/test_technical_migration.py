@@ -16,7 +16,15 @@ def test_migration_chain_skips_removed_technical_account_revision():
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["20261208_0000"]
+    heads = scripts.get_heads()
+    revisions = list(scripts.walk_revisions())
+    version_files = list((BACKEND_ROOT / "alembic" / "versions").glob("*.py"))
+
+    assert len(heads) == 1
+    assert heads == [scripts.get_current_head()]
+    assert all(not rev.is_branch_point and not rev.is_merge_point for rev in revisions)
+    assert len(revisions) == len(version_files)
+    assert "20261208_0000" in {rev.revision for rev in revisions}
     assert not list(
         (BACKEND_ROOT / "alembic" / "versions").glob("*technical_users*")
     )
@@ -25,7 +33,7 @@ def test_migration_chain_skips_removed_technical_account_revision():
     )
     assert all(
         revision.down_revision != "20261130_1000"
-        for revision in scripts.walk_revisions()
+        for revision in revisions
     )
 
 

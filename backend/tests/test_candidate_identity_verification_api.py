@@ -647,7 +647,7 @@ def test_verification_never_returns_exam_questions_images_or_answer_keys(client,
 
     exam, candidate, invitation, raw = seed(db)
     question = ExamQuestion(
-        exam_id=exam.id,
+        exam_invitation_id=invitation.id,
         text="PRIVATE QUESTION CONTENT",
         score=91,
         image_reference="private/exam-1/question-1.png",
@@ -656,6 +656,7 @@ def test_verification_never_returns_exam_questions_images_or_answer_keys(client,
     db.flush()
     db.add(
         ExamQuestionOption(
+            exam_invitation_id=invitation.id,
             exam_question_id=question.id,
             text="PRIVATE ANSWER KEY OPTION",
             is_correct=True,

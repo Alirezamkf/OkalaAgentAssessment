@@ -79,6 +79,7 @@ AVAILABLE_UNTIL = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 EXAM_RESPONSE_FIELDS = {
     "id",
     "name",
+    "exam_template_id",
     "duration_minutes",
     "available_from",
     "available_until",
