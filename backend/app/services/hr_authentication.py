@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.password import hash_password, verify_password
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.schemas.staff_auth import (
     HRStaffIdentity,
     StaffAuthenticationResponse,
@@ -48,7 +48,7 @@ def authenticate_hr(
     username = request.username
     password = request.password.get_secret_value()
 
-    hr_user = db.scalar(select(HRUser).where(HRUser.username == username))
+    hr_user = db.scalar(select(User).where(User.username == username))
 
     if hr_user is None:
         # Comparable work for unknown accounts; never reveal account existence.

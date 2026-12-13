@@ -35,7 +35,7 @@ from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.schemas.exam_template_question import (  # noqa: E402
     ExamTemplateQuestionCreate,
     TemplateQuestionOptionCreate,
@@ -123,8 +123,8 @@ def db():
         engine.dispose()
 
 
-def make_hr(db: Session, username: str, role: HRRole, *, user_id: int | None = None) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str, role: HRRole, *, user_id: int | None = None) -> User:
+    user = User(
         id=user_id,
         username=username,
         password_hash="hash",

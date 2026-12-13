@@ -45,7 +45,7 @@ from app.integrations.agents.contracts import (  # noqa: E402
     EMPTY_EVENT_SUMMARY,
     AttemptEventType as WireAttemptEventType,
 )
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
 
 PASSWORD = "CorrectHorseBatteryStaple1!"
@@ -119,8 +119,8 @@ def db():
         engine.dispose()
 
 
-def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str, role: HRRole) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Sara",
@@ -140,7 +140,7 @@ def hr_token(db: Session, role: HRRole = HRRole.HR_ADMIN) -> str:
 
 
 def technical_token(db: Session) -> str:
-    user = HRUser(
+    user = User(
         username="tech.user",
         password_hash=hash_password(PASSWORD),
         first_name="Technical User",
@@ -335,7 +335,7 @@ def test_technical_support_token_is_rejected(db, client_factory):
 
 
 def test_candidate_session_is_rejected_before_agent_service_call(db, client_factory):
-    candidate = HRUser(
+    candidate = User(
         username="candidate.user",
         password_hash=hash_password(PASSWORD),
         first_name="Candidate",

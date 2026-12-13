@@ -6,7 +6,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.password import hash_password, verify_password
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.models.user_session import UserSession
 from app.services.user_session import AuthenticatedHR
 
@@ -24,7 +24,7 @@ def change_staff_password(
 ) -> None:
     """Change the authenticated user's password and revoke their other sessions."""
 
-    user: HRUser = actor.hr_user
+    user: User = actor.hr_user
     if not verify_password(current_password, user.password_hash):
         raise StaffPasswordChangeError("Current password is incorrect")
     if current_password == new_password:

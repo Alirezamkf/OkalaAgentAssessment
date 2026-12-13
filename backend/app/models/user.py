@@ -1,4 +1,9 @@
-﻿"""Human resources user model and the information needed to identify the user."""
+﻿"""Shared staff user model and the information needed to identify the user.
+
+This is the canonical account model for every staff role (HR, HRAdmin,
+HRManagement, TechnicalSupport). It maps the shared ``users`` table and is not
+specific to the human resources section; the class name reflects that.
+"""
 
 from typing import TYPE_CHECKING
 
@@ -12,8 +17,8 @@ if TYPE_CHECKING:
     from app.models.user_session import UserSession
 
 
-class HRUser(Base):
-    """HR user who is authorized to use the system's human resources section.
+class User(Base):
+    """Staff account authorized to use the system, identified by its role.
 
     Inheritance from ``Base`` maps this model using the shared SQLAlchemy
     declarative convention and registers its table in ``Base.metadata``.

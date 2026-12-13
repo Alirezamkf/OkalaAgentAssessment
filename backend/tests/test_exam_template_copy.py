@@ -12,7 +12,7 @@ from app.models.exam_question_option import ExamQuestionOption
 from app.models.exam_template import ExamTemplate
 from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.exam_template_question_option import ExamTemplateQuestionOption
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.schemas.exam import ExamCreateRequest
 from app.services.exam_creation import create_exam
 from app.services.exam_name import create_exam_from_template
@@ -102,8 +102,8 @@ def db():
         engine.dispose()
 
 
-def create_template(db: Session) -> tuple[HRUser, ExamTemplate]:
-    hr_user = HRUser(
+def create_template(db: Session) -> tuple[User, ExamTemplate]:
+    hr_user = User(
         id=1,
         username="template-owner",
         password_hash="hash",

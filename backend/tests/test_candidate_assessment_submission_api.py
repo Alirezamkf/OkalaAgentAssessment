@@ -110,7 +110,7 @@ from app.models import (  # noqa: E402
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
@@ -370,7 +370,7 @@ def seed_world(
     suffix = generate_invitation_token()[:12]
     raw_token = token if token is not None else generate_invitation_token()
 
-    hr = HRUser(
+    hr = User(
         username=f"hr-{suffix}",
         password_hash="hash",
         first_name="Test",

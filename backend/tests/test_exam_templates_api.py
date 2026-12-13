@@ -53,7 +53,7 @@ from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.schemas.exam_template import ExamTemplateUpdate  # noqa: E402
 from app.services.exam_template_creation import (  # noqa: E402
     ExamTemplateValidationError,
@@ -220,8 +220,8 @@ def client(db):
 # --- Helpers ---------------------------------------------------------------
 
 
-def make_user(db: Session, username: str, role: str) -> HRUser:
-    user = HRUser(
+def make_user(db: Session, username: str, role: str) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Sara",
@@ -234,13 +234,13 @@ def make_user(db: Session, username: str, role: str) -> HRUser:
     return user
 
 
-def auth_header(db: Session, user: HRUser) -> dict[str, str]:
+def auth_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[HRUser, dict[str, str]]:
+def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[User, dict[str, str]]:
     user = make_user(db, f"actor-{role.value}", role.value)
     return user, auth_header(db, user)
 
@@ -1188,7 +1188,7 @@ def test_service_rolls_back_on_a_database_failure(db, monkeypatch) -> None:
 # --- Helpers used by service-level tests -----------------------------------
 
 
-def _actor_for(db: Session, user: HRUser) -> AuthenticatedHR:
+def _actor_for(db: Session, user: User) -> AuthenticatedHR:
     """Build the authenticated identity the session dependency would resolve."""
 
     issued = issue_session(db, user.id)

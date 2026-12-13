@@ -36,7 +36,7 @@ def test_role_storage_is_in_baseline_and_revision_chain_is_linear():
     assert "ck_users_role_allowed" in baseline
     assert "TechnicalSupport" in baseline and "candidate" in baseline
 
-    model = (BACKEND_ROOT / "app" / "models" / "hr_user.py").read_text(encoding="utf-8")
+    model = (BACKEND_ROOT / "app" / "models" / "user.py").read_text(encoding="utf-8")
     migration = (BACKEND_ROOT / "alembic" / "versions" / "20261207_0000_limit_staff_user_roles.py").read_text(encoding="utf-8")
     assert "role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport')" in model
     assert "_NEW_ROLE_CHECK" in migration

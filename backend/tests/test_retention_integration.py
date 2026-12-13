@@ -46,7 +46,7 @@ from app.models import (
     ExamQuestionOption,
     ExamStatus,
     HRDecision,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
     RetentionProcessingStatus,
@@ -203,9 +203,9 @@ def seed_exam(
     # Worker-driven tests use the worker's real clock; fixture timestamps must
     # stay relative to it so eligibility is deterministic without mocking time.
     reference_now = NOW
-    if db.get(HRUser, hr_id) is None:
+    if db.get(User, hr_id) is None:
         db.add(
-            HRUser(
+            User(
                 id=hr_id,
                 username=f"hr{hr_id}",
                 password_hash="hash",

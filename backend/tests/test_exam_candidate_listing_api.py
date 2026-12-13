@@ -16,7 +16,7 @@ from app.core.password import hash_password  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.models.exam_invitation import InvitationStatus  # noqa: E402
 from app.services.exam_candidate_listing import (  # noqa: E402
     ExamCandidateSummary,
@@ -79,9 +79,9 @@ def client(db):
         app.dependency_overrides.update(overrides)
 
 
-def make_user(db: Session, username: str, role: str | HRRole) -> tuple[HRUser, dict[str, str]]:
+def make_user(db: Session, username: str, role: str | HRRole) -> tuple[User, dict[str, str]]:
     role_value = role.value if isinstance(role, HRRole) else role
-    user = HRUser(
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Test",

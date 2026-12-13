@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.technical_authentication import (
     TechnicalUsernameConflictError,
     TechnicalUsernameTakenError,
@@ -43,8 +43,8 @@ def db():
         engine.dispose()
 
 
-def _user(username: str, role: str) -> HRUser:
-    return HRUser(
+def _user(username: str, role: str) -> User:
+    return User(
         username=username,
         password_hash="hash",
         first_name="Test",

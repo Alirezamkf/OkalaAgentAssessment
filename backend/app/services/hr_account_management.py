@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.password import hash_password
 from app.domain.hr_roles import HRRole
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.hr_role_resolution import (
     HRManagementAssignmentError,
     HRRoleResolutionError,
@@ -105,7 +105,7 @@ def create_hr_account(
     role: HRRole = HRRole.HR,
     profile_image_reference: str | None = None,
     profile_image_service: QuestionImageService | None = None,
-) -> HRUser:
+) -> User:
     """Create one ordinary HR account with its authoritative role.
 
     ``role`` must be an ``HRRole`` member; client-supplied strings are rejected.
@@ -137,11 +137,11 @@ def create_hr_account(
     if not username:
         raise HRManagementOperationError("username must not be blank")
 
-    existing = db.scalar(select(HRUser.id).where(HRUser.username == username))
+    existing = db.scalar(select(User.id).where(User.username == username))
     if existing is not None:
         raise HRUsernameConflictError("username is already in use")
 
-    user = HRUser(
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name=first_name.strip(),
@@ -177,7 +177,7 @@ def create_technical_support_account(
     position: str,
     profile_image_reference: str | None = None,
     profile_image_service: QuestionImageService | None = None,
-) -> HRUser:
+) -> User:
     """Create one TechnicalSupport user row for an authorized HR manager."""
 
     require_hr_management_access(actor)
@@ -218,10 +218,10 @@ def _validate_profile_image_reference(
         raise HRManagementOperationError("Profile image reference is invalid") from None
 
 
-def _load_target(db: Session, target_hr_user_id: int) -> tuple[HRUser, HRRole]:
+def _load_target(db: Session, target_hr_user_id: int) -> tuple[User, HRRole]:
     """Load the target account and its persisted role, or fail closed."""
 
-    target = db.get(HRUser, target_hr_user_id)
+    target = db.get(User, target_hr_user_id)
     if target is None:
         raise HRTargetNotFoundError("HR account does not exist")
     try:
@@ -235,7 +235,7 @@ def grant_hr_admin(
     db: Session,
     actor: AuthenticatedHR,
     target_hr_user_id: int,
-) -> HRUser:
+) -> User:
     """Grant HRAdmin to an existing HR account. HRManagement only.
 
     Repeating a grant for an account that already holds HRAdmin is a no-op that
@@ -271,7 +271,7 @@ def revoke_hr_admin(
     db: Session,
     actor: AuthenticatedHR,
     target_hr_user_id: int,
-) -> HRUser:
+) -> User:
     """Revoke HRAdmin, returning the account to ordinary HR. HRManagement only.
 
     Repeating a revoke for an account that is already ordinary HR is a no-op.

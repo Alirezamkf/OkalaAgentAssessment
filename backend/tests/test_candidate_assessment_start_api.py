@@ -33,7 +33,7 @@ from app.models import (  # noqa: E402
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
@@ -133,7 +133,7 @@ def seed(
     screen=RecordingStatus.RECORDING,
 ):
     suffix = generate_invitation_token()[:12]
-    hr = HRUser(
+    hr = User(
         username=f"hr-{suffix}", password_hash="hash", first_name="Test",
         last_name="HR", position="Recruiter",
     )

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.password import hash_password
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.models.user_session import UserSession
 from app.schemas.staff_auth import StaffLoginRequest
 from app.services.staff_authentication_errors import HRAuthenticationError
@@ -59,7 +59,7 @@ def db():
         engine.dispose()
 
 
-def make_technical(db: Session, username: str = "tech.one") -> HRUser:
+def make_technical(db: Session, username: str = "tech.one") -> User:
     user = provision_technical_user(
         db,
         username=username,
@@ -71,8 +71,8 @@ def make_technical(db: Session, username: str = "tech.one") -> HRUser:
     return user
 
 
-def make_hr(db: Session, username: str = "hr.one") -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str = "hr.one") -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Hr",

@@ -47,7 +47,7 @@ from app.services.hr_account_management import (
     revoke_hr_admin,
     require_hr_management_role,
 )
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.storage.question_image_interface import (
     QuestionImageReadError,
     QuestionImageStorageError,
@@ -136,31 +136,31 @@ def list_accounts(
 ) -> HRAccountListResponse:
     """List safe account profiles for HR managers and HR admins."""
 
-    predicates = [HRUser.role.in_([item.value for item in _HR_ROLES] + ["TechnicalSupport"])]
+    predicates = [User.role.in_([item.value for item in _HR_ROLES] + ["TechnicalSupport"])]
     if account_type == "HR":
-        predicates.append(HRUser.role.in_([item.value for item in _HR_ROLES]))
+        predicates.append(User.role.in_([item.value for item in _HR_ROLES]))
     elif account_type == "TechnicalSupport":
-        predicates.append(HRUser.role == "TechnicalSupport")
+        predicates.append(User.role == "TechnicalSupport")
     if role is not None:
-        predicates.append(HRUser.role == role)
+        predicates.append(User.role == role)
     if search:
         term = f"%{search.strip()}%"
         predicates.append(
             or_(
-                HRUser.first_name.ilike(term),
-                HRUser.last_name.ilike(term),
-                HRUser.username.ilike(term),
+                User.first_name.ilike(term),
+                User.last_name.ilike(term),
+                User.username.ilike(term),
             )
         )
 
-    total = db.scalar(select(func.count()).select_from(HRUser).where(*predicates)) or 0
+    total = db.scalar(select(func.count()).select_from(User).where(*predicates)) or 0
     ordering = (
-        (HRUser.username.asc(), HRUser.id.asc())
+        (User.username.asc(), User.id.asc())
         if sort == "username"
-        else (HRUser.first_name.asc(), HRUser.last_name.asc(), HRUser.id.asc())
+        else (User.first_name.asc(), User.last_name.asc(), User.id.asc())
     )
     users = db.scalars(
-        select(HRUser)
+        select(User)
         .where(*predicates)
         .order_by(*ordering)
         .offset((page - 1) * page_size)
@@ -313,7 +313,7 @@ def delete_unattached_profile_image(
     """Remove an uploaded image only when no account currently references it."""
 
     attached = db.scalar(
-        select(HRUser.id).where(HRUser.profile_image_reference == image_reference)
+        select(User.id).where(User.profile_image_reference == image_reference)
     )
     if attached is not None:
         raise HTTPException(

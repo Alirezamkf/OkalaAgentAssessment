@@ -27,7 +27,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
 )
@@ -135,7 +135,7 @@ def seed(
     available_from=None,
     available_until=None,
 ):
-    hr = HRUser(
+    hr = User(
         id=1, username="hr", password_hash="hash", first_name="Test",
         last_name="HR", position="Recruiter",
     )

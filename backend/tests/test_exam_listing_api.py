@@ -17,7 +17,7 @@ from app.core.password import hash_password  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.models.exam import ExamStatus  # noqa: E402
 from app.services.exam_listing import ExamListingItem  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
@@ -75,7 +75,7 @@ def client(db):
 
 def make_user(db: Session, username: str, role: str | HRRole) -> dict[str, str]:
     role_value = role.value if isinstance(role, HRRole) else role
-    user = HRUser(
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Test",

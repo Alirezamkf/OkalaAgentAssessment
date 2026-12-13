@@ -45,7 +45,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.schemas.candidate_assessment_start import CandidateAssessmentStartRequest
@@ -120,7 +120,7 @@ def seed(engine, *, verified=True, consent=True, exam_status=ExamStatus.PUBLISHE
 
     suffix = generate_invitation_token()[:12]
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-{suffix}", password_hash="hash",
             first_name="Test", last_name="HR", position="Recruiter",
         )

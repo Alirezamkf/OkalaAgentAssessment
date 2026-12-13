@@ -24,8 +24,8 @@ implement a login endpoint. Those belong to the authentication implementation
 issue. The response model is strict, so a client cannot supply identity or role
 fields and have them echoed back as authoritative data.
 
-The HR role is a separate typed value from ``HRUser.position`` and is
-resolved from the trusted ``HRUser.role`` database column, never from the login
+The HR role is a separate typed value from ``User.position`` and is
+resolved from the trusted ``User.role`` database column, never from the login
 request. ``HRRole`` is imported from
 ``app.domain.hr_roles`` so the API contract and the persistence layer use the
 same enum definition; it is re-exported here for existing callers.
@@ -44,7 +44,7 @@ from app.schemas.base import StrictModel
 def _validate_profile_reference(value: str | None) -> str | None:
     """Keep profile_image_reference a plain reference string, not a URL.
 
-    The HRUser column is ``String(500)`` and other image_reference columns use
+    The User column is ``String(500)`` and other image_reference columns use
     the same type, so a storage key, relative path, or URL are all valid. Only
     an empty/whitespace-only reference is rejected as not a usable reference.
     """

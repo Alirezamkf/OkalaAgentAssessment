@@ -42,7 +42,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.services import candidate_reentry
@@ -119,7 +119,7 @@ def db():
 def seed_attempt(db, *, status=AttemptStatus.NOT_STARTED, deadline_at=None):
     """Persist one attempt with the minimum related rows."""
 
-    hr = HRUser(
+    hr = User(
         id=1,
         username="hr",
         password_hash="hash",

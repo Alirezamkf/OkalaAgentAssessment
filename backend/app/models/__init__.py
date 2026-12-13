@@ -16,7 +16,7 @@ from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.exam_template_question_option import ExamTemplateQuestionOption
 from app.domain.hr_roles import HRRole
 from app.models.user_session import UserSession
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.models.recording_metadata import RecordingMetadata
 
 __all__ = [
@@ -36,7 +36,7 @@ __all__ = [
     "ExamStatus",
     "ExamQuestion",
     "ExamQuestionOption",
-    "HRUser",
+    "User",
     "HRRole",
     "UserSession",
     "ExamTemplate",

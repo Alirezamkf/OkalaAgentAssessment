@@ -41,7 +41,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder
@@ -156,7 +156,7 @@ def seed(
 
     suffix = generate_invitation_token()[:12]
     now = datetime.now(timezone.utc)
-    hr = HRUser(
+    hr = User(
         username=f"hr-{suffix}",
         password_hash="hash",
         first_name="Test",

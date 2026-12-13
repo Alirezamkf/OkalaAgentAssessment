@@ -11,7 +11,7 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.exam import Exam
     from app.models.exam_template_question import ExamTemplateQuestion
-    from app.models.hr_user import HRUser
+    from app.models.user import User
 
 
 class ExamTemplate(Base):
@@ -44,7 +44,7 @@ class ExamTemplate(Base):
     )
 
     # The template links to its HR creator directly without exposing a reverse collection.
-    creator: Mapped["HRUser"] = relationship()
+    creator: Mapped["User"] = relationship()
     questions: Mapped[list["ExamTemplateQuestion"]] = relationship(
         back_populates="exam_template",
         cascade="all, delete-orphan",

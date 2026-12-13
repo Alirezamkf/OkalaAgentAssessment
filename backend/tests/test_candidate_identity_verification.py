@@ -28,7 +28,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.schemas.candidate_identity_verification import (
@@ -101,8 +101,8 @@ def clock(at: datetime = NOW):
     return lambda: at
 
 
-def make_hr(db: Session) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session) -> User:
+    user = User(
         id=1, username="hr", password_hash="hash",
         first_name="Test", last_name="HR", position="Recruiter",
     )
@@ -113,7 +113,7 @@ def make_hr(db: Session) -> HRUser:
 
 def make_exam(
     db: Session,
-    hr: HRUser,
+    hr: User,
     *,
     exam_id: int = 1,
     name: str = "Backend Exam",

@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.password import hash_password
 from app.database.connection import get_db
 from app.main import app
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.user_session import issue_session
 
 
@@ -82,8 +82,8 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Technical User",
@@ -97,7 +97,7 @@ def make_technical(db: Session, username: str = "tech.user", password: str = PAS
     return user
 
 
-def auth_header(db: Session, user: HRUser) -> dict[str, str]:
+def auth_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}

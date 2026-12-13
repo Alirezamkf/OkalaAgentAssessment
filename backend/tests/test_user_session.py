@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
 from app.models.user_session import UserSession
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.services.user_session import (
     HRAuthenticationError,
@@ -23,7 +23,7 @@ from app.services.user_session import (
 
 def test_model_relationship_and_foreign_key_are_generic_user_links():
     assert UserSession.user.property.back_populates == "sessions"
-    assert HRUser.sessions.property.back_populates == "user"
+    assert User.sessions.property.back_populates == "user"
     assert next(iter(UserSession.__table__.c.user_id.foreign_keys)).target_fullname == "users.id"
     assert "ix_user_sessions_user_id" in {
         index.name for index in UserSession.__table__.indexes
@@ -59,7 +59,7 @@ def db():
 
 
 def make_hr(db, user_id=1, username="hr.user"):
-    user = HRUser(
+    user = User(
         id=user_id,
         username=username,
         password_hash="hash",
@@ -73,7 +73,7 @@ def make_hr(db, user_id=1, username="hr.user"):
 
 
 def assign_role(db, user_id, role=HRRole.HR):
-    user = db.get(HRUser, user_id)
+    user = db.get(User, user_id)
     user.role = role.value
     db.flush()
 

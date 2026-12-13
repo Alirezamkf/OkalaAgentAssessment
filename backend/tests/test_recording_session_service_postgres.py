@@ -102,7 +102,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
 )
@@ -437,7 +437,7 @@ def seed_attempt(engine, status: AttemptStatus = AttemptStatus.NOT_STARTED) -> i
 
     suffix = generate_invitation_token()[:12]
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-{suffix}",
             password_hash="hash",
             first_name="Test",
@@ -1157,7 +1157,7 @@ def seed_foreign_rows(engine) -> dict[str, int]:
 
     suffix = generate_invitation_token()[:12]
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"FOREIGN_hr-{suffix}",
             password_hash="hash",
             first_name="Foreign",
@@ -1261,7 +1261,7 @@ def test_cleanup_removes_only_issue116_rows(engine):
         assert session.get(ExamInvitation, foreign["invitation_id"]) is not None
         assert session.get(Candidate, foreign["candidate_id"]) is not None
         assert session.get(Exam, foreign["exam_id"]) is not None
-        assert session.get(HRUser, foreign["hr_user_id"]) is not None
+        assert session.get(User, foreign["hr_user_id"]) is not None
 
     # And the tables are not empty, which an unscoped delete would have made them.
     for table in (
@@ -1305,7 +1305,7 @@ def test_cleanup_does_not_match_names_where_the_underscore_is_a_wildcard(engine)
     ]
 
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"ISSUE1167_hr-{suffix}",
             password_hash="hash",
             first_name="Near",
@@ -1348,7 +1348,7 @@ def test_cleanup_does_not_match_names_where_the_underscore_is_a_wildcard(engine)
     with Session(engine) as session:
         assert session.get(Exam, near_miss_exam_id) is not None
         assert session.get(Candidate, near_miss_candidate_id) is not None
-        assert session.get(HRUser, near_miss_hr_id) is not None
+        assert session.get(User, near_miss_hr_id) is not None
 
     # Clean up the near-miss rows by exact id so the next test starts clean.
     with engine.begin() as connection:

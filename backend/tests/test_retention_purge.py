@@ -33,7 +33,7 @@ from app.models import (
     ExamQuestionOption,
     ExamStatus,
     HRDecision,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
     RetentionProcessingStatus,
@@ -125,8 +125,8 @@ class FakeStorage:
         return StorageDeleteResult(reference, StorageDeleteOutcome.ALREADY_ABSENT)
 
 
-def make_hr(db: Session) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session) -> User:
+    user = User(
         id=1, username="hr", password_hash="hash",
         first_name="Test", last_name="HR", position="Recruiter",
     )
@@ -137,7 +137,7 @@ def make_hr(db: Session) -> HRUser:
 
 def make_exam(
     db: Session,
-    hr: HRUser,
+    hr: User,
     *,
     exam_id: int,
     available_until: datetime,

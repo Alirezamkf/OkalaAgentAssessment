@@ -93,7 +93,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
 )
@@ -440,7 +440,7 @@ def seed(
     else:
         real_now = NOW
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-{suffix}",
             password_hash="hash",
             first_name="Test",
@@ -1403,7 +1403,7 @@ def test_cleanup_removes_only_issue120_rows(engine):
 
     # A foreign row that must survive, created outside this suite's prefix.
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username="FOREIGN_hr",
             password_hash="hash",
             first_name="Foreign",
@@ -1432,7 +1432,7 @@ def test_cleanup_removes_only_issue120_rows(engine):
         assert session.get(AssessmentAttempt, seeded["attempt_id"]) is None
         assert session.get(Exam, seeded["exam_id"]) is None
         assert session.get(Exam, foreign_exam_id) is not None
-        assert session.get(HRUser, foreign_hr_id) is not None
+        assert session.get(User, foreign_hr_id) is not None
 
     # Clean up the foreign row this test created.
     with engine.begin() as connection:

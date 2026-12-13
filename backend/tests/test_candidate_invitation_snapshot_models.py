@@ -17,7 +17,7 @@ from app.models.exam_invitation import ExamInvitation, InvitationStatus
 from app.models.exam_question import ExamQuestion
 from app.models.exam_question_option import ExamQuestionOption
 from app.models.exam_template import ExamTemplate
-from app.models.hr_user import HRUser
+from app.models.user import User
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def db():
         cursor.close()
 
     tables = [
-        HRUser.__table__,
+        User.__table__,
         ExamTemplate.__table__,
         Candidate.__table__,
         Exam.__table__,
@@ -52,7 +52,7 @@ def db():
 
 
 def create_invitation_pair(session: Session):
-    user = HRUser(
+    user = User(
         id=1,
         username="snapshot-hr",
         password_hash="hash",

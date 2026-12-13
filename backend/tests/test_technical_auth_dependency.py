@@ -14,7 +14,7 @@ from app.api.dependencies.technical_auth import get_authenticated_technical
 from app.core.password import hash_password
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.user_session import issue_session
 
 
@@ -78,8 +78,8 @@ def client(db):
     return TestClient(app)
 
 
-def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Technical User",
@@ -93,8 +93,8 @@ def make_technical(db: Session, username: str = "tech.user", password: str = PAS
     return user
 
 
-def make_hr(db: Session) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session) -> User:
+    user = User(
         username="hr.one",
         password_hash=hash_password(PASSWORD),
         first_name="Hr",
@@ -109,13 +109,13 @@ def make_hr(db: Session) -> HRUser:
     return user
 
 
-def technical_header(db: Session, user: HRUser) -> dict[str, str]:
+def technical_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def hr_header(db: Session, user: HRUser) -> dict[str, str]:
+def hr_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}

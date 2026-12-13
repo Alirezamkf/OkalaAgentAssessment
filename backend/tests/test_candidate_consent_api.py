@@ -38,7 +38,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.services import candidate_consent as consent
@@ -150,8 +150,8 @@ def client(db, clock, monkeypatch):
     app.dependency_overrides.clear()
 
 
-def make_hr(db: Session, *, hr_id: int = 1) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, *, hr_id: int = 1) -> User:
+    user = User(
         id=hr_id, username=f"hr{hr_id}", password_hash="hash",
         first_name="Test", last_name="HR", position="Recruiter",
     )
@@ -162,7 +162,7 @@ def make_hr(db: Session, *, hr_id: int = 1) -> HRUser:
 
 def make_exam(
     db: Session,
-    hr: HRUser,
+    hr: User,
     *,
     exam_id: int = 1,
     name: str = "Backend Exam",

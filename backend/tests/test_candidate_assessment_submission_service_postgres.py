@@ -58,7 +58,7 @@ from app.models.exam import Exam, ExamStatus
 from app.models.exam_invitation import ExamInvitation, InvitationStatus
 from app.models.exam_question import ExamQuestion
 from app.models.exam_question_option import ExamQuestionOption
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.candidate_assessment_submission import (
     submit_candidate_assessment,
 )
@@ -317,7 +317,7 @@ def seed(engine, *, question_count=3, answered=1, cleared=0):
     raw_token = f"{PREFIX}{suffix}-token"
 
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-{suffix}",
             password_hash="hash",
             first_name="Test",

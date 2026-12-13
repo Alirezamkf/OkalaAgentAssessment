@@ -36,7 +36,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
     RetentionProcessingStatus,
@@ -142,7 +142,7 @@ def make_worker(db_engine, *, config=None, storage=None, environ=None, sleep=Non
 
 
 def make_exam(db, *, exam_id=1, available_until=None, storage_ref=None):
-    hr = HRUser(
+    hr = User(
         id=exam_id,
         username=f"hr{exam_id}",
         password_hash="hash",
