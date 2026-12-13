@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
 import type { ExamAttempt } from '../../types';
 import { formatTimeCountdownFa, toFa } from '../../utils/persian';
+import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
+import { fetchCandidateQuestionImage } from '../../services/candidateQuestionImages';
+import { validateCandidateInvitation } from '../../services/candidate';
+import type { InvitationValidation } from '../../services/candidate';
 import '@/styles/candidate/portal.css';
 
 type CandidateLoginPreview =
@@ -18,15 +22,54 @@ type CandidateLoginPreview =
 
 type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted';
 
+/**
+ * One question as the candidate API delivers it.
+ *
+ * Deliberately mirrors `CandidateQuestion` in
+ * `backend/app/schemas/candidate_question.py`: there is no score, no
+ * correctness flag, and no answer key, because the Backend never sends them.
+ * `selected_option_id` is the candidate's own saved choice, not an answer.
+ */
+interface CandidateQuestionView {
+  id: number;
+  question_text: string;
+  image_reference: string | null;
+  position: number;
+  selected_option_id: number | null;
+  options: { id: number; option_text: string; position: number }[];
+}
+
+/** Invitation token only: the request body is `{"token": ...}` and nothing else. */
+async function fetchCurrentQuestion(
+  token: string,
+  signal: AbortSignal,
+): Promise<CandidateQuestionView> {
+  const response = await fetch('/api/v1/candidates/current-question', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 404
+        ? 'سؤال جاری در دسترس نیست.'
+        : `دریافت سؤال با خطای ${response.status} مواجه شد.`,
+    );
+  }
+  return (await response.json()) as CandidateQuestionView;
+}
+
 export const CandidatePortalView: React.FC = () => {
-  const {
-    assignments,
-    templates,
-    activeCandidateToken,
-    submitCandidateAttempt,
-    navigate,
-    showToast,
-  } = useApp();
+  const { assignments, activeCandidateToken, submitCandidateAttempt, navigate, showToast } =
+    useApp();
+
+  // The invitation token is the only credential a candidate has, and it arrives
+  // in the invitation link. The seed assignments below are demo scaffolding: they
+  // are consulted only when the URL carries no token at all, so a real invitation
+  // link always talks to the Backend.
+  const invitationToken = activeCandidateToken?.trim() ?? '';
 
   const activeAssignment = useMemo(
     () =>
@@ -34,11 +77,6 @@ export const CandidatePortalView: React.FC = () => {
       assignments.find((a) => a.status === 'pending') ??
       assignments[0],
     [assignments, activeCandidateToken],
-  );
-
-  const activeTemplate = useMemo(
-    () => templates.find((t) => t.id === activeAssignment?.templateId) ?? templates[2] ?? templates[0],
-    [templates, activeAssignment],
   );
 
   const [step, setStep] = useState<CandidateStep>('login');
@@ -55,29 +93,118 @@ export const CandidatePortalView: React.FC = () => {
   const [lockSeconds, setLockSeconds] = useState(54);
   const [consentAgreed, setConsentAgreed] = useState(true);
 
+  // What the Backend says about this invitation: exam name and duration come
+  // from the exam, not from any template, and never from seed data.
+  const [invitation, setInvitation] = useState<InvitationValidation | null>(null);
+  const [invitationError, setInvitationError] = useState<string | null>(null);
+
+  const examTitle =
+    invitation?.exam_name ?? activeAssignment?.templateTitle ?? 'قالب آزمون اختصاصی';
+  const examDurationMinutes =
+    invitation?.exam_duration_minutes ?? activeAssignment?.durationMinutes ?? 25;
+
   // Equipment Check State
   const [camReady, setCamReady] = useState(true);
   const [micReady, setMicReady] = useState(true);
   const [screenReady, setScreenReady] = useState(false);
 
-  // Exam Runner State
-  const examDurationSeconds =
-    (activeAssignment?.durationMinutes ?? activeTemplate?.durationMinutes ?? 25) * 60;
+  // Exam Runner State. Duration belongs to the exam, not to a template, and the
+  // allowed range is 20 to 25 minutes with 25 as the default.
+  const examDurationSeconds = examDurationMinutes * 60;
   const [examSecondsLeft, setExamSecondsLeft] = useState(examDurationSeconds);
-  const [examTimerSource, setExamTimerSource] = useState({ step, activeAssignment, activeTemplate });
+  const [examTimerSource, setExamTimerSource] = useState({
+    step,
+    durationSeconds: examDurationSeconds,
+  });
   if (
     examTimerSource.step !== step ||
-    examTimerSource.activeAssignment !== activeAssignment ||
-    examTimerSource.activeTemplate !== activeTemplate
+    examTimerSource.durationSeconds !== examDurationSeconds
   ) {
-    setExamTimerSource({ step, activeAssignment, activeTemplate });
+    setExamTimerSource({ step, durationSeconds: examDurationSeconds });
     if (step === 'exam') setExamSecondsLeft(examDurationSeconds);
   }
   const [currentQIdx, setCurrentQIdx] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [answers, setAnswers] = useState<Record<number, number>>({});
   const [tabExitCount, setTabExitCount] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
   const [submittedAttempt, setSubmittedAttempt] = useState<ExamAttempt | null>(null);
+
+  // Live question, fetched from the candidate API once the attempt is running.
+  const [currentQuestion, setCurrentQuestion] = useState<CandidateQuestionView | null>(null);
+  const [isLoadingQuestion, setIsLoadingQuestion] = useState(false);
+  const [questionError, setQuestionError] = useState<string | null>(null);
+
+  // What the Backend says about this invitation: exam name and duration come
+  // from the exam, not from any template, and never from seed data.
+  useEffect(() => {
+    if (!invitationToken) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      validateCandidateInvitation(invitationToken, controller.signal)
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          setInvitation(result);
+          setInvitationError(null);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setInvitationError(
+            error instanceof Error ? error.message : 'بررسی دعوت‌نامه ناموفق بود.',
+          );
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [invitationToken]);
+
+  const loadCurrentQuestion = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!invitationToken) {
+        setQuestionError('توکن دعوت‌نامه در دسترس نیست.');
+        return;
+      }
+      setIsLoadingQuestion(true);
+      setQuestionError(null);
+      try {
+        const question = await fetchCurrentQuestion(invitationToken, signal ?? new AbortController().signal);
+        if (signal?.aborted) return;
+        setCurrentQuestion(question);
+        // Resume from the candidate's own persisted selection, if any.
+        if (question.selected_option_id !== null) {
+          setAnswers((prev) => ({ ...prev, [question.id]: question.selected_option_id! }));
+        }
+      } catch (error) {
+        if (signal?.aborted) return;
+        setQuestionError(
+          error instanceof Error ? error.message : 'دریافت سؤال ناموفق بود.',
+        );
+      } finally {
+        if (!signal?.aborted) setIsLoadingQuestion(false);
+      }
+    },
+    [invitationToken],
+  );
+
+  useEffect(() => {
+    if (step !== 'exam') return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(
+      () => void loadCurrentQuestion(controller.signal),
+      0,
+    );
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [step, loadCurrentQuestion]);
+
+  const candidateImageLoader = useCallback(
+    (reference: string, signal: AbortSignal) =>
+      fetchCandidateQuestionImage(invitationToken, reference, signal),
+    [invitationToken],
+  );
 
   useEffect(() => {
     if (loginMode !== 'lockout') return;
@@ -127,30 +254,26 @@ export const CandidatePortalView: React.FC = () => {
       setLoginMode('validation_error');
       return;
     }
+    // A real invitation link is authorized by the Backend before the candidate
+    // is taken any further. An unusable token is reported, never stepped past.
+    if (invitationToken && invitationError) {
+      showToast(invitationError, 'error');
+      return;
+    }
     setStep('consent');
   };
 
   const handleFinishExam = () => {
-    const questions = activeTemplate?.questions ?? [];
-    let earned = 0;
-    let maxPts = 0;
-    questions.forEach((q) => {
-      maxPts += q.points;
-      const chosen = answers[q.id] ?? [];
-      const correctIds = q.options.filter((o) => o.isCorrect).map((o) => o.id);
-      const isMatch =
-        chosen.length === correctIds.length && chosen.every((id) => correctIds.includes(id));
-      if (isMatch) earned += q.points;
-    });
-    const score = maxPts > 0 ? Math.round((earned / maxPts) * 100) : 85;
-    const totalDur = activeAssignment?.durationMinutes ?? activeTemplate?.durationMinutes ?? 25;
+    // The candidate never receives the answer key, so no score is computed here.
+    // Scoring is the Backend's job; this records the attempt's own observable
+    // facts (elapsed time and proctoring counters) for the HR results view.
+    const totalDur = examDurationMinutes;
     const elapsedMin = Math.max(1, Math.round((totalDur * 60 - examSecondsLeft) / 60));
 
     const attempt = submitCandidateAttempt({
       assignmentToken: activeAssignment?.inviteToken,
       candidateName: activeAssignment?.candidateName ?? 'داوطلب مهمان',
-      templateId: activeTemplate?.id ?? 'react',
-      score,
+      templateId: activeAssignment?.templateId ?? 0,
       durationMinutes: elapsedMin,
       tabExitCount,
       copyCount,
@@ -222,7 +345,7 @@ export const CandidatePortalView: React.FC = () => {
               پورتال آزمون آنلاین اکالا
             </span>
             <span className="text-[11px] text-text-muted">
-              {activeAssignment?.templateTitle ?? activeTemplate?.title}
+              {examTitle}
             </span>
           </div>
         </div>
@@ -331,8 +454,8 @@ export const CandidatePortalView: React.FC = () => {
                       ورود به آزمون تخصصی اکالا
                     </h1>
                     <p className="text-[13px] text-text-secondary">
-                      {activeTemplate?.title} • مدت زمان:{' '}
-                      {toFa(activeAssignment?.durationMinutes ?? activeTemplate?.durationMinutes ?? 25)}{' '}
+                      {examTitle} • مدت زمان:{' '}
+                      {toFa(examDurationMinutes)}{' '}
                       دقیقه
                     </p>
                   </div>
@@ -566,13 +689,14 @@ export const CandidatePortalView: React.FC = () => {
         )}
 
         {/* STEP 4: TIMED EXAM RUNNER */}
-        {step === 'exam' && activeTemplate && (
+        {step === 'exam' && (
           <div>
             {renderStepper(4)}
             <div className="candidate-exam-card bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border-hairline">
                 <span className="text-[13px] font-bold text-primary">
-                  سؤال {toFa(currentQIdx + 1)} از {toFa(activeTemplate.questions.length)}
+                  سؤال {toFa(currentQIdx + 1)}
+                  {activeAssignment ? ` از ${toFa(activeAssignment.questionCount)}` : ''}
                 </span>
                 <div className="flex items-center gap-2 text-[12px] text-text-muted">
                   <span className="inline-flex items-center gap-1 text-success font-bold">
@@ -584,24 +708,54 @@ export const CandidatePortalView: React.FC = () => {
                 </div>
               </div>
 
-              {activeTemplate.questions[currentQIdx] && (
+              {isLoadingQuestion && (
+                <p className="text-[13px] text-text-muted" role="status" aria-live="polite">
+                  در حال دریافت سؤال...
+                </p>
+              )}
+
+              {!isLoadingQuestion && questionError && (
+                <div role="alert" className="space-y-2">
+                  <p className="text-[13px] text-danger">{questionError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadCurrentQuestion()}
+                    className="h-9 px-4 rounded-xl border border-border-hairline text-[12.5px] font-semibold text-text-secondary"
+                  >
+                    تلاش دوباره
+                  </button>
+                </div>
+              )}
+
+              {!isLoadingQuestion && !questionError && currentQuestion && (
                 <div className="space-y-4">
-                  <span className="inline-block px-2.5 py-1 rounded-md bg-surface text-[12px] font-bold text-text-secondary">
-                    {activeTemplate.questions[currentQIdx].topic}
-                  </span>
                   <p className="candidate-question-prompt text-[15.5px] font-bold text-text-main leading-relaxed">
-                    {activeTemplate.questions[currentQIdx].prompt}
+                    {currentQuestion.question_text}
                   </p>
 
+                  {/* The image is fetched with the invitation token in the body,
+                      never as a public URL, and only while the attempt runs. */}
+                  {currentQuestion.image_reference && (
+                    <div className="candidate-question-image">
+                      <AuthenticatedQuestionImage
+                        imageReference={currentQuestion.image_reference}
+                        load={candidateImageLoader}
+                        alt="تصویر سؤال"
+                        className="candidate-question-image__img"
+                      />
+                    </div>
+                  )}
+
                   <div className="space-y-2.5 pt-2">
-                    {activeTemplate.questions[currentQIdx].options.map((opt) => {
-                      const qId = activeTemplate.questions[currentQIdx].id;
-                      const selected = (answers[qId] ?? []).includes(opt.id);
+                    {currentQuestion.options.map((option) => {
+                      const selected = answers[currentQuestion.id] === option.id;
                       return (
                         <button
-                          key={opt.id}
+                          key={option.id}
                           type="button"
-                          onClick={() => setAnswers((prev) => ({ ...prev, [qId]: [opt.id] }))}
+                          onClick={() =>
+                            setAnswers((prev) => ({ ...prev, [currentQuestion.id]: option.id }))
+                          }
                           className={`candidate-answer-option w-full text-right p-4 rounded-xl border transition-all flex items-center gap-3 text-[13.5px] ${
                             selected
                               ? 'bg-primary-light/50 border-primary font-bold text-text-main'
@@ -613,7 +767,7 @@ export const CandidatePortalView: React.FC = () => {
                               selected ? 'border-primary bg-primary' : 'border-text-muted'
                             }`}
                           />
-                          <span>{opt.text}</span>
+                          <span>{option.option_text}</span>
                         </button>
                       );
                     })}
@@ -631,23 +785,14 @@ export const CandidatePortalView: React.FC = () => {
                   سؤال قبلی
                 </button>
 
-                {currentQIdx < activeTemplate.questions.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentQIdx((i) => i + 1)}
-                    className="h-10 px-5 rounded-xl bg-text-main text-white font-bold text-[13px]"
-                  >
-                    سؤال بعدی
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleFinishExam}
-                    className="h-10 px-6 rounded-xl bg-success hover:bg-success/90 text-white font-bold text-[13.5px] shadow-sm"
-                  >
-                    ثبت قطعی و اتمام آزمون
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleFinishExam}
+                  disabled={isLoadingQuestion}
+                  className="h-10 px-6 rounded-xl bg-success hover:bg-success/90 text-white font-bold text-[13.5px] shadow-sm disabled:opacity-40"
+                >
+                  ثبت قطعی و اتمام آزمون
+                </button>
               </div>
             </div>
           </div>

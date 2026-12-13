@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { CandidateAssignment, CandidateExamStatus } from '../../types';
+import type { CandidateAssignment, CandidateExamStatus, ExamTemplate } from '../../types';
 import { copyToClipboard, toFa } from '../../utils/persian';
+import { TEMPLATE_PAGE_SIZE, listExamTemplates } from '../../services/examTemplates';
 
 const STATUS_FILTERS: { id: 'all' | CandidateExamStatus; label: string }[] = [
   { id: 'all', label: 'همه' },
@@ -12,22 +13,27 @@ const STATUS_FILTERS: { id: 'all' | CandidateExamStatus; label: string }[] = [
 ];
 
 export const CandidatesView: React.FC = () => {
-  const {
-    templates,
-    assignments,
-    createAssignment,
-    cancelAssignment,
-    navigate,
-    showToast,
-  } = useApp();
+  const { assignments, createAssignment, cancelAssignment, navigate, showToast } = useApp();
+
+  /**
+   * Templates are read from the API here rather than from context: they are the
+   * reusable question source an invitation copies from, and the Backend is their
+   * only source of truth.
+   */
+  const [templates, setTemplates] = useState<ExamTemplate[]>([]);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
 
   // Create form state
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [selectedTemplateId, setSelectedTemplateId] = useState(templates[0]?.id ?? 'backend');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [expiryHours, setExpiryHours] = useState<number>(48);
+  // Exam duration is an Exam-creation value, not a template value: the Backend
+  // template contract has no duration field. The allowed range is 20 to 25
+  // minutes and the default is 25.
   const [customDuration, setCustomDuration] = useState<number>(25);
   const [latestCreated, setLatestCreated] = useState<CandidateAssignment | null>(null);
 
@@ -36,13 +42,52 @@ export const CandidatesView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [cancelTarget, setCancelTarget] = useState<CandidateAssignment | null>(null);
 
+  const loadTemplates = useCallback(async (signal?: AbortSignal) => {
+    setIsLoadingTemplates(true);
+    setTemplatesError(null);
+    try {
+      // One page covers the selector: the create form only needs a pickable list,
+      // and the Backend caps page_size at 100.
+      const result = await listExamTemplates(
+        { page: 1, page_size: TEMPLATE_PAGE_SIZE },
+        signal,
+      );
+      if (signal?.aborted) return;
+      setTemplates(result.items);
+      setSelectedTemplateId((current) => {
+        if (current !== null && result.items.some((t) => t.id === current)) return current;
+        return result.items[0]?.id ?? null;
+      });
+    } catch (error) {
+      if (signal?.aborted) return;
+      setTemplatesError(
+        error instanceof Error ? error.message : 'دریافت قالب‌های آزمون ناموفق بود.',
+      );
+    } finally {
+      if (!signal?.aborted) setIsLoadingTemplates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(
+      () => void loadTemplates(controller.signal),
+      0,
+    );
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [loadTemplates]);
+
   const selectedTemplate = useMemo(
-    () => templates.find((t) => t.id === selectedTemplateId) ?? templates[0],
+    () => templates.find((t) => t.id === selectedTemplateId) ?? null,
     [templates, selectedTemplateId],
   );
 
-  const handleTemplateChange = (tplId: string) => {
-    setSelectedTemplateId(tplId);
+  const handleTemplateChange = (value: string) => {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed > 0) setSelectedTemplateId(parsed);
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -55,10 +100,21 @@ export const CandidatesView: React.FC = () => {
       showToast('وارد کردن شماره تماس یا ایمیل الزامی است.', 'warning');
       return;
     }
+    if (!selectedTemplate) {
+      showToast('ابتدا یک قالب آزمون انتخاب کنید.', 'warning');
+      return;
+    }
+    if (selectedTemplate.question_count === 0) {
+      showToast('قالب انتخاب‌شده سؤالی ندارد. ابتدا سؤالات را در بخش قالب‌ها اضافه کنید.', 'warning');
+      return;
+    }
     const created = createAssignment({
       candidateName: `${firstName.trim()} ${lastName.trim()}`,
       contact: [phone.trim(), email.trim()].filter(Boolean).join(' / '),
-      templateId: selectedTemplateId,
+      templateId: selectedTemplate.id,
+      templateTitle: selectedTemplate.name,
+      templateSubtitle: selectedTemplate.description ?? '',
+      questionCount: selectedTemplate.question_count,
       expiryHours,
       durationMinutes: customDuration,
     });
@@ -253,16 +309,33 @@ export const CandidatesView: React.FC = () => {
               انتخاب قالب آزمون
             </label>
             <select
-              value={selectedTemplateId}
+              value={selectedTemplateId ?? ''}
               onChange={(e) => handleTemplateChange(e.target.value)}
+              disabled={isLoadingTemplates || templates.length === 0}
               className="hr-candidates__field-control hr-candidates__field-control--medium"
             >
+              {isLoadingTemplates && <option value="">در حال دریافت قالب‌ها...</option>}
+              {!isLoadingTemplates && templates.length === 0 && (
+                <option value="">قالبی موجود نیست</option>
+              )}
               {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id}>
-                  {tpl.title}
+                  {tpl.name} ({toFa(tpl.question_count)} سؤال)
                 </option>
               ))}
             </select>
+            {templatesError && (
+              <p className="hr-management__empty-state" role="alert">
+                <span>{templatesError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTemplates()}
+                  className="hr-management__list-retry"
+                >
+                  تلاش دوباره
+                </button>
+              </p>
+            )}
           </div>
 
           <div>
@@ -306,7 +379,7 @@ export const CandidatesView: React.FC = () => {
               <input
                 type="text"
                 readOnly
-                value={toFa(selectedTemplate?.questionCount ?? 0)}
+                value={toFa(selectedTemplate?.question_count ?? 0)}
                 className="hr-candidates__field-control hr-candidates__field-control--compact hr-candidates__field-control--readonly tabular-nums"
                 title="تعداد سؤالات مستقیماً از قالب انتخابی خوانده می‌شود"
               />
@@ -317,8 +390,8 @@ export const CandidatesView: React.FC = () => {
             <span className="hr-candidates__template-note">
               <span className="material-symbols-outlined hr-candidates__template-note-icon">info</span>
               <span>
-                قالب انتخاب‌شده: <strong className="hr-candidates__template-note-title">{selectedTemplate?.title}</strong> (
-                {toFa(selectedTemplate?.questionCount ?? 0)} سؤال استاندارد)
+                قالب انتخاب‌شده: <strong className="hr-candidates__template-note-title">{selectedTemplate?.name ?? '—'}</strong> (
+                {toFa(selectedTemplate?.question_count ?? 0)} سؤال استاندارد)
               </span>
             </span>
 

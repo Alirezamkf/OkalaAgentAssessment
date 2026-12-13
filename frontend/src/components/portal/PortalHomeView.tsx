@@ -14,7 +14,6 @@ export const PortalHomeView: React.FC = () => {
     navigate,
     logoutStaff,
     assignments,
-    templates,
     attempts,
   } = useApp();
   const [tiltCard, setTiltCard] = useState<"manage" | "exam" | null>(null);
@@ -42,7 +41,6 @@ export const PortalHomeView: React.FC = () => {
     18,
     attempts.filter((a) => a.hrDecision === "نیازمند بررسی").length + 15,
   );
-  const templateCount = templates.length;
 
   const handleCardMouseMove = (
     card: "manage" | "exam",
@@ -378,7 +376,7 @@ export const PortalHomeView: React.FC = () => {
                 قالب‌های استاندارد
               </p>
               <p className="text-[24px] font-extrabold text-text-main tabular-nums">
-                {toFa(templateCount)}
+                {toFa(0)}
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-info-light text-info flex items-center justify-center">
