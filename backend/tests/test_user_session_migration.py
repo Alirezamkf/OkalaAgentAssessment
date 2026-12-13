@@ -63,9 +63,11 @@ def test_migration_chain_has_one_head_after_system_account_revision():
     assert heads == [scripts.get_current_head()]
     assert all(not rev.is_branch_point and not rev.is_merge_point for rev in revisions)
     assert len(revisions) == len(version_files)
-    assert {"20261129_0800", "20261208_0000"} <= {
-        rev.revision for rev in revisions
-    }
+    assert {
+        "20261129_0800",
+        "20261208_0000",
+        "20261210_0000",
+    } <= {rev.revision for rev in revisions}
     revision = scripts.get_revision("20261129_0800")
     assert revision.down_revision == "20261120_0710"
 

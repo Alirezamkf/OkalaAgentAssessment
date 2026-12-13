@@ -24,7 +24,10 @@ def test_migration_chain_skips_removed_technical_account_revision():
     assert heads == [scripts.get_current_head()]
     assert all(not rev.is_branch_point and not rev.is_merge_point for rev in revisions)
     assert len(revisions) == len(version_files)
-    assert "20261208_0000" in {rev.revision for rev in revisions}
+    assert {
+        "20261208_0000",
+        "20261210_0000",
+    } <= {rev.revision for rev in revisions}
     assert not list(
         (BACKEND_ROOT / "alembic" / "versions").glob("*technical_users*")
     )

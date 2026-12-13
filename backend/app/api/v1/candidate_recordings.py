@@ -39,6 +39,12 @@ from app.services.recording_interruption import (
     report_source_recovered,
     report_source_unavailable,
 )
+from app.services.candidate_reentry import (
+    AttemptNotEligibleForSessionError,
+    SessionClaimedError,
+    SessionIdRejectedError,
+    establish_session,
+)
 from app.services.invitation_validation import validate_invitation_token
 from app.services.recording_session import (
     AttemptNotEligibleError,
@@ -156,6 +162,23 @@ def update_candidate_recording_session(
             db.rollback()
             raise _unavailable()
 
+        # Issue #144: every recording-session call passes through the session
+        # ownership guard first. ``session_id`` is the browser-session ownership
+        # key, so the first call on an unowned attempt claims it by storing only
+        # the SHA-256 hash of that id; every later call must present the same id,
+        # and a different browser is refused and recorded. This runs before any
+        # source reaches Recording, so the attempt is never left unowned for a
+        # second browser to take over.
+        #
+        # The same ``session_id`` arrives on the webcam request, the screen
+        # request, and every retry of either, which is exactly why those are
+        # treated as one browser session rather than as competing ones.
+        claim = establish_session(
+            db,
+            attempt.id,
+            request.session_id,
+        )
+
         if request.status is None:
             initialize_source(
                 db,
@@ -255,7 +278,30 @@ def update_candidate_recording_session(
         ) from None
     except HTTPException:
         raise
+    except SessionClaimedError:
+        # Issue #144: another browser owns this attempt. The refusal is the same
+        # uniform one used for every other ineligible case, so the response does
+        # not reveal that a session exists and is held elsewhere. The
+        # ConcurrentSessionBlocked event the service appended is committed first,
+        # because the audit trail of a blocked takeover must survive the refusal;
+        # this follows the same pattern the budget-exhausted recovery path above
+        # already uses.
+        db.commit()
+        raise _unavailable() from None
+    except SessionIdRejectedError:
+        # The request carried no usable ``session_id``. The contract types it as
+        # a UUID, so a real request is refused by the parser before reaching this
+        # handler; this exists so a direct service call fails closed. Nothing was
+        # written, so the attempt is still unowned and still claimable by a
+        # corrected request. The detail is fixed and carries no input, so the
+        # presented value cannot be echoed back through the error body.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A session id is required to establish a recording session",
+        ) from None
     except (
+        AttemptNotEligibleForSessionError,
         AttemptNotEligibleError,
         SourceNotInitializedError,
         InvalidRecordingTransitionError,

@@ -1,6 +1,7 @@
 """Issue #117 candidate recording-session API integration tests."""
 
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -31,13 +32,20 @@ from app.models import (
     RecordingMetadata,
 )
 from app.models.recording_metadata import RecordingStatus
-from app.services import invitation_validation, recording_interruption, recording_session
+from app.services import (
+    candidate_reentry,
+    invitation_validation,
+    recording_interruption,
+    recording_session,
+)
+from app.api.v1 import candidate_recordings
 from app.services.recording_interruption import (
     InterruptionSource,
     report_source_recovered,
     report_source_unavailable,
 )
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token
+from app.services.candidate_reentry import hash_session_id
 
 ENDPOINT = "/api/v1/candidates/recording-session"
 NOW = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
@@ -110,6 +118,9 @@ def client(db, monkeypatch, server_clock):
     app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr(invitation_validation, "_utc_now", lambda: NOW)
     monkeypatch.setattr(recording_session, "_utc_now", lambda: NOW)
+    # Issue #144: the session ownership guard reads the server clock to decide
+    # whether the attempt's deadline has passed, so it must share the test clock.
+    monkeypatch.setattr(candidate_reentry, "_utc_now", lambda: NOW)
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -175,16 +186,67 @@ def seed(
     return {"attempt": attempt, "token": raw_token}
 
 
-def post(client, token, *, source="webcam", session_id=None, **extra):
-    return client.post(
-        ENDPOINT,
-        json={
-            "token": token,
-            "session_id": str(session_id or uuid4()),
-            "source": source,
-            **extra,
-        },
-    )
+def browser_session_id():
+    """A ``session_id`` as the browser generates one.
+
+    Issue #144 makes ``session_id`` the browser-session ownership key, so the
+    test stands in for the browser: each simulated browser generates its own
+    random UUID and resends that same value on every request it makes.
+    """
+
+    return uuid4()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_browser():
+    """Give each test a brand-new simulated browser.
+
+    ``post`` plays one browser: it holds a single ``session_id`` per test and
+    resends it verbatim, which is what the real candidate page does across the
+    webcam request, the screen request, and every retry of either. Resetting per
+    test keeps one test's session out of the next.
+    """
+
+    _BROWSER["session_id"] = browser_session_id()
+    yield
+    _BROWSER["session_id"] = None
+
+
+# The session id the simulated browser generated and is holding for this test.
+_BROWSER = {"session_id": None}
+
+_UNSET = object()
+
+
+def post(
+    client,
+    token,
+    *,
+    source="webcam",
+    session_id=None,
+    as_other_browser=False,
+    **extra,
+):
+    """Post as the owning browser, presenting the session id it holds.
+
+    ``session_id`` defaults to the id the simulated browser is holding, which is
+    how the webcam request, the screen request, and a retry are all recognised as
+    one browser session. ``as_other_browser`` presents a different, independently
+    generated id instead, which is how a second browser is simulated.
+    """
+
+    held = _BROWSER["session_id"]
+    if session_id is None:
+        session_id = browser_session_id() if as_other_browser else held
+
+    payload = {
+        "token": token,
+        "session_id": str(session_id),
+        "source": source,
+        **extra,
+    }
+
+    return client.post(ENDPOINT, json=payload)
 
 
 def initialize_recording_sources(client, token, session_id):
@@ -565,24 +627,41 @@ def test_client_timestamps_attempt_status_and_deadline_are_rejected(client, db):
     assert attempt_events(db) == []
 
 
-def test_logical_session_id_does_not_select_attempt_and_invalid_values_are_rejected(
+def test_session_id_does_not_select_the_attempt_and_invalid_values_are_rejected(
     client, db
 ):
-    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
-    initialized_session_id = uuid4()
-    initialize_recording_sources(client, seeded["token"], initialized_session_id)
+    """``session_id`` decides ownership, not which attempt is addressed.
 
-    correlation_id = uuid4()
+    The attempt is still resolved from the invitation token, so a session id
+    that matches no row is not a lookup key. What changed with Issue #144 is
+    that a session id which does not match the persisted owner is refused
+    rather than accepted as inert correlation data.
+    """
+
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    owner_session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], owner_session_id)
+
     interrupted = post(
         client,
         seeded["token"],
         source="webcam",
-        session_id=correlation_id,
+        session_id=owner_session_id,
         status="Interrupted",
     )
     assert interrupted.status_code == 200
-    assert interrupted.json()["session_id"] == str(correlation_id)
+    assert interrupted.json()["session_id"] == str(owner_session_id)
     assert {row.source: row.status for row in rows(db)}["webcam"] is RecordingStatus.INTERRUPTED
+
+    # A different session id is a different browser, and is refused.
+    other_browser = post(
+        client,
+        seeded["token"],
+        source="webcam",
+        session_id=uuid4(),
+        status="Interrupted",
+    )
+    assert other_browser.status_code == 409
 
     malformed_session = client.post(
         ENDPOINT,
@@ -597,7 +676,7 @@ def test_logical_session_id_does_not_select_attempt_and_invalid_values_are_rejec
         ENDPOINT,
         json={
             "token": seeded["token"],
-            "session_id": str(correlation_id),
+            "session_id": str(owner_session_id),
             "source": "internet",
             "status": "Interrupted",
         },
@@ -819,3 +898,130 @@ def test_recording_transitions_never_change_attempt_lifecycle_fields(client, db)
     post(client, seeded["token"], status="Failed")
     after = current_attempt(db)
     assert (after.status, after.started_at, after.deadline_at, after.current_question_position) == before_values
+
+
+# ---------------------------------------------------------------------------
+# Issue #144: the initial session handoff and single-browser ownership
+# ---------------------------------------------------------------------------
+
+
+def test_the_first_call_persists_only_the_hash_of_the_browser_session_id(client, db):
+    seeded = seed(db)
+    session_id = _BROWSER["session_id"]
+
+    response = post(client, seeded["token"])
+
+    assert response.status_code == 200
+
+    attempt = current_attempt(db)
+    assert attempt.active_session_id_hash is not None
+    assert attempt.active_session_id_hash == hash_session_id(session_id)
+    assert len(attempt.active_session_id_hash) == 64
+    # The raw session id is never stored, and the hash is never returned.
+    # The response echoes the caller's own session_id, which it already knows;
+    # what must never appear is the persisted hash.
+    assert str(session_id) not in attempt.active_session_id_hash
+    assert attempt.active_session_id_hash not in response.text
+
+
+def test_the_owner_hash_is_never_handed_back(client, db):
+    seeded = seed(db)
+    first = post(client, seeded["token"])
+    second = post(client, seeded["token"], source="screen")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    for response in (first, second):
+        assert "active_session_id_hash" not in response.text
+        assert "session_capability" not in response.text
+
+
+def test_both_sources_share_the_one_session_id(client, db):
+    seeded = seed(db)
+    session_id = uuid4()
+
+    initialize_recording_sources(client, seeded["token"], session_id)
+
+    attempt = current_attempt(db)
+    assert attempt.active_session_id_hash == hash_session_id(session_id)
+    rows_by_source = {row.source: row for row in rows(db)}
+    assert set(rows_by_source) == {"webcam", "screen"}
+
+
+def test_a_second_browser_cannot_take_over_the_session(client, db):
+    seeded = seed(db)
+    first = post(client, seeded["token"])
+    original_digest = current_attempt(db).active_session_id_hash
+
+    intruder = post(client, seeded["token"], as_other_browser=True)
+
+    assert first.status_code == 200
+    assert intruder.status_code == 409
+    assert current_attempt(db).active_session_id_hash == original_digest
+
+
+def test_a_second_browser_cannot_take_over_with_its_own_session_id(client, db):
+    """A second browser's own session id is refused while another one owns.
+
+    The persisted hash is the only authority: a different ``session_id`` cannot
+    match it, and no client-chosen value can be substituted for it.
+    """
+
+    seeded = seed(db)
+    post(client, seeded["token"])
+    original_digest = current_attempt(db).active_session_id_hash
+
+    response = post(
+        client,
+        seeded["token"],
+        as_other_browser=True,
+    )
+
+    assert response.status_code == 409
+    assert current_attempt(db).active_session_id_hash == original_digest
+    # The refusal carries no ownership material.
+    assert "session_capability" not in response.text
+    assert original_digest not in response.text
+
+
+def test_a_blocked_takeover_is_recorded_as_a_concurrent_session_event(client, db):
+    seeded = seed(db)
+    post(client, seeded["token"])
+
+    post(client, seeded["token"], as_other_browser=True)
+
+    types = [event.event_type for event in attempt_events(db)]
+    assert AttemptEventType.CONCURRENT_SESSION_BLOCKED in types
+
+
+def test_the_owning_browser_may_repeat_its_request_idempotently(client, db):
+    seeded = seed(db)
+    session_id = uuid4()
+    first = post(client, seeded["token"], session_id=session_id)
+    digest_after_first = current_attempt(db).active_session_id_hash
+
+    again = post(client, seeded["token"], session_id=session_id, source="webcam")
+
+    assert first.status_code == 200
+    assert again.status_code == 200
+    assert current_attempt(db).active_session_id_hash == digest_after_first
+
+
+def test_the_response_never_exposes_the_persisted_digest(client, db):
+    seeded = seed(db)
+
+    response = post(client, seeded["token"])
+
+    digest = current_attempt(db).active_session_id_hash
+    assert digest not in response.text
+    assert "active_session_id_hash" not in response.text
+
+
+def test_the_raw_session_id_is_not_logged(client, db, caplog):
+    seeded = seed(db)
+    caplog.set_level(logging.DEBUG)
+    session_id = _BROWSER["session_id"]
+
+    post(client, seeded["token"])
+
+    assert str(session_id) not in caplog.text

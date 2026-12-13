@@ -150,6 +150,7 @@ SCHEMA_DDL = (
     "current_question_position INTEGER, official_score NUMERIC(10,2), "
     "max_score NUMERIC(10,2), hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
     "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
+    "active_session_id_hash VARCHAR(64), "
     "FOREIGN KEY(exam_invitation_id, candidate_id, exam_id) "
     "REFERENCES exam_invitations(id, candidate_id, exam_id), "
     "FOREIGN KEY(exam_id) REFERENCES exams(id), "
