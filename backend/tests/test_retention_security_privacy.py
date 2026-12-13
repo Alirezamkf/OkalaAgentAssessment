@@ -959,6 +959,36 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # keeps a question owned by another template out of reach, and it exposes
         # no candidate data. FR-01's exam edit lock does not apply to templates.
         "/api/v1/exam-templates/{exam_template_id}/questions/{question_id}",
+        # Exam template management: the reusable template record itself. Listing
+        # and creation share the collection path; read, update, and delete share
+        # the item path. All five routes are HR-only and operate on
+        # ExamTemplate/ExamTemplateQuestion/ExamTemplateQuestionOption rows only.
+        # They expose template name, description, timestamps, and a counted
+        # question_count: no candidate identity, invitation token, attempt,
+        # answer, score, or recording data. Deletion is physical and refused while
+        # an Exam references the template, so it removes no candidate evidence and
+        # no snapshot row; a Candidate Snapshot is invitation-owned and has no
+        # foreign key back to a template (Issue #338).
+        "/api/v1/exam-templates",
+        "/api/v1/exam-templates/{template_id}",
+        # Issue #196 follow-up: question-image upload and authorized retrieval.
+        # Upload is authenticated HR authoring only and writes no database row:
+        # it stores bytes under a service-generated opaque identifier and returns
+        # that reference plus its retrieval path. Retrieval returns image bytes
+        # to an authenticated HR identity and reads no assessment data. Neither
+        # route exposes a storage path, an internal filename, a candidate,
+        # attempt, question, answer, or score, and neither is reachable without a
+        # valid HR session. The candidate route is listed separately below.
+        "/api/v1/question-images",
+        "/api/v1/question-images/{image_reference}",
+        # Issue #196 follow-up: candidate question-image retrieval. It accepts
+        # the invitation token only and returns the bytes of an image attached to
+        # a snapshot question in that candidate's own attempt order. It exposes
+        # no question text, option text, answer key, correctness flag, score, or
+        # any invitation, candidate, exam, attempt, or question identifier, and
+        # it reports every refusal identically so it cannot confirm another
+        # candidate's content.
+        "/api/v1/candidates/question-images/{image_reference}",
         # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
