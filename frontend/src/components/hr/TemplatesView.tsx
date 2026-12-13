@@ -63,7 +63,7 @@ const questionImageLoader = (reference: string, signal: AbortSignal) =>
  * the template being deleted.
  */
 export const TemplatesView: React.FC = () => {
-  const { showToast, isTemplateInUse } = useApp();
+  const { showToast } = useApp();
 
   // ---- Template list -------------------------------------------------------
   const [templates, setTemplates] = useState<ExamTemplate[]>([]);
@@ -169,9 +169,8 @@ export const TemplatesView: React.FC = () => {
       total,
       pageQuestions: templates.reduce((sum, template) => sum + template.question_count, 0),
       onPage: templates.length,
-      inUse: templates.filter((template) => isTemplateInUse(template.id)).length,
     }),
-    [templates, total, isTemplateInUse],
+    [templates, total],
   );
 
   const totalPages = Math.max(1, Math.ceil(total / TEMPLATE_PAGE_SIZE));
@@ -625,17 +624,6 @@ export const TemplatesView: React.FC = () => {
           </div>
         </div>
 
-        <div className="hr-templates__stat-card">
-          <div>
-            <p className="hr-templates__stat-label">دارای آزمون در جریان</p>
-            <p className="hr-templates__stat-value hr-templates__stat-value--locked">
-              {toFa(stats.inUse)} قالب
-            </p>
-          </div>
-          <div className="hr-templates__stat-icon-box hr-templates__stat-icon-box--locked">
-            <span className="material-symbols-outlined hr-templates__stat-icon">groups</span>
-          </div>
-        </div>
       </div>
 
       {/* Templates Table Card */}
@@ -676,7 +664,6 @@ export const TemplatesView: React.FC = () => {
             </thead>
             <tbody className="hr-templates__table-body">
               {filteredTemplates.map((template) => {
-                const inUse = isTemplateInUse(template.id);
                 return (
                   <tr key={template.id} className="hr-templates__table-row">
                     <td className="hr-templates__table-cell hr-templates__table-cell--title">
@@ -702,17 +689,10 @@ export const TemplatesView: React.FC = () => {
                       {toFa(template.question_count)} سؤال
                     </td>
                     <td className="hr-templates__table-cell hr-templates__table-cell--center">
-                      {inUse ? (
-                        <span className="hr-templates__status hr-templates__status--editable">
-                          <span className="hr-templates__status-dot" />
-                          دارای آزمون در جریان
-                        </span>
-                      ) : (
-                        <span className="hr-templates__status hr-templates__status--editable">
-                          <span className="hr-templates__status-dot" />
-                          آماده استفاده
-                        </span>
-                      )}
+                      <span className="hr-templates__status hr-templates__status--editable">
+                        <span className="hr-templates__status-dot" />
+                        آماده استفاده
+                      </span>
                     </td>
                     <td className="hr-templates__table-cell hr-templates__table-cell--actions">
                       <div className="hr-templates__row-actions">

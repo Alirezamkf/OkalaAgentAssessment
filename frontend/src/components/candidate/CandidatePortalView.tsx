@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
@@ -6,7 +6,11 @@ import type { ExamAttempt } from '../../types';
 import { formatTimeCountdownFa, toFa } from '../../utils/persian';
 import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
 import { fetchCandidateQuestionImage } from '../../services/candidateQuestionImages';
-import { validateCandidateInvitation } from '../../services/candidate';
+import {
+  USABLE_INVITATION_OUTCOME,
+  describeUnusableOutcome,
+  validateCandidateInvitation,
+} from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import '@/styles/candidate/portal.css';
 
@@ -62,34 +66,17 @@ async function fetchCurrentQuestion(
 }
 
 export const CandidatePortalView: React.FC = () => {
-  const { assignments, activeCandidateToken, submitCandidateAttempt, navigate, showToast } =
-    useApp();
+  const { activeCandidateToken, submitCandidateAttempt, navigate, showToast } = useApp();
 
   // The invitation token is the only credential a candidate has, and it arrives
-  // in the invitation link. The seed assignments below are demo scaffolding: they
-  // are consulted only when the URL carries no token at all, so a real invitation
-  // link always talks to the Backend.
+  // in the invitation link. There is no local fallback: without a token there is
+  // no invitation, and no seed assignment stands in for one.
   const invitationToken = activeCandidateToken?.trim() ?? '';
-
-  const activeAssignment = useMemo(
-    () =>
-      assignments.find((a) => a.inviteToken === activeCandidateToken) ??
-      assignments.find((a) => a.status === 'pending') ??
-      assignments[0],
-    [assignments, activeCandidateToken],
-  );
 
   const [step, setStep] = useState<CandidateStep>('login');
   const [loginMode, setLoginMode] = useState<CandidateLoginPreview>('both');
   const [phone, setPhone] = useState('09123456789');
-  const [email, setEmail] = useState(activeAssignment?.contact ?? 'amir.rezaei@example.com');
-  const [previousAssignment, setPreviousAssignment] = useState(activeAssignment);
-  if (activeAssignment !== previousAssignment) {
-    setPreviousAssignment(activeAssignment);
-    if (activeAssignment?.contact && activeAssignment.contact.includes('@')) {
-      setEmail(activeAssignment.contact);
-    }
-  }
+  const [email, setEmail] = useState('amir.rezaei@example.com');
   const [lockSeconds, setLockSeconds] = useState(54);
   const [consentAgreed, setConsentAgreed] = useState(true);
 
@@ -98,10 +85,14 @@ export const CandidatePortalView: React.FC = () => {
   const [invitation, setInvitation] = useState<InvitationValidation | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
 
-  const examTitle =
-    invitation?.exam_name ?? activeAssignment?.templateTitle ?? 'قالب آزمون اختصاصی';
-  const examDurationMinutes =
-    invitation?.exam_duration_minutes ?? activeAssignment?.durationMinutes ?? 25;
+  const examTitle = invitation?.exam_name ?? 'قالب آزمون اختصاصی';
+  const examDurationMinutes = invitation?.exam_duration_minutes ?? 25;
+
+  // Without a token there is no invitation to validate, so the portal says so
+  // rather than rendering a login form for a link that cannot work.
+  const invitationProblem = invitationToken
+    ? invitationError
+    : 'توکن دعوت‌نامه در دسترس نیست.';
 
   // Equipment Check State
   const [camReady, setCamReady] = useState(true);
@@ -137,14 +128,25 @@ export const CandidatePortalView: React.FC = () => {
   // What the Backend says about this invitation: exam name and duration come
   // from the exam, not from any template, and never from seed data.
   useEffect(() => {
-    if (!invitationToken) return;
+    if (!invitationToken) {
+      // No token means no invitation. The message is derived at render time
+      // instead of being pushed into state from the effect body.
+      return;
+    }
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       validateCandidateInvitation(invitationToken, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
           setInvitation(result);
-          setInvitationError(null);
+          // A 200 does not mean the invitation is usable: the Backend reports
+          // "Invalid Token", "Expired", "Cancelled" and the rest with the same
+          // status. Only "Eligible" may proceed.
+          setInvitationError(
+            result.outcome === USABLE_INVITATION_OUTCOME
+              ? null
+              : describeUnusableOutcome(result.outcome),
+          );
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -256,8 +258,8 @@ export const CandidatePortalView: React.FC = () => {
     }
     // A real invitation link is authorized by the Backend before the candidate
     // is taken any further. An unusable token is reported, never stepped past.
-    if (invitationToken && invitationError) {
-      showToast(invitationError, 'error');
+    if (invitationToken && invitationProblem) {
+      showToast(invitationProblem, 'error');
       return;
     }
     setStep('consent');
@@ -271,9 +273,9 @@ export const CandidatePortalView: React.FC = () => {
     const elapsedMin = Math.max(1, Math.round((totalDur * 60 - examSecondsLeft) / 60));
 
     const attempt = submitCandidateAttempt({
-      assignmentToken: activeAssignment?.inviteToken,
-      candidateName: activeAssignment?.candidateName ?? 'داوطلب مهمان',
-      templateId: activeAssignment?.templateId ?? 0,
+      assignmentToken: invitationToken || undefined,
+      candidateName: invitation?.exam_name ?? 'داوطلب مهمان',
+      templateId: 0,
       durationMinutes: elapsedMin,
       tabExitCount,
       copyCount,
@@ -446,9 +448,19 @@ export const CandidatePortalView: React.FC = () => {
               ) : (
                 <>
                   <div className="text-center mb-6">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-light text-primary text-[11.5px] font-bold mb-3">
-                      <span className="material-symbols-outlined text-[15px]">verified_user</span>
-                      دعوت‌نامه معتبر: {activeAssignment?.candidateName ?? 'داوطلب گرامی'}
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold mb-3 ${
+                        invitationProblem
+                          ? 'candidate-state-error border border-error/25 text-error'
+                          : 'bg-primary-light text-primary'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        {invitationProblem ? 'error' : 'verified_user'}
+                      </span>
+                      {invitationProblem
+                        ? 'دعوت‌نامه معتبر نیست'
+                        : `دعوت‌نامه معتبر: ${invitation?.exam_name ?? 'داوطلب گرامی'}`}
                     </span>
                     <h1 className="text-[22px] font-extrabold text-text-main mb-1">
                       ورود به آزمون تخصصی اکالا
@@ -459,6 +471,15 @@ export const CandidatePortalView: React.FC = () => {
                       دقیقه
                     </p>
                   </div>
+
+                  {invitationProblem && (
+                    <div
+                      className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium"
+                      role="alert"
+                    >
+                      {invitationProblem} برای دریافت دعوت‌نامه معتبر با منابع انسانی تماس بگیرید.
+                    </div>
+                  )}
 
                   {loginMode === 'lockout' && lockSeconds > 0 && (
                     <div className="candidate-state-warning mb-5 border border-warning/30 rounded-xl p-3.5 text-[12.5px] flex items-center justify-between">
@@ -696,7 +717,6 @@ export const CandidatePortalView: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border-hairline">
                 <span className="text-[13px] font-bold text-primary">
                   سؤال {toFa(currentQIdx + 1)}
-                  {activeAssignment ? ` از ${toFa(activeAssignment.questionCount)}` : ''}
                 </span>
                 <div className="flex items-center gap-2 text-[12px] text-text-muted">
                   <span className="inline-flex items-center gap-1 text-success font-bold">

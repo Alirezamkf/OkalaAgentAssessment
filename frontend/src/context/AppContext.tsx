@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_ATTEMPTS,
-  INITIAL_CANDIDATE_ASSIGNMENTS,
   INITIAL_DIAGNOSTIC_EVENTS,
   INITIAL_EXAM_REPORTS,
   INITIAL_HR_ACCOUNTS,
@@ -10,7 +9,6 @@ import {
   INITIAL_TECHNICAL_LOGS,
 } from '../data/seedData';
 import type {
-  CandidateAssignment,
   DiagnosticEventItem,
   ExamAttempt,
   ExamReportSummary,
@@ -44,7 +42,6 @@ interface PersistedState {
   techOpsTab: TechOpsTab;
   activeCandidateToken: string;
   hrAccounts: HrAccount[];
-  assignments: CandidateAssignment[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
   healthPreset: HealthPreset;
@@ -64,9 +61,8 @@ function buildInitialState(): PersistedState {
     hrExamSection: 'candidates',
     selectedExamReportId: 'rep-ops',
     techOpsTab: 'overview',
-    activeCandidateToken: INITIAL_CANDIDATE_ASSIGNMENTS[0].inviteToken,
+    activeCandidateToken: '',
     hrAccounts: INITIAL_HR_ACCOUNTS,
-    assignments: INITIAL_CANDIDATE_ASSIGNMENTS,
     examReports: INITIAL_EXAM_REPORTS,
     attempts: INITIAL_ATTEMPTS,
     healthPreset: 'agent-lag',
@@ -89,7 +85,6 @@ function loadState(): PersistedState {
       ...defaults,
       ...parsed,
       hrAccounts: parsed.hrAccounts?.length ? parsed.hrAccounts : defaults.hrAccounts,
-      assignments: parsed.assignments?.length ? parsed.assignments : defaults.assignments,
       examReports: parsed.examReports?.length ? parsed.examReports : defaults.examReports,
       attempts: parsed.attempts?.length ? parsed.attempts : defaults.attempts,
       operationalErrors: parsed.operationalErrors?.length ? parsed.operationalErrors : defaults.operationalErrors,
@@ -171,7 +166,6 @@ interface AppContextValue {
   activeCandidateToken: string;
   currentUser: StaffUser | null;
   hrAccounts: HrAccount[];
-  assignments: CandidateAssignment[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
   healthPreset: HealthPreset;
@@ -187,18 +181,6 @@ interface AppContextValue {
   logoutStaff: () => void;
   toggleHrAdmin: (accountId: string) => void;
   createHrAccount: (payload: { firstName: string; lastName: string; username: string; roleTitle?: string }) => HrAccount;
-  isTemplateInUse: (templateId: number) => boolean;
-  createAssignment: (payload: {
-    candidateName: string;
-    contact: string;
-    templateId: number;
-    templateTitle: string;
-    templateSubtitle: string;
-    questionCount: number;
-    expiryHours: number;
-    durationMinutes: number;
-  }) => CandidateAssignment;
-  cancelAssignment: (assignmentId: string) => void;
   updateAttemptDecision: (attemptId: string, decision: HrDecision, hrNote?: string) => void;
   submitCandidateAttempt: (payload: {
     assignmentToken?: string;
@@ -399,84 +381,6 @@ export const AppProvider: React.FC<{
     [showToast],
   );
 
-  /**
-   * Whether a template is currently in use by a running candidate attempt.
-   *
-   * This is a presentational hint only. It is derived from the local assignment
-   * list and never blocks a Backend write: per Issue #338 a template is a
-   * reusable question source, editing it cannot alter an existing Candidate
-   * Snapshot, and an in-flight attempt does not lock the template. The Backend
-   * enforces the only real restriction, a `409` when an Exam still references
-   * the template being deleted.
-   */
-  const isTemplateInUse = useCallback(
-    (templateId: number) =>
-      state.assignments.some(
-        (a) => a.templateId === templateId && a.status === 'in_progress',
-      ),
-    [state.assignments],
-  );
-
-  const createAssignment = useCallback(
-    (payload: {
-      candidateName: string;
-      contact: string;
-      templateId: number;
-      templateTitle: string;
-      templateSubtitle: string;
-      questionCount: number;
-      expiryHours: number;
-      durationMinutes: number;
-    }) => {
-      const parts = payload.candidateName.trim().split(/\s+/);
-      const initials =
-        parts.length >= 2
-          ? `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`
-          : (payload.candidateName.trim().slice(0, 2) || 'دا');
-      const token = `${Math.random().toString(36).slice(2, 6)}-${Math.floor(1000 + Math.random() * 8999)}`;
-      const expiryLabel =
-        payload.expiryHours === 168 ? '۷ روز مانده' : `${toFa(payload.expiryHours)} ساعت مانده`;
-      const created: CandidateAssignment = {
-        id: `cand-${Date.now()}`,
-        candidateName: payload.candidateName.trim(),
-        contact: payload.contact.trim() || 'candidate@okala.ir',
-        initials,
-        templateId: payload.templateId,
-        templateTitle: payload.templateTitle,
-        templateSubtitle: payload.templateSubtitle,
-        expiryHours: payload.expiryHours,
-        expiryLabel,
-        durationMinutes: payload.durationMinutes,
-        questionCount: payload.questionCount,
-        status: 'pending',
-        inviteToken: token,
-        inviteUrl: `https://okala.ir/exam/inv/${token}`,
-      };
-      setState((prev) => ({
-        ...prev,
-        assignments: [created, ...prev.assignments],
-      }));
-      showToast(`لینک آزمون برای ${created.candidateName} ایجاد شد.`, 'success');
-      return created;
-    },
-    [showToast],
-  );
-
-  const cancelAssignment = useCallback(
-    (assignmentId: string) => {
-      setState((prev) => ({
-        ...prev,
-        assignments: prev.assignments.map((a) =>
-          a.id === assignmentId
-            ? { ...a, status: 'canceled', expiryHours: 0, expiryLabel: 'لغوشده' }
-            : a,
-        ),
-      }));
-      showToast('آزمون داوطلب با موفقیت لغو شد.', 'info');
-    },
-    [showToast],
-  );
-
   const updateAttemptDecision = useCallback(
     (attemptId: string, decision: HrDecision, hrNote?: string) => {
       setState((prev) => ({
@@ -565,13 +469,6 @@ export const AppProvider: React.FC<{
       setState((prev) => ({
         ...prev,
         attempts: [newAttempt, ...prev.attempts],
-        assignments: payload.assignmentToken
-          ? prev.assignments.map((a) =>
-              a.inviteToken === payload.assignmentToken
-                ? { ...a, status: 'completed', expiryHours: 0, expiryLabel: 'تکمیل‌شده' }
-                : a,
-            )
-          : prev.assignments,
         examReports: prev.examReports.map((r) =>
           r.id === reportMatch.id
             ? {
@@ -643,7 +540,6 @@ export const AppProvider: React.FC<{
     activeCandidateToken: state.activeCandidateToken,
     currentUser,
     hrAccounts: state.hrAccounts,
-    assignments: state.assignments,
     examReports: state.examReports,
     attempts: state.attempts,
     healthPreset: state.healthPreset,
@@ -659,9 +555,6 @@ export const AppProvider: React.FC<{
     logoutStaff,
     toggleHrAdmin,
     createHrAccount,
-    isTemplateInUse,
-    createAssignment,
-    cancelAssignment,
     updateAttemptDecision,
     submitCandidateAttempt,
     setHealthPreset,

@@ -19,16 +19,40 @@ export class CandidateApiError extends Error {
   }
 }
 
-/** Outcomes the Backend may report for an invitation token. */
+/**
+ * Outcomes the Backend may report for an invitation token.
+ *
+ * Mirrors `InvitationValidationOutcome` in
+ * `backend/app/schemas/invitation_validation.py`. The Backend answers 200 for
+ * every one of these, including an invalid token, so the outcome — not the HTTP
+ * status — is what decides whether the invitation is usable.
+ */
 export type InvitationOutcome =
+  | "Invalid Token"
+  | "Not Yet Active"
+  | "Expired"
+  | "Cancelled"
   | "Eligible"
   | "In Progress"
-  | "Submitted"
-  | "Timed Out"
-  | "Interrupted"
-  | "Cancelled"
-  | "Expired"
-  | "Invalid";
+  | "Terminal Attempt";
+
+/** Only `Eligible` means the candidate may start the assessment. */
+export const USABLE_INVITATION_OUTCOME: InvitationOutcome = "Eligible";
+
+const OUTCOME_MESSAGES: Record<Exclude<InvitationOutcome, "Eligible">, string> = {
+  "Invalid Token": "دعوت‌نامه معتبر نیست.",
+  "Not Yet Active": "زمان شروع این آزمون هنوز فرا نرسیده است.",
+  Expired: "مهلت این دعوت‌نامه به پایان رسیده است.",
+  Cancelled: "این دعوت‌نامه لغو شده است.",
+  "In Progress": "این آزمون در حال انجام است و ورود مجدد امکان‌پذیر نیست.",
+  "Terminal Attempt": "این آزمون قبلاً به پایان رسیده و ورود مجدد امکان‌پذیر نیست.",
+};
+
+/** A candidate-facing message for an outcome that does not permit entry. */
+export function describeUnusableOutcome(outcome: InvitationOutcome): string {
+  if (outcome === "Eligible") return "";
+  return OUTCOME_MESSAGES[outcome] ?? "دعوت‌نامه معتبر نیست.";
+}
 
 /**
  * What the Backend will tell a candidate about their own invitation.

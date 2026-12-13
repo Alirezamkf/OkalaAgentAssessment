@@ -4,6 +4,7 @@ import "@/styles/auth/staff-login.css";
 import "@/styles/components/common.css";
 import "@/styles/hr/assessment.css";
 import "@/styles/hr/candidates.css";
+import "@/styles/hr/candidates-backend.css";
 import "@/styles/hr/results.css";
 import "@/styles/index.css";
 import AssessmentProviders from "./AssessmentProviders";
