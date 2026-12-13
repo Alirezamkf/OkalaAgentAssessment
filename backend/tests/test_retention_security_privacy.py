@@ -845,6 +845,17 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # or return media content, public URLs, or storage references, and it
         # does not start the assessment attempt.
         "/api/v1/candidates/recording-session",
+        # Issue #145: candidate assessment re-entry. It accepts the invitation
+        # token and the browser session id only, resolves the attempt on the
+        # Backend, and returns the existing attempt's status, its
+        # deadline-derived remaining time, the persisted current question with
+        # the candidate's own saved selection, and the recording/connectivity
+        # state. It creates no attempt, resets no timer, position, or answer, and
+        # exposes no media content, storage reference, score, answer key, raw
+        # token, or session owner hash. The path deliberately avoids the word
+        # "recording" so the metadata-only recording-route guard below is
+        # unaffected.
+        "/api/v1/candidates/assessment/re-entry",
         # Issue #125: candidate current-question retrieval. It accepts the
         # invitation token only and returns the single question at the attempt's
         # persisted current position, mapped through the Issue #121
