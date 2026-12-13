@@ -21,7 +21,7 @@ from app.api.dependencies.profile_images import get_profile_image_service
 from app.main import app
 from app.models.user_session import UserSession
 from app.domain.hr_roles import HRRole
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.user_session import issue_session
 from app.storage.filesystem_question_image_storage import (
     FileSystemQuestionImageStorage,
@@ -78,8 +78,8 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str, role: HRRole) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Test",
@@ -93,8 +93,8 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     return user
 
 
-def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Technical User",
@@ -109,7 +109,7 @@ def make_technical(db: Session, username: str = "tech.user", password: str = PAS
 
 
 def auth_header(db: Session, username: str) -> dict[str, str]:
-    user = db.scalar(select(HRUser).where(HRUser.username == username))
+    user = db.scalar(select(User).where(User.username == username))
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
@@ -132,7 +132,7 @@ def create_payload(username: str = "new.hr", role: str = "HR") -> dict:
 def roles(db: Session) -> dict[str, str]:
     return {
         user.username: user.role
-        for user in db.scalars(select(HRUser))
+        for user in db.scalars(select(User))
     }
 
 
@@ -159,7 +159,7 @@ def test_hr_cannot_create_hr_account(client, db) -> None:
         CREATE_PATH, json=create_payload(), headers=auth_header(db, "plain.hr")
     )
     assert response.status_code == 403
-    assert db.scalar(select(HRUser).where(HRUser.username == "new.hr")) is None
+    assert db.scalar(select(User).where(User.username == "new.hr")) is None
 
 
 @pytest.mark.parametrize("actor_role", [HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT])
@@ -185,7 +185,7 @@ def test_hr_admin_can_create_hr_but_not_hr_admin(client, db) -> None:
     )
     assert ok.status_code == 201
     assert denied.status_code == 403
-    assert db.scalar(select(HRUser).where(HRUser.username == "new.admin")) is None
+    assert db.scalar(select(User).where(User.username == "new.admin")) is None
 
 
 def test_hr_management_can_create_hr_admin(client, db) -> None:
@@ -207,7 +207,7 @@ def test_no_application_operation_can_create_hrmanagement(client, db) -> None:
         headers=auth_header(db, "actor"),
     )
     assert response.status_code == 422
-    assert db.scalar(select(HRUser).where(HRUser.username == "new.manager")) is None
+    assert db.scalar(select(User).where(User.username == "new.manager")) is None
 
 
 def test_created_account_hashes_password_and_has_no_plaintext(client, db, caplog) -> None:
@@ -217,7 +217,7 @@ def test_created_account_hashes_password_and_has_no_plaintext(client, db, caplog
             CREATE_PATH, json=create_payload(), headers=auth_header(db, "actor")
         )
     assert response.status_code == 201
-    created = db.scalar(select(HRUser).where(HRUser.username == "new.hr"))
+    created = db.scalar(select(User).where(User.username == "new.hr"))
     assert created.password_hash.startswith("$argon2id$")
     assert created.password_hash != PASSWORD
     assert verify_password(PASSWORD, created.password_hash)
@@ -234,7 +234,7 @@ def test_duplicate_hr_username_is_rejected(client, db) -> None:
         headers=auth_header(db, "actor"),
     )
     assert response.status_code == 409
-    assert len(list(db.scalars(select(HRUser)))) == 2
+    assert len(list(db.scalars(select(User)))) == 2
 
 
 def test_technical_username_blocks_hr_creation(client, db) -> None:
@@ -246,7 +246,7 @@ def test_technical_username_blocks_hr_creation(client, db) -> None:
         headers=auth_header(db, "actor"),
     )
     assert response.status_code == 409
-    technical_user = db.scalar(select(HRUser).where(HRUser.username == "tech.only"))
+    technical_user = db.scalar(select(User).where(User.username == "tech.only"))
     assert technical_user.role == "TechnicalSupport"
 
 
@@ -332,7 +332,7 @@ def test_nonexistent_target_is_404(client, db) -> None:
 
 def test_technical_session_cannot_access_hr_management(client, db) -> None:
     make_technical(db, "tech.only")
-    user = db.scalar(select(HRUser).where(HRUser.username == "tech.only"))
+    user = db.scalar(select(User).where(User.username == "tech.only"))
     issued = issue_session(db, user.id)
     db.commit()
     headers = {"Authorization": f"Bearer {issued.raw_token}"}
@@ -350,7 +350,7 @@ def test_expired_and_revoked_sessions_are_rejected(client, db) -> None:
     from datetime import datetime, timedelta, timezone
 
     make_hr(db, "actor", HRRole.HR_MANAGEMENT)
-    user = db.scalar(select(HRUser).where(HRUser.username == "actor"))
+    user = db.scalar(select(User).where(User.username == "actor"))
     expired = issue_session(db, user.id, lifetime_seconds=1)
     expired.session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     revoked = issue_session(db, user.id)
@@ -396,7 +396,7 @@ def test_management_roles_can_create_technical_support_accounts(
     )
     assert response.status_code == 201
     assert response.json()["role"] == "TechnicalSupport"
-    created = db.scalar(select(HRUser).where(HRUser.username == "new.tech"))
+    created = db.scalar(select(User).where(User.username == "new.tech"))
     assert created.role == "TechnicalSupport"
     assert created.first_name == "New"
     assert created.last_name == "Technical"
@@ -413,7 +413,7 @@ def test_hr_cannot_list_or_create_technical_support_accounts(client, db) -> None
         headers=headers,
     )
     assert response.status_code == 403
-    assert db.scalar(select(HRUser).where(HRUser.username == "new.tech")) is None
+    assert db.scalar(select(User).where(User.username == "new.tech")) is None
 
 
 def test_technical_creation_rejects_role_override_and_duplicate_username(
@@ -497,7 +497,7 @@ def test_profile_image_upload_attach_and_authorized_retrieval(
     )
     assert created.status_code == 201
     assert db.scalar(
-        select(HRUser.profile_image_reference).where(HRUser.username == "image.hr")
+        select(User.profile_image_reference).where(User.username == "image.hr")
     ) == reference
 
     listing = client.get("/api/v1/hr/accounts", headers=manager_headers)
@@ -538,7 +538,7 @@ def test_invalid_profile_image_reference_is_rejected(client, db, tmp_path) -> No
     )
     assert response.status_code == 422
     assert db.scalar(
-        select(HRUser).where(HRUser.username == "invalid.image")
+        select(User).where(User.username == "invalid.image")
     ) is None
 
 

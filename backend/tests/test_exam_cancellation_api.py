@@ -61,7 +61,7 @@ from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # no
 from app.models.candidate import Candidate  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation  # noqa: E402
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
 from app.services.exam_cancellation import (  # noqa: E402
     ExamCancellationRecordingFinalizationError,
@@ -206,8 +206,8 @@ def client(db):
 # ---------------------------------------------------------------------------
 
 
-def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str, role: HRRole) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Sara",
@@ -221,8 +221,8 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     return user
 
 
-def make_technical(db: Session, username: str = "tech.user") -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user") -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Technical User",
@@ -236,13 +236,13 @@ def make_technical(db: Session, username: str = "tech.user") -> HRUser:
     return user
 
 
-def auth_header(db: Session, user: HRUser) -> dict[str, str]:
+def auth_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[HRUser, dict[str, str]]:
+def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[User, dict[str, str]]:
     user = make_hr(db, "actor", role)
     return user, auth_header(db, user)
 

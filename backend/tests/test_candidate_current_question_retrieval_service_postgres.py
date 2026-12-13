@@ -38,7 +38,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder
@@ -290,7 +290,7 @@ def seed(
 
     suffix = generate_invitation_token()[:12]
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-{suffix}",
             password_hash="hash",
             first_name="Test",
@@ -623,7 +623,7 @@ def test_the_database_refuses_an_order_row_for_another_invitations_question(engi
     with Session(engine) as session:
         # A second exam with its own snapshot question.
         suffix = generate_invitation_token()[:12]
-        hr = HRUser(
+        hr = User(
             username=f"{PREFIX}hr-other-{suffix}",
             password_hash="hash",
             first_name="Test",

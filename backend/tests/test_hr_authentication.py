@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.password import hash_password
 from app.models.user_session import UserSession
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.schemas.staff_auth import (
     HRStaffIdentity,
@@ -52,7 +52,7 @@ def db():
 
 
 def make_hr(db, hr_user_id=1, username="hr.user", password=PASSWORD, role=HRRole.HR):
-    user = HRUser(
+    user = User(
         id=hr_user_id,
         username=username,
         password_hash=hash_password(password) if password is not None else "bad",

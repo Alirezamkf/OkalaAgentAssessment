@@ -6,7 +6,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 from app.database.base import Base
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.models.user_session import UserSession
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +41,7 @@ def test_migration_chain_skips_removed_technical_account_revision():
 
 
 def test_unified_models_include_role_fields_and_shared_session_foreign_key():
-    users = HRUser.__table__
+    users = User.__table__
     sessions = UserSession.__table__
     assert users.name == "users"
     assert users.c.username.unique is True

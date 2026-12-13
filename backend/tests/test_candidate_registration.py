@@ -23,7 +23,7 @@ from app.models import (
     ExamTemplate,
     ExamTemplateQuestion,
     ExamTemplateQuestionOption,
-    HRUser,
+    User,
 )
 from app.schemas.candidate import CandidateInvitationRequest
 from app.schemas.exam import ExamCreateRequest
@@ -102,8 +102,8 @@ def db():
     engine.dispose()
 
 
-def make_hr_user(db: Session, hr_id: int = 1) -> HRUser:
-    user = HRUser(
+def make_hr_user(db: Session, hr_id: int = 1) -> User:
+    user = User(
         id=hr_id,
         username=f"hr-{hr_id}",
         password_hash="hash",
@@ -118,7 +118,7 @@ def make_hr_user(db: Session, hr_id: int = 1) -> HRUser:
 
 def make_exam(
     db: Session,
-    hr: HRUser,
+    hr: User,
     *,
     exam_id: int = 1,
     name: str = "Backend Exam",

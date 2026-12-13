@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy.exc import IntegrityError
 
 from app.models.exam import Exam
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.schemas.exam import ExamCreateResponse
 from app.services.exam_name import (
     create_exam_with_unique_name,
@@ -47,7 +47,7 @@ def test_exam_name_is_required_globally_unique_and_nonempty() -> None:
 
 def test_exam_hr_relationship_is_one_way() -> None:
     exam_relationships = {relationship.key for relationship in Exam.__mapper__.relationships}
-    hr_relationships = {relationship.key for relationship in HRUser.__mapper__.relationships}
+    hr_relationships = {relationship.key for relationship in User.__mapper__.relationships}
 
     assert "creator" in exam_relationships
     assert Exam.__mapper__.relationships.creator.back_populates is None

@@ -27,7 +27,7 @@ from app.models import (  # noqa: F401 - Register model tables in metadata
     ExamTemplate,
     ExamTemplateQuestion,
     ExamTemplateQuestionOption,
-    HRUser,
+    User,
     UserSession,
     RecordingMetadata,
 )

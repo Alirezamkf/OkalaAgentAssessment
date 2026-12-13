@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.security import token_digest
 from app.database.base import Base
-from app.models import Candidate, Exam, ExamInvitation, HRUser
+from app.models import Candidate, Exam, ExamInvitation, User
 from app.services.invitation_token import (
     DEFAULT_MAX_ATTEMPTS,
     MIN_TOKEN_ENTROPY_BITS,
@@ -239,10 +239,10 @@ def test_sqlite_not_null_violation_is_preserved(db):
 
 
 def test_sqlite_other_unique_constraint_is_preserved(db):
-    db.add(HRUser(id=1, username="duplicate-hr", password_hash="hash",
+    db.add(User(id=1, username="duplicate-hr", password_hash="hash",
                   first_name="Test", last_name="HR", position="HR"))
     db.commit()
-    error = capture_integrity_error(db, lambda: db.add(HRUser(
+    error = capture_integrity_error(db, lambda: db.add(User(
         id=2, username="duplicate-hr", password_hash="hash",
         first_name="Test", last_name="HR", position="HR",
     )))

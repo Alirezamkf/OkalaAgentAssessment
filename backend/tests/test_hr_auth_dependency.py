@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.core.password import hash_password
 from app.database.connection import get_db
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.services.hr_authentication import authenticate_hr
 from app.schemas.staff_auth import StaffLoginRequest
@@ -74,7 +74,7 @@ def client(db):
 
 
 def make_hr(db, role=HRRole.HR):
-    user = HRUser(
+    user = User(
         id=1,
         username="hr.user",
         password_hash=hash_password(PASSWORD),

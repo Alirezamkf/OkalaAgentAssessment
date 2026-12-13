@@ -36,7 +36,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
     RetentionProcessingStatus,
@@ -109,7 +109,7 @@ def db():
 
 
 def make_hr(db, hr_id=1):
-    hr = HRUser(
+    hr = User(
         id=hr_id,
         username=f"hr{hr_id}",
         password_hash="hash",
@@ -713,7 +713,7 @@ def pg_engine():
 
 def _seed_pg(engine, exam_ids=(1, 2)):
     with Session(engine) as session:
-        hr = HRUser(
+        hr = User(
             id=1, username="hr1", password_hash="hash",
             first_name="Hr", last_name="User", position="Manager",
         )

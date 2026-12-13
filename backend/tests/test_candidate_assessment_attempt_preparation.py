@@ -35,7 +35,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.schemas.candidate_assessment_start import CandidateAssessmentStartRequest
@@ -131,7 +131,7 @@ def seed(
     Every timestamp is derived from ``NOW`` so the injected clock decides the
     outcome rather than the machine's real time.
     """
-    hr = HRUser(
+    hr = User(
         username=username or f"hr-{generate_invitation_token()[:12]}",
         password_hash="hash", first_name="Test",
         last_name="HR", position="Recruiter",

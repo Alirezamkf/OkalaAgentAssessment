@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database.base import Base
 from app.domain.hr_roles import HRRole
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.hr_role_resolution import (
     HRManagementAssignmentError,
     HRRoleInvalidError,
@@ -21,16 +21,16 @@ from app.services.hr_role_resolution import (
 @pytest.fixture
 def db():
     engine = create_engine("sqlite+pysqlite:///:memory:")
-    HRUser.__table__.create(engine)
+    User.__table__.create(engine)
     with Session(engine) as session:
         yield session
     engine.dispose()
 
 
-def make_user(db: Session, role: str | None = None) -> HRUser:
-    user = HRUser(
-        id=db.query(HRUser).count() + 1,
-        username=f"user-{id(db)}-{db.query(HRUser).count()}",
+def make_user(db: Session, role: str | None = None) -> User:
+    user = User(
+        id=db.query(User).count() + 1,
+        username=f"user-{id(db)}-{db.query(User).count()}",
         password_hash="hash",
         first_name="Example",
         last_name="User",

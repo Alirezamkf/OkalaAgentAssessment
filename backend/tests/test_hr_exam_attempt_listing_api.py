@@ -91,7 +91,7 @@ def client(db):
 
 def make_user(db, username, role):
     role_value = role.value if isinstance(role, HRRole) else role
-    user = __import__("app.models.hr_user", fromlist=["HRUser"]).HRUser(
+    user = __import__("app.models.user", fromlist=["User"]).User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Test",

@@ -22,7 +22,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.schemas.invitation_validation import InvitationValidationOutcome as Outcome
@@ -96,7 +96,7 @@ def client(db, monkeypatch):
 
 
 def make_hr(db):
-    user = HRUser(
+    user = User(
         id=1, username="hr", password_hash="hash",
         first_name="Test", last_name="HR", position="Recruiter",
     )

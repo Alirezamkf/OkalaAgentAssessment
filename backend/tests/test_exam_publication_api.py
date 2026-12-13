@@ -48,7 +48,7 @@ from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.services.exam_publication import (  # noqa: E402
     ExamPublishIneligibleStateError,
@@ -174,8 +174,8 @@ def client(db):
 # ---------------------------------------------------------------------------
 
 
-def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
-    user = HRUser(
+def make_hr(db: Session, username: str, role: HRRole) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(PASSWORD),
         first_name="Sara",
@@ -189,8 +189,8 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     return user
 
 
-def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Technical User",
@@ -204,19 +204,19 @@ def make_technical(db: Session, username: str = "tech.user", password: str = PAS
     return user
 
 
-def auth_header(db: Session, user: HRUser) -> dict[str, str]:
+def auth_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def technical_header(db: Session, user: HRUser) -> dict[str, str]:
+def technical_header(db: Session, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
 
 
-def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[HRUser, dict[str, str]]:
+def hr_actor(db: Session, role: HRRole = HRRole.HR) -> tuple[User, dict[str, str]]:
     user = make_hr(db, "actor", role)
     return user, auth_header(db, user)
 

@@ -34,7 +34,7 @@ from app.models import (
     Exam,
     ExamInvitation,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.schemas.candidate_identity_verification import (
@@ -138,7 +138,7 @@ def client(db, clock, monkeypatch):
 
 
 def seed(db: Session, *, email="sara@example.com", phone="+989121234567"):
-    hr = HRUser(
+    hr = User(
         id=1, username="hr", password_hash="hash",
         first_name="Test", last_name="HR", position="Recruiter",
     )

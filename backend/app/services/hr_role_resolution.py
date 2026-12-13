@@ -3,7 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.domain.hr_roles import HRRole
-from app.models.hr_user import HRUser
+from app.models.user import User
 
 
 class HRRoleResolutionError(Exception):
@@ -29,7 +29,7 @@ class HRManagementAssignmentError(HRRoleResolutionError):
 def resolve_hr_role(db: Session, hr_user_id: int) -> HRRole:
     """Return a valid HR role from ``users.role`` or fail closed."""
 
-    hr_user = db.get(HRUser, hr_user_id)
+    hr_user = db.get(User, hr_user_id)
     if hr_user is None:
         raise HRUserNotFoundError("HR account does not exist")
     if not isinstance(hr_user.role, str) or not hr_user.role.strip():
@@ -41,13 +41,13 @@ def resolve_hr_role(db: Session, hr_user_id: int) -> HRRole:
         raise HRRoleInvalidError("HR account has an unsupported role value") from None
 
 
-def resolve_hr_role_for_user(db: Session, hr_user: HRUser) -> HRRole:
+def resolve_hr_role_for_user(db: Session, hr_user: User) -> HRRole:
     """Resolve the stored HR role for an already-loaded account."""
 
     return resolve_hr_role(db, hr_user.id)
 
 
-def assign_hr_role(db: Session, hr_user_id: int, role: HRRole) -> HRUser:
+def assign_hr_role(db: Session, hr_user_id: int, role: HRRole) -> User:
     """Update ``users.role`` for an ordinary HR role, without committing."""
 
     if not isinstance(role, HRRole):
@@ -56,7 +56,7 @@ def assign_hr_role(db: Session, hr_user_id: int, role: HRRole) -> HRUser:
         raise HRManagementAssignmentError(
             "HRManagement can only be provisioned through the database/admin path"
         )
-    hr_user = db.get(HRUser, hr_user_id)
+    hr_user = db.get(User, hr_user_id)
     if hr_user is None:
         raise HRUserNotFoundError("HR account does not exist")
     hr_user.role = role.value

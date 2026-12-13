@@ -1,12 +1,12 @@
-"""Static metadata tests for the HRUser username column."""
+"""Static metadata tests for the User username column."""
 
 from sqlalchemy import String
 
-from app.models.hr_user import HRUser
+from app.models.user import User
 
 
 def test_hr_user_has_exactly_the_approved_columns() -> None:
-    assert set(HRUser.__table__.columns.keys()) == {
+    assert set(User.__table__.columns.keys()) == {
         "id",
         "username",
         "password_hash",
@@ -21,7 +21,7 @@ def test_hr_user_has_exactly_the_approved_columns() -> None:
 
 
 def test_username_is_required_and_database_unique() -> None:
-    username = HRUser.__table__.c.username
+    username = User.__table__.c.username
 
     assert isinstance(username.type, String)
     assert username.type.length == 100
@@ -30,7 +30,7 @@ def test_username_is_required_and_database_unique() -> None:
     assert any(
         len(constraint.columns) == 1
         and "username" in constraint.columns
-        for constraint in HRUser.__table__.constraints
+        for constraint in User.__table__.constraints
         if constraint.__class__.__name__ == "UniqueConstraint"
     )
 
@@ -38,6 +38,6 @@ def test_username_is_required_and_database_unique() -> None:
 def test_username_relationships_are_unchanged() -> None:
     relationship_names = {
         relationship.key
-        for relationship in HRUser.__mapper__.relationships
+        for relationship in User.__mapper__.relationships
     }
     assert relationship_names == {"hr_decided_attempts", "sessions"}

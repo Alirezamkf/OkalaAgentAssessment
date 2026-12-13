@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.password import hash_password
-from app.models.hr_user import HRUser
+from app.models.user import User
 
 
 class InitialHRManagementError(RuntimeError):
@@ -17,7 +17,7 @@ def bootstrap_initial_hr_management(
     *,
     username: str,
     password: str,
-) -> HRUser:
+) -> User:
     """Create the initial system account once, without taking over other users."""
 
     normalized_username = username.strip()
@@ -27,7 +27,7 @@ def bootstrap_initial_hr_management(
         )
 
     system_account = db.scalar(
-        select(HRUser).where(HRUser.is_system_account.is_(True))
+        select(User).where(User.is_system_account.is_(True))
     )
     if system_account is not None:
         if system_account.username != normalized_username:
@@ -41,14 +41,14 @@ def bootstrap_initial_hr_management(
         return system_account
 
     username_owner = db.scalar(
-        select(HRUser).where(HRUser.username == normalized_username)
+        select(User).where(User.username == normalized_username)
     )
     if username_owner is not None:
         raise InitialHRManagementError(
             "The configured initial username belongs to a non-system account"
         )
 
-    account = HRUser(
+    account = User(
         username=normalized_username,
         password_hash=hash_password(password),
         first_name="علیرضا",
@@ -63,7 +63,7 @@ def bootstrap_initial_hr_management(
             db.flush()
     except IntegrityError:
         concurrent_system_account = db.scalar(
-            select(HRUser).where(HRUser.is_system_account.is_(True))
+            select(User).where(User.is_system_account.is_(True))
         )
         if (
             concurrent_system_account is not None

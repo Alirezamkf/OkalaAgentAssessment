@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from app.models.assessment_attempt import AssessmentAttempt
     from app.models.exam_invitation import ExamInvitation
     from app.models.exam_template import ExamTemplate
-    from app.models.hr_user import HRUser
+    from app.models.user import User
 
 
 class ExamStatus(str, Enum):
@@ -81,8 +81,8 @@ class Exam(Base):
     )
 
     exam_template: Mapped["ExamTemplate | None"] = relationship(back_populates="exams")
-    # The creator is exposed only from Exam; HRUser has no reverse Exam relationship.
-    creator: Mapped["HRUser"] = relationship()
+    # The creator is exposed only from Exam; User has no reverse Exam relationship.
+    creator: Mapped["User"] = relationship()
     invitations: Mapped[list["ExamInvitation"]] = relationship(back_populates="exam")
     attempts: Mapped[list["AssessmentAttempt"]] = relationship(
         back_populates="exam",

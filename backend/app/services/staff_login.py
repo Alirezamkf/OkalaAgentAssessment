@@ -9,7 +9,7 @@ role from the client, and never logs credentials or tokens.
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.schemas.staff_auth import (
     StaffAuthenticationResponse,
     StaffLoginRequest,
@@ -37,7 +37,7 @@ def authenticate_staff(
     """
 
     username = request.username
-    user = db.scalar(select(HRUser).where(HRUser.username == username))
+    user = db.scalar(select(User).where(User.username == username))
 
     try:
         if user is not None and user.role == "TechnicalSupport":

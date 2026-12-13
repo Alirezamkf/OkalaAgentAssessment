@@ -37,4 +37,4 @@ class UserSession(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    user: Mapped["HRUser"] = relationship(back_populates="sessions")
+    user: Mapped["User"] = relationship(back_populates="sessions")

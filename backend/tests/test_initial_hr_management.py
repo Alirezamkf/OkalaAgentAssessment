@@ -16,7 +16,7 @@ from app.core.password import verify_password
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
 from app.main import app
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.services.initial_hr_management import (
     InitialHRManagementError,
     bootstrap_initial_hr_management,
@@ -96,7 +96,7 @@ def test_bootstrap_creates_argon2id_system_account(db_session: Session):
         db_session, username="initial-hr", password=password
     )
     db_session.commit()
-    stored = db_session.get(HRUser, account.id)
+    stored = db_session.get(User, account.id)
 
     assert stored is not None
     assert stored.username == "initial-hr"
@@ -132,7 +132,7 @@ def test_bootstrap_refuses_to_take_over_existing_non_system_username(
     db_session: Session,
 ):
     db_session.add(
-        HRUser(
+        User(
             id=5,
             username="claimed",
             password_hash="$argon2id$existing",
@@ -150,7 +150,7 @@ def test_bootstrap_refuses_to_take_over_existing_non_system_username(
             db_session, username="claimed", password="new-password"
         )
 
-    owner = db_session.query(HRUser).filter_by(username="claimed").one()
+    owner = db_session.query(User).filter_by(username="claimed").one()
     assert owner.role == "HR"
     assert owner.is_system_account is False
 
@@ -164,23 +164,23 @@ def test_migration_protects_system_account_from_delete_or_role_change(
     db_session.commit()
 
     with pytest.raises(IntegrityError):
-        db_session.execute(delete(HRUser).where(HRUser.id == account.id))
+        db_session.execute(delete(User).where(User.id == account.id))
     db_session.rollback()
 
-    account = db_session.get(HRUser, account.id)
+    account = db_session.get(User, account.id)
     assert account is not None
     with pytest.raises(IntegrityError):
         db_session.execute(
-            update(HRUser).where(HRUser.id == account.id).values(role="HR")
+            update(User).where(User.id == account.id).values(role="HR")
         )
     db_session.rollback()
     with pytest.raises(IntegrityError):
         db_session.execute(
-            update(HRUser).where(HRUser.id == account.id).values(role=None)
+            update(User).where(User.id == account.id).values(role=None)
         )
     db_session.rollback()
 
-    preserved = db_session.get(HRUser, account.id)
+    preserved = db_session.get(User, account.id)
     assert preserved is not None
     assert preserved.role == "HRManagement"
     assert preserved.is_system_account is True

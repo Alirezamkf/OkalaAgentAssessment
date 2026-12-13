@@ -48,7 +48,7 @@ from app.models import (
     ExamQuestionOption,
     ExamStatus,
     HRDecision,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
     RetentionProcessingStatus,
@@ -207,7 +207,7 @@ def seed_exam(
 ):
     """Seed one fully populated expired exam with sensitive markers."""
 
-    hr = HRUser(
+    hr = User(
         id=exam_id,
         username=f"hr{exam_id}",
         password_hash="hash",

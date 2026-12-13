@@ -77,7 +77,7 @@ from app.models import (  # noqa: E402
     ExamTemplate,
     ExamTemplateQuestion,
     ExamTemplateQuestionOption,
-    HRUser,
+    User,
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
@@ -291,8 +291,8 @@ def upload(client, content: bytes, *, headers=None, filename="question.png",
 # ---------------------------------------------------------------------------
 
 
-def make_hr(db, role: str = HRRole.HR.value, username: str | None = None) -> HRUser:
-    user = HRUser(
+def make_hr(db, role: str = HRRole.HR.value, username: str | None = None) -> User:
+    user = User(
         username=username or f"hr-{role}-{generate_invitation_token()[:10]}",
         password_hash=hash_password(PASSWORD),
         first_name="Sara",
@@ -305,7 +305,7 @@ def make_hr(db, role: str = HRRole.HR.value, username: str | None = None) -> HRU
     return user
 
 
-def auth_header(db, user: HRUser) -> dict[str, str]:
+def auth_header(db, user: User) -> dict[str, str]:
     issued = issue_session(db, user.id)
     db.commit()
     return {"Authorization": f"Bearer {issued.raw_token}"}
@@ -381,7 +381,7 @@ def seed_candidate(
     """
 
     suffix = generate_invitation_token()[:10]
-    creator = db.get(HRUser, creator_id) if creator_id else make_hr(db)
+    creator = db.get(User, creator_id) if creator_id else make_hr(db)
 
     exam = Exam(
         name=f"Image Exam {suffix}",

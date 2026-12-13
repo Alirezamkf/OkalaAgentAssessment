@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from app.models.exam import Exam
     from app.models.exam_invitation import ExamInvitation
     from app.models.recording_metadata import RecordingMetadata
-    from app.models.hr_user import HRUser
+    from app.models.user import User
 
 
 class AttemptStatus(str, Enum):
@@ -123,7 +123,7 @@ class AssessmentAttempt(Base):
     events: Mapped[list["AttemptEvent"]] = relationship(back_populates="attempt")
     recordings: Mapped[list["RecordingMetadata"]] = relationship(back_populates="attempt")
     question_order: Mapped[list["AttemptQuestionOrder"]] = relationship(back_populates="attempt")
-    hr_decided_by: Mapped["HRUser | None"] = relationship(
+    hr_decided_by: Mapped["User | None"] = relationship(
         back_populates="hr_decided_attempts",
         foreign_keys=[hr_decided_by_id],
     )

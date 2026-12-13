@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import load_hr_session_lifetime_seconds
 from app.core.security import token_digest
 from app.models.user_session import UserSession
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.services.staff_authentication_errors import HRAuthenticationError
 
@@ -40,7 +40,7 @@ class IssuedSession:
 class AuthenticatedHR:
     """Trusted identity resolved entirely from server-side state."""
 
-    hr_user: HRUser
+    hr_user: User
     role: HRRole
     session: UserSession
 
@@ -49,7 +49,7 @@ class AuthenticatedHR:
 class AuthenticatedUser:
     """Trusted identity with its authoritative persisted system role."""
 
-    user: HRUser
+    user: User
     role: str
     session: UserSession
 
@@ -130,7 +130,7 @@ def validate_user_session(db: Session, token: object) -> AuthenticatedUser:
     if expires_at <= now:
         raise HRAuthenticationError()
 
-    user = db.get(HRUser, session.user_id)
+    user = db.get(User, session.user_id)
     if user is None:
         raise HRAuthenticationError()
     role = user.role.strip() if isinstance(user.role, str) else ""

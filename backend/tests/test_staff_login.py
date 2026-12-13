@@ -17,7 +17,7 @@ from app.core.password import hash_password
 from app.database.connection import get_db
 from app.main import app
 from app.models.user_session import UserSession
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.schemas.staff_auth import StaffLoginRequest
 from app.services.staff_login import authenticate_staff
@@ -78,8 +78,8 @@ def make_hr(
     username: str = "hr.user",
     password: str = PASSWORD,
     role: HRRole = HRRole.HR,
-) -> HRUser:
-    user = HRUser(
+) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Sara",
@@ -94,8 +94,8 @@ def make_hr(
     return user
 
 
-def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> HRUser:
-    user = HRUser(
+def make_technical(db: Session, username: str = "tech.user", password: str = PASSWORD) -> User:
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name="Tech User",
@@ -115,8 +115,8 @@ def payload(username: str = "hr.user", password: str = PASSWORD) -> dict:
 
 def session_counts(db: Session) -> tuple[int, int]:
     return (
-        len(list(db.scalars(select(UserSession).join(HRUser).where(HRUser.role != "TechnicalSupport")))),
-        len(list(db.scalars(select(UserSession).join(HRUser).where(HRUser.role == "TechnicalSupport")))),
+        len(list(db.scalars(select(UserSession).join(User).where(User.role != "TechnicalSupport")))),
+        len(list(db.scalars(select(UserSession).join(User).where(User.role == "TechnicalSupport")))),
     )
 
 

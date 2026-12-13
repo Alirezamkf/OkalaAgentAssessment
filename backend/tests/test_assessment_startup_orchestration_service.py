@@ -42,7 +42,7 @@ from app.models import (
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
 )
@@ -206,7 +206,7 @@ def seed(
         question_count = 2
 
     suffix = generate_invitation_token()[:12]
-    hr = HRUser(
+    hr = User(
         username=f"hr-{suffix}",
         password_hash="hash",
         first_name="Test",

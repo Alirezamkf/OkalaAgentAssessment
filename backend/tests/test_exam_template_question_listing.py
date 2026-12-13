@@ -17,7 +17,7 @@ from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.models.exam_template_question_option import (  # noqa: E402
     ExamTemplateQuestionOption,
 )
-from app.models.hr_user import HRUser  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.services.exam_template_question_creation import (  # noqa: E402
     ExamTemplateAuthorizationError,
     ExamTemplateNotFoundError,
@@ -80,7 +80,7 @@ def db():
 
 
 def make_actor(db: Session, role: HRRole = HRRole.HR) -> AuthenticatedHR:
-    user = HRUser(
+    user = User(
         username=f"actor-{role.value}",
         password_hash="hash",
         first_name="HR",

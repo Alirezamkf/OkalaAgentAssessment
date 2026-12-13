@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.password import hash_password, verify_password
-from app.models.hr_user import HRUser
+from app.models.user import User
 from app.schemas.staff_auth import (
     SessionTokenType,
     StaffAuthenticationResponse,
@@ -49,7 +49,7 @@ def provision_technical_user(
     last_name: str = "",
     position: str = "Technical Support",
     profile_image_reference: str | None = None,
-) -> HRUser:
+) -> User:
     """Administratively create a Technical Support row in ``users``.
 
     The existing provisioning operation remains internal and transaction-owned
@@ -65,13 +65,13 @@ def provision_technical_user(
     if not username or not display_name or not password or not position.strip():
         raise ValueError("username, name, password, and position are required")
 
-    existing = db.scalar(select(HRUser).where(HRUser.username == username))
+    existing = db.scalar(select(User).where(User.username == username))
     if existing is not None:
         if existing.role == "TechnicalSupport":
             raise TechnicalUsernameTakenError("username already exists")
         raise TechnicalUsernameConflictError("username already belongs to a user")
 
-    user = HRUser(
+    user = User(
         username=username,
         password_hash=hash_password(password),
         first_name=first_name or display_name,
@@ -100,8 +100,8 @@ def authenticate_technical(
     username = request.username
     password = request.password.get_secret_value()
     user = db.scalar(
-        select(HRUser).where(
-            HRUser.username == username, HRUser.role == "TechnicalSupport"
+        select(User).where(
+            User.username == username, User.role == "TechnicalSupport"
         )
     )
     if user is None:
