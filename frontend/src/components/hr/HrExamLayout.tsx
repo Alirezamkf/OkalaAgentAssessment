@@ -1,28 +1,39 @@
-import React from 'react';
-import { useApp } from '../../context/AppContext';
-import type { HrExamSection } from '../../types';
-import { StaffHeader } from '../common/StaffHeader';
+import React from "react";
+import { useApp } from "../../context/AppContext";
+import type { HrExamSection } from "../../types";
+import { StaffHeader } from "../common/StaffHeader";
 
 interface HrExamLayoutProps {
   children: React.ReactNode;
 }
 
-const SIDEBAR_ITEMS: { id: HrExamSection; label: string; icon: string; badge?: string }[] = [
-  { id: 'candidates', label: 'مدیریت داوطلب‌ها', icon: 'group' },
-  { id: 'templates', label: 'مدیریت قالب آزمون', icon: 'library_books' },
-  { id: 'results', label: 'نتایج و تحلیل هوشمند', icon: 'analytics' },
+const SIDEBAR_ITEMS: {
+  id: HrExamSection;
+  label: string;
+  icon: string;
+  badge?: string;
+}[] = [
+  { id: "candidates", label: "مدیریت داوطلب‌ها", icon: "group" },
+  { id: "templates", label: "مدیریت قالب آزمون", icon: "library_books" },
+  { id: "results", label: "نتایج و تحلیل هوشمند", icon: "analytics" },
 ];
 
 export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
-  const { currentUser, hrExamSection, setHrExamSection, navigate, logoutStaff } = useApp();
+  const {
+    currentUser,
+    hrExamSection,
+    setHrExamSection,
+    navigate,
+    logoutStaff,
+  } = useApp();
 
   const displayName = currentUser
     ? `${currentUser.firstName} ${currentUser.lastName}`
-    : 'سارا حسینی';
-  const displayRole = currentUser?.roleTitle ?? 'HRManagement';
+    : "سارا حسینی";
+  const displayRole = currentUser?.roleTitle ?? "HRManagement";
 
   const isSectionActive = (id: HrExamSection) => {
-    if (id === 'results' && hrExamSection === 'exam-report') return true;
+    if (id === "results" && hrExamSection === "exam-report") return true;
     return hrExamSection === id;
   };
 
@@ -50,11 +61,13 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
               onClick={() => setHrExamSection(item.id)}
               className={`hr-exams-layout__mobile-item ${
                 active
-                  ? 'hr-exams-layout__mobile-item--active'
-                  : 'hr-exams-layout__mobile-item--idle'
+                  ? "hr-exams-layout__mobile-item--active"
+                  : "hr-exams-layout__mobile-item--idle"
               }`}
             >
-              <span className="material-symbols-outlined hr-exams-layout__mobile-icon">{item.icon}</span>
+              <span className="material-symbols-outlined hr-exams-layout__mobile-icon">
+                {item.icon}
+              </span>
               <span>{item.label}</span>
             </button>
           );
@@ -64,9 +77,7 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
       {/* Fixed Desktop Right Sidebar */}
       <aside className="hr-exams-layout__sidebar">
         <div className="hr-exams-layout__sidebar-main">
-          <p className="hr-exams-layout__sidebar-heading">
-            منوی عملیات آزمون
-          </p>
+          <p className="hr-exams-layout__sidebar-heading">منوی عملیات آزمون</p>
           {SIDEBAR_ITEMS.map((item) => {
             const active = isSectionActive(item.id);
             return (
@@ -76,15 +87,15 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
                 onClick={() => setHrExamSection(item.id)}
                 className={`hr-exams-layout__sidebar-item ${
                   active
-                    ? 'hr-exams-layout__sidebar-item--active'
-                    : 'hr-exams-layout__sidebar-item--idle'
+                    ? "hr-exams-layout__sidebar-item--active"
+                    : "hr-exams-layout__sidebar-item--idle"
                 }`}
               >
                 <span
                   className={`material-symbols-outlined hr-exams-layout__sidebar-icon ${
                     active
-                      ? 'hr-exams-layout__sidebar-icon--active'
-                      : 'hr-exams-layout__sidebar-icon--idle'
+                      ? "hr-exams-layout__sidebar-icon--active"
+                      : "hr-exams-layout__sidebar-icon--idle"
                   }`}
                 >
                   {item.icon}
@@ -95,7 +106,7 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
           })}
         </div>
 
-        <div className="hr-exams-layout__sidebar-footer">
+        {/* <div className="hr-exams-layout__sidebar-footer">
           <button
             type="button"
             onClick={() => navigate('candidate')}
@@ -108,7 +119,7 @@ export const HrExamLayout: React.FC<HrExamLayoutProps> = ({ children }) => {
               <span>پیش‌نمایش پورتال داوطلب</span>
             </span>
           </button>
-        </div>
+        </div> */}
       </aside>
 
       {/* Main Content Area */}
