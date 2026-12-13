@@ -1055,15 +1055,23 @@ def _base_deadline(
 def get_interruption_state(
     db: Session,
     attempt_id: int,
+    *,
+    now: datetime | None = None,
 ) -> InterruptionState:
     """Return the attempt's interruption state without writing anything.
 
     Read-only, and deliberately not restricted to ``In Progress``: a caller
     inspecting an attempt that has already been interrupted must be able to see
     the final cumulative figure.
+
+    ``now`` lets a caller that has already read the server clock evaluate this
+    state at that same instant, so the figures it derives and the figures this
+    returns describe one moment rather than two. It is never a client value: the
+    only callers that pass it are server-side and pass their own clock reading.
+    Omitted, the module clock is used, which is what every other caller does.
     """
 
-    now = _utc_now()
+    instant = _utc_now() if now is None else now
     attempt = db.execute(
         select(AssessmentAttempt).where(AssessmentAttempt.id == attempt_id)
     ).scalar_one_or_none()
@@ -1072,4 +1080,4 @@ def get_interruption_state(
         raise AttemptNotFoundError("The assessment attempt does not exist.")
 
     intervals = load_outage_intervals(db, attempt_id)
-    return _state_from(attempt, intervals, now)
+    return _state_from(attempt, intervals, instant)
