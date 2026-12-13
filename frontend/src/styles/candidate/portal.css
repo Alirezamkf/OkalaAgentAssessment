@@ -1,0 +1,399 @@
+.candidate-portal {
+  --candidate-primary: #f01436;
+  --candidate-primary-hover: #d0102e;
+  --candidate-dark: #3d3d3d;
+  --candidate-text: #1e1e1e;
+  --candidate-muted: #71717a;
+  --candidate-background: #f7f7f9;
+  --candidate-card: #ffffff;
+  --candidate-border: #e5e5e5;
+  --candidate-red-subtle: #fff0f2;
+  --candidate-success: #10b981;
+  --candidate-success-surface: #ecfdf5;
+  --candidate-warning: #f59e0b;
+  --candidate-warning-surface: #fffbeb;
+  --candidate-warning-text: #7a4b03;
+  --candidate-info: #3b82f6;
+  --candidate-info-surface: #eff6ff;
+  --candidate-error: #ba1a1a;
+  --candidate-error-surface: #fef2f2;
+  --candidate-primary-border: rgb(240 20 54 / 20%);
+  --candidate-primary-border-hover: rgb(240 20 54 / 45%);
+  --candidate-warning-border: rgb(245 158 11 / 30%);
+  --candidate-info-border: rgb(59 130 246 / 25%);
+  --candidate-error-border: rgb(186 26 26 / 25%);
+  --candidate-shadow: rgb(30 30 30 / 7%);
+  --color-primary: var(--candidate-primary);
+  --color-primary-hover: var(--candidate-primary-hover);
+  --color-primary-light: var(--candidate-red-subtle);
+  --color-surface: var(--candidate-background);
+  --color-surface-card: var(--candidate-card);
+  --color-text-primary: var(--candidate-text);
+  --color-text-secondary: var(--candidate-dark);
+  --color-border: var(--candidate-border);
+  min-height: 100vh;
+  background-color: var(--candidate-background);
+  color: var(--candidate-text);
+  direction: rtl;
+  font-family: "Vazirmatn", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.candidate-portal[class~="bg-surface"] {
+  background-color: var(--candidate-background);
+  color: var(--candidate-text);
+}
+
+.candidate-portal button,
+.candidate-portal input {
+  font-family: inherit;
+}
+
+.candidate-portal button {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.candidate-portal button:focus-visible,
+.candidate-portal input:focus-visible {
+  outline: 3px solid rgb(240 20 54 / 22%);
+  outline-offset: 2px;
+}
+
+.candidate-portal button:disabled {
+  cursor: not-allowed;
+}
+
+.candidate-portal [class~="bg-surface"] {
+  background-color: var(--candidate-background);
+}
+
+.candidate-portal [class~="bg-surface-card"] {
+  background-color: var(--candidate-card);
+}
+
+.candidate-portal [class~="text-text-main"] {
+  color: var(--candidate-text);
+}
+
+.candidate-portal [class~="text-text-secondary"] {
+  color: var(--candidate-dark);
+}
+
+.candidate-portal [class~="text-text-muted"] {
+  color: var(--candidate-muted);
+}
+
+.candidate-portal [class~="border-border-hairline"] {
+  border-color: var(--candidate-border);
+}
+
+.candidate-portal [class~="bg-primary"] {
+  background-color: var(--candidate-primary) !important;
+}
+
+.candidate-portal [class~="hover:bg-primary-hover"]:hover {
+  background-color: var(--candidate-primary-hover);
+}
+
+.candidate-portal [class~="text-primary"] {
+  color: var(--candidate-primary) !important;
+}
+
+.candidate-portal [class~="border-primary"] {
+  border-color: var(--candidate-primary) !important;
+}
+
+.candidate-portal [class~="border-primary/20"] {
+  border-color: var(--candidate-primary-border) !important;
+}
+
+.candidate-portal [class~="hover:border-primary"]:hover,
+.candidate-portal [class~="focus:border-primary"]:focus {
+  border-color: var(--candidate-primary);
+}
+
+.candidate-portal [class~="bg-primary-light"],
+.candidate-portal [class~="bg-primary-light/80"] {
+  background-color: var(--candidate-red-subtle);
+}
+
+.candidate-portal [class~="bg-primary-light/50"] {
+  background-color: rgb(255 240 242 / 78%);
+}
+
+.candidate-portal [class~="ring-primary/15"] {
+  --tw-ring-color: rgb(240 20 54 / 15%);
+}
+
+.candidate-portal [class~="bg-success"] {
+  background-color: var(--candidate-success) !important;
+}
+
+.candidate-portal [class~="hover:bg-success/90"]:hover {
+  background-color: rgb(16 185 129 / 90%);
+}
+
+.candidate-portal [class~="text-success"] {
+  color: var(--candidate-success) !important;
+}
+
+.candidate-portal [class~="bg-success-light"] {
+  background-color: var(--candidate-success-surface);
+}
+
+.candidate-portal [class~="bg-warning-light"] {
+  background-color: var(--candidate-warning-surface);
+}
+
+.candidate-portal [class~="text-warning"] {
+  color: var(--candidate-warning) !important;
+}
+
+.candidate-portal [class~="border-warning/30"] {
+  border-color: var(--candidate-warning-border);
+}
+
+.candidate-portal [class~="bg-info-light"],
+.candidate-portal [class~="bg-info-light/80"] {
+  background-color: var(--candidate-info-surface);
+}
+
+.candidate-portal [class~="text-info"] {
+  color: var(--candidate-info) !important;
+}
+
+.candidate-portal [class~="border-info/25"] {
+  border-color: var(--candidate-info-border);
+}
+
+.candidate-portal [class~="text-error"] {
+  color: var(--candidate-error);
+}
+
+.candidate-portal [class~="border-error/25"] {
+  border-color: var(--candidate-error-border);
+}
+
+.candidate-portal [class~="border-text-muted"] {
+  border-color: var(--candidate-muted);
+}
+
+.candidate-portal [class~="bg-text-main"] {
+  background-color: var(--candidate-dark);
+}
+
+.candidate-portal .candidate-header {
+  min-height: 4.25rem;
+  height: auto;
+  padding-block: 0.6rem;
+  background-color: var(--candidate-card);
+  border-color: var(--candidate-border);
+}
+
+.candidate-portal .candidate-brand-logo {
+  display: block;
+  width: 3.5rem;
+  height: auto;
+  flex: 0 0 auto;
+}
+
+.candidate-portal .candidate-main {
+  max-width: 72rem;
+  padding-top: 2.25rem;
+  padding-bottom: 3rem;
+}
+
+.candidate-portal .shadow-lg {
+  box-shadow: 0 12px 32px var(--candidate-shadow);
+}
+
+.candidate-portal .shadow-sm,
+.candidate-portal .shadow-xs {
+  box-shadow: 0 2px 10px rgb(30 30 30 / 4%);
+}
+
+.candidate-portal input[type="tel"],
+.candidate-portal input[type="email"] {
+  min-height: 2.875rem;
+  background-color: #fbfbfc;
+  border-color: var(--candidate-border);
+  color: var(--candidate-text);
+}
+
+.candidate-portal input[type="tel"]:focus,
+.candidate-portal input[type="email"]:focus {
+  background-color: var(--candidate-card);
+  border-color: var(--candidate-primary);
+  outline: none;
+}
+
+.candidate-portal input[type="checkbox"] {
+  accent-color: var(--candidate-primary);
+}
+
+.candidate-portal .candidate-preview-active {
+  background-color: var(--candidate-dark);
+}
+
+.candidate-portal .candidate-state-warning {
+  background-color: var(--candidate-warning-surface);
+  border-color: var(--candidate-warning-border);
+  color: var(--candidate-warning-text);
+}
+
+.candidate-portal .candidate-state-error {
+  background-color: var(--candidate-error-surface);
+}
+
+.candidate-portal .candidate-exam-card {
+  border-color: var(--candidate-border);
+  box-shadow: 0 4px 18px rgb(30 30 30 / 5%);
+}
+
+.candidate-portal .candidate-question-prompt {
+  font-size: 1.1rem;
+  line-height: 1.9;
+}
+
+.candidate-portal .candidate-answer-option {
+  min-height: 3.5rem;
+  border-color: var(--candidate-border);
+  line-height: 1.75;
+}
+
+.candidate-portal .candidate-answer-option:hover {
+  border-color: var(--candidate-primary-border-hover);
+}
+
+.candidate-portal .candidate-exam-card [class~="bg-primary-light/50"] {
+  border-color: var(--candidate-primary);
+}
+
+@media (max-width: 640px) {
+  .candidate-portal .candidate-header {
+    gap: 0.5rem;
+    padding-inline: 1rem;
+  }
+
+  .candidate-portal .candidate-brand-logo {
+    width: 3rem;
+  }
+
+  .candidate-portal .candidate-header > div:first-child {
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .candidate-portal .candidate-header > div:first-child > div {
+    min-width: 0;
+  }
+
+  .candidate-portal .candidate-header > div:first-child > div > span:first-child {
+    font-size: 0.8rem;
+  }
+
+  .candidate-portal .candidate-header > div:first-child > div > span:last-child {
+    display: block;
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .candidate-portal .candidate-header > div:last-child {
+    gap: 0.4rem;
+  }
+
+  .candidate-portal .candidate-header > div:last-child > button {
+    height: auto;
+    min-height: 2.4rem;
+    padding-inline: 0.6rem;
+    white-space: normal;
+  }
+
+  .candidate-portal .candidate-main {
+    padding: 1.5rem 1rem 2rem;
+  }
+
+  .candidate-portal .candidate-exam-card {
+    padding: 1.25rem;
+  }
+
+  .candidate-portal .candidate-question-prompt {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .candidate-portal .candidate-header > div:first-child > div > span:last-child {
+    display: none;
+  }
+
+  .candidate-portal .candidate-header > div:last-child > button {
+    max-width: 6rem;
+    font-size: 0.68rem;
+  }
+
+  .candidate-portal .candidate-state-warning {
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .candidate-portal .candidate-exam-card {
+    padding: 1rem;
+  }
+}
+
+.assessment-root:has(.candidate-portal) {
+  --candidate-toast-background: #ffffff;
+  --candidate-toast-foreground: #1e1e1e;
+  --candidate-toast-border: #e5e5e5;
+  --candidate-toast-muted: #71717a;
+  --candidate-toast-success: #10b981;
+  --candidate-toast-warning: #f59e0b;
+  --candidate-toast-info: #3b82f6;
+  --candidate-toast-error: #ba1a1a;
+}
+
+.assessment-root:has(.candidate-portal) .common-toast {
+  border-color: var(--candidate-toast-border);
+  background-color: var(--candidate-toast-background);
+  color: var(--candidate-toast-foreground);
+  box-shadow: 0 8px 24px rgb(30 30 30 / 10%);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__icon--success {
+  color: var(--candidate-toast-success);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__icon--warning {
+  color: var(--candidate-toast-warning);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__icon--info {
+  color: var(--candidate-toast-info);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__icon--error {
+  color: var(--candidate-toast-error);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__dismiss {
+  color: var(--candidate-toast-muted);
+}
+
+.assessment-root:has(.candidate-portal) .common-toast__dismiss:hover {
+  color: var(--candidate-toast-foreground);
+}
+
+@media (max-width: 640px) {
+  .assessment-root:has(.candidate-portal) .common-toast-stack {
+    right: 1rem;
+    bottom: 1rem;
+    left: 1rem;
+    max-width: none;
+  }
+}

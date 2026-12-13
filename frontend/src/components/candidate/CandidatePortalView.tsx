@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
+import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
 import type { ExamAttempt } from '../../types';
 import { formatTimeCountdownFa, toFa } from '../../utils/persian';
+import '@/styles/candidate/portal.css';
 
 type CandidateLoginPreview =
   | 'both'
@@ -202,13 +205,18 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text-main flex flex-col">
+    <div className="candidate-portal min-h-screen bg-surface text-text-main flex flex-col">
       {/* Top Portal Bar */}
-      <header className="h-16 bg-surface-card border-b border-border-hairline px-4 sm:px-8 flex items-center justify-between">
+      <header className="candidate-header h-16 bg-surface-card border-b border-border-hairline px-4 sm:px-8 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center font-black">
-            O
-          </div>
+          <Image
+            src={okalaLogo}
+            alt="اکالا"
+            width={76}
+            height={48}
+            priority
+            className="candidate-brand-logo"
+          />
           <div>
             <span className="text-[14.5px] font-extrabold text-text-main block leading-tight">
               پورتال آزمون آنلاین اکالا
@@ -236,10 +244,11 @@ export const CandidatePortalView: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-8">
+      <main className="candidate-main flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-8">
         {/* STEP 1: CANDIDATE LOGIN (8 States) */}
         {step === 'login' && (
           <div className="space-y-5 max-w-lg mx-auto">
+            {renderStepper(1)}
             {/* 8-State Preview Bar */}
             <div className="bg-surface-card border border-border-hairline rounded-2xl p-2.5 shadow-xs space-y-2">
               <p className="text-[11px] font-bold text-text-muted px-1">
@@ -264,7 +273,7 @@ export const CandidatePortalView: React.FC = () => {
                     onClick={() => handleLoginModeChange(m.id)}
                     className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                       loginMode === m.id
-                        ? 'bg-[#28252E] text-white'
+                        ? 'candidate-preview-active text-white'
                         : 'bg-surface text-text-secondary hover:text-text-main'
                     }`}
                   >
@@ -289,7 +298,7 @@ export const CandidatePortalView: React.FC = () => {
                 </div>
               ) : loginMode === 'cancelled' ? (
                 <div className="text-center py-6 space-y-4">
-                  <div className="w-16 h-16 rounded-2xl bg-[#FEF2F2] text-error flex items-center justify-center mx-auto">
+                  <div className="w-16 h-16 rounded-2xl candidate-state-error text-error flex items-center justify-center mx-auto">
                     <span className="material-symbols-outlined text-[34px]">block</span>
                   </div>
                   <h2 className="text-[20px] font-extrabold text-text-main">
@@ -329,7 +338,7 @@ export const CandidatePortalView: React.FC = () => {
                   </div>
 
                   {loginMode === 'lockout' && lockSeconds > 0 && (
-                    <div className="mb-5 bg-[#FFF8EB] border border-warning/30 rounded-xl p-3.5 text-[12.5px] text-[#7A4B03] flex items-center justify-between">
+                    <div className="candidate-state-warning mb-5 border border-warning/30 rounded-xl p-3.5 text-[12.5px] flex items-center justify-between">
                       <span>تلاش ناموفق بیش از حد؛ زمان انتظار:</span>
                       <span className="font-extrabold text-primary tabular-nums">
                         {formatTimeCountdownFa(lockSeconds)}
@@ -338,7 +347,7 @@ export const CandidatePortalView: React.FC = () => {
                   )}
 
                   {loginMode === 'validation_error' && (
-                    <div className="mb-5 bg-[#FEF2F2] border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
+                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
                       شماره همراه یا ایمیل وارد شده با اطلاعات ثبت‌شده در دعوت‌نامه مطابقت ندارد.
                     </div>
                   )}
@@ -560,7 +569,7 @@ export const CandidatePortalView: React.FC = () => {
         {step === 'exam' && activeTemplate && (
           <div>
             {renderStepper(4)}
-            <div className="bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-6 sm:p-8 space-y-6">
+            <div className="candidate-exam-card bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border-hairline">
                 <span className="text-[13px] font-bold text-primary">
                   سؤال {toFa(currentQIdx + 1)} از {toFa(activeTemplate.questions.length)}
@@ -580,7 +589,7 @@ export const CandidatePortalView: React.FC = () => {
                   <span className="inline-block px-2.5 py-1 rounded-md bg-surface text-[12px] font-bold text-text-secondary">
                     {activeTemplate.questions[currentQIdx].topic}
                   </span>
-                  <p className="text-[15.5px] font-bold text-text-main leading-relaxed">
+                  <p className="candidate-question-prompt text-[15.5px] font-bold text-text-main leading-relaxed">
                     {activeTemplate.questions[currentQIdx].prompt}
                   </p>
 
@@ -593,7 +602,7 @@ export const CandidatePortalView: React.FC = () => {
                           key={opt.id}
                           type="button"
                           onClick={() => setAnswers((prev) => ({ ...prev, [qId]: [opt.id] }))}
-                          className={`w-full text-right p-4 rounded-xl border transition-all flex items-center gap-3 text-[13.5px] ${
+                          className={`candidate-answer-option w-full text-right p-4 rounded-xl border transition-all flex items-center gap-3 text-[13.5px] ${
                             selected
                               ? 'bg-primary-light/50 border-primary font-bold text-text-main'
                               : 'bg-surface border-border-hairline hover:bg-white text-text-secondary'
