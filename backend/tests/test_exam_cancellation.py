@@ -68,7 +68,6 @@ from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
@@ -118,17 +117,6 @@ SCHEMA_DDL = (
     "CHECK(length(trim(name)) >= 1), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
-    "CREATE TABLE exam_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "UNIQUE(id, exam_id), CHECK(score > 0))",
-    "CREATE TABLE exam_question_options ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
-    "UNIQUE(exam_question_id, position), UNIQUE(id, exam_question_id), "
-    "CHECK(position >= 1))",
     "CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
     "CREATE TABLE exam_invitations ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
@@ -140,12 +128,19 @@ SCHEMA_DDL = (
     "FOREIGN KEY(exam_id) REFERENCES exams(id), "
     "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
     "CHECK(failed_identity_attempts >= 0))",
-    "CREATE TABLE exam_invitation_questions ("
+    "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_invitation_id INTEGER NOT NULL, "
-    "exam_question_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_invitation_id, exam_id) REFERENCES exam_invitations(id, exam_id), "
-    "FOREIGN KEY(exam_question_id, exam_id) REFERENCES exam_questions(id, exam_id), "
-    "UNIQUE(exam_invitation_id, exam_question_id))",
+    "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
+    "UNIQUE(exam_invitation_id, id), CHECK(score > 0))",
+    "CREATE TABLE exam_question_options ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
+    "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
+    "UNIQUE(exam_question_id, position), UNIQUE(id, exam_question_id), "
+    "CHECK(position >= 1))",
     "CREATE TABLE assessment_attempts ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
     "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
@@ -172,8 +167,7 @@ SCHEMA_DDL = (
     "FOREIGN KEY(attempt_id, exam_invitation_id) "
     "REFERENCES assessment_attempts(id, exam_invitation_id), "
     "FOREIGN KEY(exam_invitation_id, exam_question_id) "
-    "REFERENCES exam_invitation_questions(exam_invitation_id, exam_question_id), "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "REFERENCES exam_questions(exam_invitation_id, id), "
     "UNIQUE(attempt_id, position), UNIQUE(attempt_id, exam_question_id), "
     "CHECK(position >= 1))",
     "CREATE TABLE candidate_answers ("
@@ -338,23 +332,22 @@ def make_answer(
 ) -> CandidateAnswer:
     """Persist one answered question for an attempt, with its full FK chain."""
 
-    question = ExamQuestion(exam_id=attempt.exam_id, text=question_text, score=1)
+    question = ExamQuestion(
+        exam_invitation_id=attempt.exam_invitation_id,
+        text=question_text,
+        score=1,
+    )
     db.add(question)
     db.flush()
 
     correct = ExamQuestionOption(
-        exam_question_id=question.id, text="4", is_correct=True, position=1
+        exam_invitation_id=attempt.exam_invitation_id,
+        exam_question_id=question.id,
+        text="4",
+        is_correct=True,
+        position=1,
     )
     db.add(correct)
-    db.flush()
-
-    db.add(
-        ExamInvitationQuestion(
-            exam_invitation_id=attempt.exam_invitation_id,
-            exam_question_id=question.id,
-            exam_id=attempt.exam_id,
-        )
-    )
     db.flush()
 
     db.add(

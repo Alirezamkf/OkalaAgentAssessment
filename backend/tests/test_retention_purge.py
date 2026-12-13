@@ -29,7 +29,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -213,10 +212,10 @@ def make_attempt(db, *, attempt_id, exam_id, candidate_id, invitation_id,
     return attempt
 
 
-def make_question_and_option(db, *, exam_id, question_id, option_id, image=None):
+def make_question_and_option(db, *, invitation_id, question_id, option_id, image=None):
     question = ExamQuestion(
         id=question_id,
-        exam_id=exam_id,
+        exam_invitation_id=invitation_id,
         text=f"Question {question_id}",
         score=10,
         image_reference=image,
@@ -225,6 +224,7 @@ def make_question_and_option(db, *, exam_id, question_id, option_id, image=None)
     db.flush()
     option = ExamQuestionOption(
         id=option_id,
+        exam_invitation_id=invitation_id,
         exam_question_id=question_id,
         text="Option",
         is_correct=True,
@@ -242,13 +242,8 @@ def make_full_attempt(db, *, exam_id, candidate_id, invitation_id, attempt_id,
     make_invitation(db, invitation_id=invitation_id, candidate_id=candidate_id, exam_id=exam_id)
     make_attempt(db, attempt_id=attempt_id, exam_id=exam_id,
                  candidate_id=candidate_id, invitation_id=invitation_id)
-    make_question_and_option(db, exam_id=exam_id, question_id=question_id,
+    make_question_and_option(db, invitation_id=invitation_id, question_id=question_id,
                              option_id=option_id, image=f"images/{question_id}.png")
-    db.flush()
-    db.add(ExamInvitationQuestion(
-        id=invitation_id, exam_invitation_id=invitation_id,
-        exam_question_id=question_id, exam_id=exam_id,
-    ))
     db.flush()
     db.add(AttemptQuestionOrder(
         id=attempt_id, attempt_id=attempt_id, exam_invitation_id=invitation_id,
@@ -497,7 +492,7 @@ def test_minimal_attempt_fields_and_relationships_are_preserved(db):
                  status=AttemptStatus.SUBMITTED, official_score="18.50",
                  max_score="20.00", hr_decision=HRDecision.ACCEPTED,
                  hr_decided_by_id=1)
-    make_question_and_option(db, exam_id=1, question_id=1, option_id=1)
+    make_question_and_option(db, invitation_id=1, question_id=1, option_id=1)
     db.commit()
 
     result = purge.purge_exam_data(

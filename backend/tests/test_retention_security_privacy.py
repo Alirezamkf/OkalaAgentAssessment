@@ -44,7 +44,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -268,7 +267,7 @@ def seed_exam(
     db.flush()
     question = ExamQuestion(
         id=exam_id,
-        exam_id=exam_id,
+        exam_invitation_id=invitation.id,
         text=question_text,
         score=10,
         image_reference=image_reference,
@@ -277,23 +276,13 @@ def seed_exam(
     db.flush()
     option = ExamQuestionOption(
         id=exam_id,
+        exam_invitation_id=invitation.id,
         exam_question_id=question.id,
         text="Secret answer option",
         is_correct=True,
         position=1,
     )
     db.add(option)
-    db.flush()
-    db.add(
-        ExamInvitationQuestion(
-            id=exam_id,
-            exam_invitation_id=invitation.id,
-            exam_question_id=question.id,
-            exam_id=exam_id,
-        )
-    )
-    # Composite foreign keys need an explicit flush so the association row is
-    # inserted before the attempt question order that references it.
     db.flush()
     db.add(
         AttemptQuestionOrder(

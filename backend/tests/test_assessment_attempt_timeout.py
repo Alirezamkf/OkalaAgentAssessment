@@ -55,7 +55,6 @@ from app.models.candidate import Candidate  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.recording_metadata import (  # noqa: E402
@@ -203,7 +202,6 @@ def engine():
         _table_from(AssessmentAttempt, metadata).create(connection)
         _table_from(ExamQuestion, metadata).create(connection)
         _table_from(ExamQuestionOption, metadata).create(connection)
-        _table_from(ExamInvitationQuestion, metadata).create(connection)
         _table_from(AttemptQuestionOrder, metadata).create(connection)
         _table_from(
             CandidateAnswer, metadata, extra_constraints=answer_constraints
@@ -361,7 +359,7 @@ def seed_world(
 
     for question_index in range(question_count):
         question = ExamQuestion(
-            exam_id=exam.id,
+            exam_invitation_id=invitation.id,
             text=f"Question {question_index + 1}",
             score=10,
         )
@@ -372,6 +370,7 @@ def seed_world(
         options = []
         for option_index in range(options_per_question):
             option = ExamQuestionOption(
+                exam_invitation_id=invitation.id,
                 exam_question_id=question.id,
                 text=f"Question {question_index + 1} option {option_index + 1}",
                 is_correct=option_index == 0,
@@ -381,14 +380,6 @@ def seed_world(
             options.append(option)
         db.flush()
         world.options[question.id] = options
-
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     for order_index in range(question_count if attempt is not None else 0):

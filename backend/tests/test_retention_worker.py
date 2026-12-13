@@ -33,7 +33,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -198,7 +197,7 @@ def make_exam(db, *, exam_id=1, available_until=None, storage_ref=None):
 
     question = ExamQuestion(
         id=exam_id,
-        exam_id=exam_id,
+        exam_invitation_id=invitation.id,
         text="Question text must never be logged",
         score=1,
         image_reference="images/question.png",
@@ -207,6 +206,7 @@ def make_exam(db, *, exam_id=1, available_until=None, storage_ref=None):
     db.flush()
     option = ExamQuestionOption(
         id=exam_id,
+        exam_invitation_id=invitation.id,
         exam_question_id=question.id,
         text="Secret answer option",
         is_correct=True,
@@ -214,14 +214,6 @@ def make_exam(db, *, exam_id=1, available_until=None, storage_ref=None):
     )
     db.add(option)
     db.flush()
-    db.add(
-        ExamInvitationQuestion(
-            id=exam_id,
-            exam_invitation_id=invitation.id,
-            exam_question_id=question.id,
-            exam_id=exam_id,
-        )
-    )
     db.add(
         AttemptQuestionOrder(
             id=exam_id,
