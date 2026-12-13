@@ -13,8 +13,6 @@ export const PortalHomeView: React.FC = () => {
     currentUser,
     navigate,
     logoutStaff,
-    assignments,
-    templates,
     attempts,
   } = useApp();
   const [tiltCard, setTiltCard] = useState<"manage" | "exam" | null>(null);
@@ -31,18 +29,16 @@ export const PortalHomeView: React.FC = () => {
       ? "مدیر ارشد منابع انسانی"
       : (currentUser?.roleTitle ?? "مدیر ارشد منابع انسانی");
 
-  const activeCandidatesCount = 37 + assignments.length;
-  const activeExamsCount = Math.max(
-    7,
-    assignments.filter(
-      (a) => a.status === "in_progress" || a.status === "pending",
-    ).length + 4,
-  );
+  // These dashboard counters remain presentational placeholders. They were
+  // previously inflated by the seed assignment list, which is no longer a
+  // source of truth; the real exam and candidate figures live in the
+  // candidates section, which reads them from the Backend.
+  const activeCandidatesCount = 37;
+  const activeExamsCount = 7;
   const pendingReviewCount = Math.max(
     18,
     attempts.filter((a) => a.hrDecision === "نیازمند بررسی").length + 15,
   );
-  const templateCount = templates.length;
 
   const handleCardMouseMove = (
     card: "manage" | "exam",
@@ -378,7 +374,7 @@ export const PortalHomeView: React.FC = () => {
                 قالب‌های استاندارد
               </p>
               <p className="text-[24px] font-extrabold text-text-main tabular-nums">
-                {toFa(templateCount)}
+                {toFa(0)}
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-info-light text-info flex items-center justify-center">

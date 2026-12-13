@@ -1,72 +1,367 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { CandidateAssignment, CandidateExamStatus } from '../../types';
+import type { ExamTemplate } from '../../types';
 import { copyToClipboard, toFa } from '../../utils/persian';
+import { TEMPLATE_PAGE_SIZE, listExamTemplates, listTemplateQuestions } from '../../services/examTemplates';
+import {
+  DEFAULT_EXAM_DURATION_MINUTES,
+  MAX_EXAM_DURATION_MINUTES,
+  MIN_EXAM_DURATION_MINUTES,
+  buildInvitationUrl,
+  cancelExam,
+  createCandidateInvitation,
+  createExam,
+  listExamCandidates,
+  listExams,
+  publishExam,
+  type ExamCandidateSummary,
+  type ExamListing,
+} from '../../services/exam';
 
-const STATUS_FILTERS: { id: 'all' | CandidateExamStatus; label: string }[] = [
+/**
+ * The candidates section reads everything from the Backend.
+ *
+ * Nothing here comes from `AppContext.assignments` or `seedData`: an invitation
+ * only exists once the Backend has persisted it, and the raw invitation token is
+ * returned exactly once, in the registration response. The Backend stores only a
+ * SHA-256 digest, so a candidate row cannot be turned back into a working link.
+ */
+
+type DisplayStatus = 'pending' | 'in_progress' | 'completed' | 'expired' | 'canceled';
+
+const STATUS_FILTERS: { id: 'all' | DisplayStatus; label: string }[] = [
   { id: 'all', label: 'همه' },
   { id: 'pending', label: 'در انتظار ورود' },
   { id: 'in_progress', label: 'در حال انجام' },
   { id: 'completed', label: 'تکمیل‌شده' },
+  { id: 'expired', label: 'منقضی' },
   { id: 'canceled', label: 'لغوشده' },
 ];
 
-export const CandidatesView: React.FC = () => {
-  const {
-    templates,
-    assignments,
-    createAssignment,
-    cancelAssignment,
-    navigate,
-    showToast,
-  } = useApp();
+const EXAM_STATUS_LABELS: Record<string, string> = {
+  Created: 'ایجادشده',
+  Published: 'منتشرشده',
+  Cancelled: 'لغوشده',
+};
 
-  // Create form state
+const INVITATION_STATUS_LABELS: Record<string, string> = {
+  Pending: 'در انتظار ورود',
+  Accepted: 'پذیرفته‌شده',
+  Expired: 'منقضی',
+  Cancelled: 'لغوشده',
+};
+
+const ATTEMPT_STATUS_LABELS: Record<string, string> = {
+  'Not Started': 'شروع‌نشده',
+  'In Progress': 'در حال انجام',
+  Submitted: 'ارسال‌شده',
+  'Timed Out': 'اتمام زمان',
+  Interrupted: 'قطع‌شده',
+  Cancelled: 'لغوشده',
+};
+
+/** Collapse the two Backend status enums into one row status for the table. */
+function toDisplayStatus(candidate: ExamCandidateSummary): DisplayStatus {
+  const attempt = candidate.attempt_status;
+  if (attempt === 'In Progress') return 'in_progress';
+  if (attempt === 'Submitted' || attempt === 'Timed Out' || attempt === 'Interrupted') {
+    return 'completed';
+  }
+  if (attempt === 'Cancelled' || candidate.invitation_status === 'Cancelled') return 'canceled';
+  if (candidate.invitation_status === 'Expired') return 'expired';
+  return 'pending';
+}
+
+function initialsOf(firstName: string, lastName: string): string {
+  const a = firstName.trim().charAt(0);
+  const b = lastName.trim().charAt(0);
+  return `${a}${b}` || 'دا';
+}
+
+function formatDateTimeFa(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  try {
+    return new Intl.DateTimeFormat('fa-IR', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
+interface IssuedInvitation {
+  candidateName: string;
+  examName: string;
+  examId: number;
+  url: string;
+  token: string;
+}
+
+export const CandidatesView: React.FC = () => {
+  const { navigate, showToast } = useApp();
+
+  // ---- Exams ---------------------------------------------------------------
+
+  const [exams, setExams] = useState<ExamListing[]>([]);
+  const [isLoadingExams, setIsLoadingExams] = useState(true);
+  const [examsError, setExamsError] = useState<string | null>(null);
+  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
+
+  // ---- Candidates of the selected exam -------------------------------------
+
+  const [candidates, setCandidates] = useState<ExamCandidateSummary[]>([]);
+  const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
+  const [candidatesError, setCandidatesError] = useState<string | null>(null);
+
+  // ---- Templates (the reusable question source) ----------------------------
+
+  const [templates, setTemplates] = useState<ExamTemplate[]>([]);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(true);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+
+  // ---- Create form ---------------------------------------------------------
+
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [selectedTemplateId, setSelectedTemplateId] = useState(templates[0]?.id ?? 'backend');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [expiryHours, setExpiryHours] = useState<number>(48);
-  const [customDuration, setCustomDuration] = useState<number>(25);
-  const [latestCreated, setLatestCreated] = useState<CandidateAssignment | null>(null);
+  const [customDuration, setCustomDuration] = useState<number>(DEFAULT_EXAM_DURATION_MINUTES);
+  const [isIssuing, setIsIssuing] = useState(false);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [latestInvitation, setLatestInvitation] = useState<IssuedInvitation | null>(null);
 
-  // Filters
-  const [statusFilter, setStatusFilter] = useState<'all' | CandidateExamStatus>('all');
+  // ---- Filters and exam cancellation ---------------------------------------
+
+  const [statusFilter, setStatusFilter] = useState<'all' | DisplayStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [cancelTarget, setCancelTarget] = useState<CandidateAssignment | null>(null);
+  const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+
+  const loadExams = useCallback(async (signal?: AbortSignal) => {
+    setIsLoadingExams(true);
+    setExamsError(null);
+    try {
+      const result = await listExams(signal);
+      if (signal?.aborted) return;
+      setExams(result);
+      setSelectedExamId((current) => {
+        if (current !== null && result.some((exam) => exam.id === current)) return current;
+        return result[0]?.id ?? null;
+      });
+    } catch (error) {
+      if (signal?.aborted) return;
+      setExamsError(error instanceof Error ? error.message : 'دریافت فهرست آزمون‌ها ناموفق بود.');
+    } finally {
+      if (!signal?.aborted) setIsLoadingExams(false);
+    }
+  }, []);
+
+  const loadTemplates = useCallback(async (signal?: AbortSignal) => {
+    setIsLoadingTemplates(true);
+    setTemplatesError(null);
+    try {
+      // One page covers the selector: the create form only needs a pickable
+      // list, and the Backend caps page_size at 100.
+      const result = await listExamTemplates({ page: 1, page_size: TEMPLATE_PAGE_SIZE }, signal);
+      if (signal?.aborted) return;
+      setTemplates(result.items);
+      setSelectedTemplateId((current) => {
+        if (current !== null && result.items.some((t) => t.id === current)) return current;
+        return result.items[0]?.id ?? null;
+      });
+    } catch (error) {
+      if (signal?.aborted) return;
+      setTemplatesError(
+        error instanceof Error ? error.message : 'دریافت قالب‌های آزمون ناموفق بود.',
+      );
+    } finally {
+      if (!signal?.aborted) setIsLoadingTemplates(false);
+    }
+  }, []);
+
+  const loadCandidates = useCallback(async (examId: number, signal?: AbortSignal) => {
+    setIsLoadingCandidates(true);
+    setCandidatesError(null);
+    try {
+      const result = await listExamCandidates(examId, signal);
+      if (signal?.aborted) return;
+      setCandidates(result);
+    } catch (error) {
+      if (signal?.aborted) return;
+      setCandidates([]);
+      setCandidatesError(
+        error instanceof Error ? error.message : 'دریافت فهرست داوطلبان ناموفق بود.',
+      );
+    } finally {
+      if (!signal?.aborted) setIsLoadingCandidates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      void loadExams(controller.signal);
+      void loadTemplates(controller.signal);
+    }, 0);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [loadExams, loadTemplates]);
+
+  useEffect(() => {
+    if (selectedExamId === null) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(
+      () => void loadCandidates(selectedExamId, controller.signal),
+      0,
+    );
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [selectedExamId, loadCandidates]);
+
+  const selectedExam = useMemo(
+    () => exams.find((exam) => exam.id === selectedExamId) ?? null,
+    [exams, selectedExamId],
+  );
 
   const selectedTemplate = useMemo(
-    () => templates.find((t) => t.id === selectedTemplateId) ?? templates[0],
+    () => templates.find((t) => t.id === selectedTemplateId) ?? null,
     [templates, selectedTemplateId],
   );
 
-  const handleTemplateChange = (tplId: string) => {
-    setSelectedTemplateId(tplId);
+  const handleTemplateChange = (value: string) => {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed > 0) setSelectedTemplateId(parsed);
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const filteredCandidates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return candidates.filter((candidate) => {
+      if (statusFilter !== 'all' && toDisplayStatus(candidate) !== statusFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        candidate.first_name,
+        candidate.last_name,
+        candidate.email ?? '',
+        candidate.phone ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [candidates, statusFilter, searchQuery]);
+
+  const counts = useMemo(() => {
+    const byStatus = { pending: 0, in_progress: 0, completed: 0, expired: 0, canceled: 0 };
+    for (const candidate of candidates) byStatus[toDisplayStatus(candidate)] += 1;
+    return { total: candidates.length, ...byStatus };
+  }, [candidates]);
+
+  /**
+   * Run the real Backend lifecycle for one invitation.
+   *
+   * The order is the one the Backend enforces: the exam must exist before it can
+   * be published, and the invitation needs the exam's template question ids. The
+   * question ids are read from the template's own question list, never invented
+   * and never taken from seed data.
+   */
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim() || !lastName.trim()) {
+    setIssueError(null);
+    setLatestInvitation(null);
+
+    const first = firstName.trim();
+    const last = lastName.trim();
+    const phoneValue = phone.trim();
+    const emailValue = email.trim();
+
+    if (!first || !last) {
       showToast('لطفاً نام و نام خانوادگی داوطلب را وارد کنید.', 'warning');
       return;
     }
-    if (!phone.trim() && !email.trim()) {
+    if (!phoneValue && !emailValue) {
       showToast('وارد کردن شماره تماس یا ایمیل الزامی است.', 'warning');
       return;
     }
-    const created = createAssignment({
-      candidateName: `${firstName.trim()} ${lastName.trim()}`,
-      contact: [phone.trim(), email.trim()].filter(Boolean).join(' / '),
-      templateId: selectedTemplateId,
-      expiryHours,
-      durationMinutes: customDuration,
-    });
-    setLatestCreated(created);
-    setFirstName('');
-    setLastName('');
-    setPhone('');
-    setEmail('');
+    if (!selectedTemplate) {
+      showToast('ابتدا یک قالب آزمون انتخاب کنید.', 'warning');
+      return;
+    }
+    if (selectedTemplate.question_count === 0) {
+      showToast('قالب انتخاب‌شده سؤالی ندارد. ابتدا سؤالات را در بخش قالب‌ها اضافه کنید.', 'warning');
+      return;
+    }
+
+    setIsIssuing(true);
+    try {
+      // Real question ids owned by this template.
+      const questions = await listTemplateQuestions(selectedTemplate.id);
+      if (questions.length === 0) {
+        throw new Error('قالب انتخاب‌شده سؤالی ندارد. ابتدا سؤالات را در بخش قالب‌ها اضافه کنید.');
+      }
+
+      const availableFrom = new Date();
+      const availableUntil = new Date(availableFrom.getTime() + expiryHours * 60 * 60 * 1000);
+
+      const examName = `${selectedTemplate.name} — ${first} ${last}`.slice(0, 200);
+
+      const exam = await createExam({
+        name: examName,
+        exam_template_id: selectedTemplate.id,
+        duration_minutes: customDuration,
+        available_from: availableFrom.toISOString(),
+        available_until: availableUntil.toISOString(),
+      });
+
+      await publishExam(exam.id);
+
+      const invitation = await createCandidateInvitation(exam.id, {
+        exam_id: exam.id,
+        first_name: first,
+        last_name: last,
+        email: emailValue || null,
+        phone: phoneValue || null,
+        // The Backend refuses a national-format number without a region, and it
+        // never guesses one. The form collects Iranian numbers, so IR is sent
+        // only when the value is not already in international form.
+        phone_region: phoneValue && !phoneValue.startsWith('+') ? 'IR' : null,
+        exam_template_question_ids: questions.map((question) => question.id),
+      });
+
+      const url = buildInvitationUrl(invitation.invitation_token);
+      setLatestInvitation({
+        candidateName: invitation.candidate_name,
+        examName: exam.name,
+        examId: exam.id,
+        url,
+        token: invitation.invitation_token,
+      });
+
+      setFirstName('');
+      setLastName('');
+      setPhone('');
+      setEmail('');
+
+      // The new exam is now the one worth looking at, and its candidate list must
+      // come from the Backend rather than from what was just typed.
+      setSelectedExamId(exam.id);
+      await loadExams();
+      await loadCandidates(exam.id);
+      showToast(`دعوت‌نامه ${invitation.candidate_name} در سامانه ثبت شد.`, 'success');
+    } catch (error) {
+      setIssueError(
+        error instanceof Error ? error.message : 'صدور دعوت‌نامه با خطا مواجه شد.',
+      );
+    } finally {
+      setIsIssuing(false);
+    }
   };
 
   const handleCopyInvite = async (url: string, name: string) => {
@@ -78,30 +373,26 @@ export const CandidatesView: React.FC = () => {
     }
   };
 
-  const filteredAssignments = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return assignments.filter((a) => {
-      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        a.candidateName.toLowerCase().includes(q) ||
-        a.contact.toLowerCase().includes(q) ||
-        a.templateTitle.toLowerCase().includes(q)
+  const handleCancelExam = async () => {
+    if (!selectedExam) return;
+    setIsCancelling(true);
+    try {
+      await cancelExam(selectedExam.id);
+      setIsCancelDialogOpen(false);
+      await loadExams();
+      await loadCandidates(selectedExam.id);
+      showToast('آزمون انتخابی لغو شد.', 'info');
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : 'لغو آزمون با خطا مواجه شد.',
+        'error',
       );
-    });
-  }, [assignments, statusFilter, searchQuery]);
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
-  const counts = useMemo(
-    () => ({
-      total: assignments.length,
-      pendingOrActive: assignments.filter((a) => a.status === 'pending' || a.status === 'in_progress')
-        .length,
-      completed: assignments.filter((a) => a.status === 'completed').length,
-    }),
-    [assignments],
-  );
-
-  const renderStatusBadge = (status: CandidateExamStatus) => {
+  const renderStatusBadge = (status: DisplayStatus) => {
     switch (status) {
       case 'pending':
         return (
@@ -124,39 +415,43 @@ export const CandidatesView: React.FC = () => {
             تکمیل‌شده
           </span>
         );
+      case 'expired':
+        return (
+          <span className="hr-candidates__status hr-candidates__status--expired">
+            <span className="hr-candidates__status-dot" />
+            منقضی
+          </span>
+        );
       case 'canceled':
         return (
-          <span className="hr-candidates__status hr-candidates__status--canceled">
-            لغوشده
-          </span>
+          <span className="hr-candidates__status hr-candidates__status--canceled">لغوشده</span>
         );
     }
   };
+
+  const canCancelSelectedExam =
+    selectedExam !== null && selectedExam.status !== 'Cancelled';
 
   return (
     <div className="hr-candidates">
       {/* Page Title & Snapshot Metrics */}
       <div className="hr-candidates__page-header">
         <div className="hr-candidates__page-heading">
-          <h1 className="hr-candidates__page-title">
-            مدیریت داوطلب‌ها و صدور لینک آزمون
-          </h1>
+          <h1 className="hr-candidates__page-title">مدیریت داوطلب‌ها و صدور لینک آزمون</h1>
           <p className="hr-candidates__page-description">
-            تخصیص آزمون سفارشی بر اساس قالب‌های استاندارد، ارسال لینک یکتا و پایش وضعیت ورود داوطلبان
+            ایجاد آزمون از قالب استاندارد، انتشار آن، ثبت داوطلب و صدور لینک یکتا بر پایه داده واقعی سامانه
           </p>
         </div>
 
         <div className="hr-candidates__metrics">
           <div className="hr-candidates__metric">
             <p className="hr-candidates__metric-label">کل دعوت‌ها</p>
-            <p className="hr-candidates__metric-value tabular-nums">
-              {toFa(counts.total)}
-            </p>
+            <p className="hr-candidates__metric-value tabular-nums">{toFa(counts.total)}</p>
           </div>
           <div className="hr-candidates__metric">
             <p className="hr-candidates__metric-label">در انتظار / جاری</p>
             <p className="hr-candidates__metric-value hr-candidates__metric-value--warning tabular-nums">
-              {toFa(counts.pendingOrActive)}
+              {toFa(counts.pending + counts.in_progress)}
             </p>
           </div>
           <div className="hr-candidates__metric">
@@ -177,7 +472,7 @@ export const CandidatesView: React.FC = () => {
           <div>
             <h2 className="hr-candidates__create-title">ایجاد آزمون جدید برای داوطلب</h2>
             <p className="hr-candidates__create-description">
-              تعداد سؤالات از قالب مرجع خوانده می‌شود و مدت زمان آزمون قابل تنظیم است.
+              آزمون از قالب انتخابی ساخته و منتشر می‌شود، سپس داوطلب با سؤالات همان قالب ثبت و لینک اختصاصی او صادر می‌شود.
             </p>
           </div>
         </div>
@@ -249,26 +544,39 @@ export const CandidatesView: React.FC = () => {
           </div>
 
           <div className="hr-candidates__field hr-candidates__field--double">
-            <label className="hr-candidates__field-label">
-              انتخاب قالب آزمون
-            </label>
+            <label className="hr-candidates__field-label">انتخاب قالب آزمون</label>
             <select
-              value={selectedTemplateId}
+              value={selectedTemplateId ?? ''}
               onChange={(e) => handleTemplateChange(e.target.value)}
+              disabled={isLoadingTemplates || templates.length === 0}
               className="hr-candidates__field-control hr-candidates__field-control--medium"
             >
+              {isLoadingTemplates && <option value="">در حال دریافت قالب‌ها...</option>}
+              {!isLoadingTemplates && templates.length === 0 && (
+                <option value="">قالبی موجود نیست</option>
+              )}
               {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id}>
-                  {tpl.title}
+                  {tpl.name} ({toFa(tpl.question_count)} سؤال)
                 </option>
               ))}
             </select>
+            {templatesError && (
+              <p className="hr-management__empty-state" role="alert">
+                <span>{templatesError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTemplates()}
+                  className="hr-management__list-retry"
+                >
+                  تلاش دوباره
+                </button>
+              </p>
+            )}
           </div>
 
           <div>
-            <label className="hr-candidates__field-label">
-              مهلت اعتبار لینک
-            </label>
+            <label className="hr-candidates__field-label">مهلت اعتبار لینک</label>
             <select
               value={expiryHours}
               onChange={(e) => setExpiryHours(Number(e.target.value))}
@@ -283,7 +591,10 @@ export const CandidatesView: React.FC = () => {
 
           <div className="hr-candidates__duration-fields">
             <div>
-              <label htmlFor="candidate-duration" className="hr-candidates__field-label hr-candidates__field-label--compact">
+              <label
+                htmlFor="candidate-duration"
+                className="hr-candidates__field-label hr-candidates__field-label--compact"
+              >
                 مدت (دقیقه)
               </label>
               <select
@@ -292,7 +603,10 @@ export const CandidatesView: React.FC = () => {
                 onChange={(e) => setCustomDuration(Number(e.target.value))}
                 className="hr-candidates__field-control hr-candidates__field-control--compact hr-candidates__field-control--center tabular-nums"
               >
-                {[20, 21, 22, 23, 24, 25].map((minutes) => (
+                {Array.from(
+                  { length: MAX_EXAM_DURATION_MINUTES - MIN_EXAM_DURATION_MINUTES + 1 },
+                  (_, index) => MIN_EXAM_DURATION_MINUTES + index,
+                ).map((minutes) => (
                   <option key={minutes} value={minutes}>
                     {toFa(minutes)}
                   </option>
@@ -306,7 +620,7 @@ export const CandidatesView: React.FC = () => {
               <input
                 type="text"
                 readOnly
-                value={toFa(selectedTemplate?.questionCount ?? 0)}
+                value={toFa(selectedTemplate?.question_count ?? 0)}
                 className="hr-candidates__field-control hr-candidates__field-control--compact hr-candidates__field-control--readonly tabular-nums"
                 title="تعداد سؤالات مستقیماً از قالب انتخابی خوانده می‌شود"
               />
@@ -315,25 +629,40 @@ export const CandidatesView: React.FC = () => {
 
           <div className="hr-candidates__form-footer">
             <span className="hr-candidates__template-note">
-              <span className="material-symbols-outlined hr-candidates__template-note-icon">info</span>
+              <span className="material-symbols-outlined hr-candidates__template-note-icon">
+                info
+              </span>
               <span>
-                قالب انتخاب‌شده: <strong className="hr-candidates__template-note-title">{selectedTemplate?.title}</strong> (
-                {toFa(selectedTemplate?.questionCount ?? 0)} سؤال استاندارد)
+                قالب انتخاب‌شده:{' '}
+                <strong className="hr-candidates__template-note-title">
+                  {selectedTemplate?.name ?? '—'}
+                </strong>{' '}
+                ({toFa(selectedTemplate?.question_count ?? 0)} سؤال استاندارد)
               </span>
             </span>
 
             <button
               type="submit"
+              disabled={isIssuing}
               className="hr-candidates__create-button"
             >
-              <span className="material-symbols-outlined hr-candidates__create-button-icon">send</span>
-              <span>ایجاد و صدور لینک آزمون</span>
+              <span className="material-symbols-outlined hr-candidates__create-button-icon">
+                send
+              </span>
+              <span>{isIssuing ? 'در حال ثبت در سامانه...' : 'ایجاد و صدور لینک آزمون'}</span>
             </button>
           </div>
         </form>
 
+        {issueError && (
+          <p className="hr-candidates__notice hr-candidates__notice--error" role="alert">
+            <span className="material-symbols-outlined hr-candidates__notice-icon">error</span>
+            <span>{issueError}</span>
+          </p>
+        )}
+
         {/* Newly Created Invite Callout */}
-        {latestCreated && (
+        {latestInvitation && (
           <div className="hr-candidates__invite-ready">
             <div className="hr-candidates__invite-ready-copy">
               <span className="material-symbols-outlined hr-candidates__invite-ready-icon">
@@ -341,30 +670,39 @@ export const CandidatesView: React.FC = () => {
               </span>
               <div>
                 <p className="hr-candidates__invite-ready-title">
-                  لینک اختصاصی آزمون برای {latestCreated.candidateName} آماده است:
+                  لینک اختصاصی آزمون برای {latestInvitation.candidateName} آماده است:
                 </p>
                 <p className="hr-candidates__invite-url" dir="ltr">
-                  {latestCreated.inviteUrl}
+                  {latestInvitation.url}
+                </p>
+                <p className="hr-candidates__invite-note">
+                  این توکن فقط همین یک‌بار نمایش داده می‌شود. اگر آن را از دست بدهید، امکان بازیابی وجود ندارد و باید برای داوطلب دعوت‌نامه جدید صادر کنید.
                 </p>
               </div>
             </div>
             <div className="hr-candidates__invite-actions">
               <button
                 type="button"
-                onClick={() => handleCopyInvite(latestCreated.inviteUrl, latestCreated.candidateName)}
+                onClick={() =>
+                  handleCopyInvite(latestInvitation.url, latestInvitation.candidateName)
+                }
                 className="hr-candidates__copy-button"
               >
-                <span className="material-symbols-outlined hr-candidates__small-action-icon">content_copy</span>
+                <span className="material-symbols-outlined hr-candidates__small-action-icon">
+                  content_copy
+                </span>
                 <span>کپی لینک</span>
               </button>
               <button
                 type="button"
                 onClick={() =>
-                  navigate('candidate', { candidateToken: latestCreated.inviteToken })
+                  navigate('candidate', { candidateToken: latestInvitation.token })
                 }
                 className="hr-candidates__preview-button"
               >
-                <span className="material-symbols-outlined hr-candidates__small-action-icon">play_arrow</span>
+                <span className="material-symbols-outlined hr-candidates__small-action-icon">
+                  play_arrow
+                </span>
                 <span>اجرا در پورتال داوطلب</span>
               </button>
             </div>
@@ -372,10 +710,81 @@ export const CandidatesView: React.FC = () => {
         )}
       </section>
 
-      {/* Candidates Table Card */}
+      {/* Exam Selector + Candidates Table Card */}
       <section className="hr-candidates__table-card">
+        <div className="hr-candidates__exam-bar">
+          <div className="hr-candidates__exam-bar-field">
+            <label htmlFor="exam-select" className="hr-candidates__field-label hr-candidates__field-label--compact">
+              آزمون
+            </label>
+            <select
+              id="exam-select"
+              value={selectedExamId ?? ''}
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                setSelectedExamId(Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null);
+              }}
+              disabled={isLoadingExams || exams.length === 0}
+              className="hr-candidates__field-control hr-candidates__field-control--medium"
+            >
+              {isLoadingExams && <option value="">در حال دریافت آزمون‌ها...</option>}
+              {!isLoadingExams && exams.length === 0 && <option value="">آزمونی ثبت نشده است</option>}
+              {exams.map((exam) => (
+                <option key={exam.id} value={exam.id}>
+                  {exam.name} — {EXAM_STATUS_LABELS[exam.status] ?? exam.status}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {selectedExam && (
+            <div className="hr-candidates__exam-meta">
+              <span className="hr-candidates__exam-meta-item tabular-nums">
+                مدت: {toFa(selectedExam.duration_minutes)} دقیقه
+              </span>
+              <span className="hr-candidates__exam-meta-item">
+                بازه دسترسی: {formatDateTimeFa(selectedExam.available_from)} تا{' '}
+                {formatDateTimeFa(selectedExam.available_until)}
+              </span>
+              <span
+                className={`hr-candidates__exam-status hr-candidates__exam-status--${selectedExam.status.toLowerCase()}`}
+              >
+                {EXAM_STATUS_LABELS[selectedExam.status] ?? selectedExam.status}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsCancelDialogOpen(true)}
+            disabled={!canCancelSelectedExam || isCancelling}
+            className="hr-candidates__row-button hr-candidates__row-button--cancel hr-candidates__exam-cancel"
+            title={
+              canCancelSelectedExam
+                ? 'لغو کل آزمون انتخابی'
+                : 'آزمونی برای لغو انتخاب نشده است'
+            }
+          >
+            <span className="material-symbols-outlined hr-candidates__row-button-icon">cancel</span>
+            <span>لغو آزمون</span>
+          </button>
+        </div>
+
+        {examsError && (
+          <p className="hr-candidates__notice hr-candidates__notice--error" role="alert">
+            <span className="material-symbols-outlined hr-candidates__notice-icon">error</span>
+            <span>{examsError}</span>
+            <button
+              type="button"
+              onClick={() => void loadExams()}
+              className="hr-management__list-retry"
+            >
+              تلاش دوباره
+            </button>
+          </p>
+        )}
+
         <div className="hr-candidates__table-toolbar">
-          {/* Status Pills */}
           <div className="hr-candidates__filters">
             {STATUS_FILTERS.map((f) => (
               <button
@@ -393,16 +802,13 @@ export const CandidatesView: React.FC = () => {
             ))}
           </div>
 
-          {/* Search Input */}
           <div className="hr-candidates__search">
-            <span className="material-symbols-outlined hr-candidates__search-icon">
-              search
-            </span>
+            <span className="material-symbols-outlined hr-candidates__search-icon">search</span>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجوی داوطلب یا قالب..."
+              placeholder="جستجوی نام، ایمیل یا شماره تماس..."
               className="hr-candidates__search-input"
             />
           </div>
@@ -413,93 +819,101 @@ export const CandidatesView: React.FC = () => {
             <thead>
               <tr className="hr-candidates__table-heading-row">
                 <th className="hr-candidates__table-cell--candidate">داوطلب</th>
-                <th>قالب آزمون</th>
-                <th className="hr-candidates__table-cell--center">زمان و سؤالات</th>
-                <th className="hr-candidates__table-cell--center">مهلت لینک</th>
+                <th className="hr-candidates__table-cell--center">وضعیت دعوت</th>
+                <th className="hr-candidates__table-cell--center">وضعیت آزمون</th>
                 <th className="hr-candidates__table-cell--center">وضعیت</th>
                 <th className="hr-candidates__table-cell--actions">عملیات</th>
               </tr>
             </thead>
             <tbody className="hr-candidates__table-body">
-              {filteredAssignments.map((cand) => {
-                const canCancel = cand.status === 'pending' || cand.status === 'in_progress';
-                return (
-                  <tr key={cand.id} className="hr-candidates__table-row">
-                    <td className="hr-candidates__table-cell hr-candidates__table-cell--candidate">
-                      <div className="hr-candidates__candidate-identity">
-                        <div className="hr-candidates__candidate-avatar">
-                          {cand.initials}
-                        </div>
-                        <div>
-                          <p className="hr-candidates__candidate-name">{cand.candidateName}</p>
-                          <p className="hr-candidates__candidate-contact" dir="ltr">
-                            {cand.contact}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="hr-candidates__table-cell">
-                      <p className="hr-candidates__template-title">{cand.templateTitle}</p>
-                      <p className="hr-candidates__template-subtitle">{cand.templateSubtitle}</p>
-                    </td>
-                    <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
-                      <span className="hr-candidates__duration tabular-nums">
-                        {toFa(cand.durationMinutes)} دقیقه / {toFa(cand.questionCount)} سؤال
-                      </span>
-                    </td>
-                    <td className="hr-candidates__table-cell hr-candidates__table-cell--center hr-candidates__expiry tabular-nums">
-                      {cand.expiryLabel}
-                    </td>
-                    <td className="hr-candidates__table-cell hr-candidates__table-cell--center">{renderStatusBadge(cand.status)}</td>
-                    <td className="hr-candidates__table-cell hr-candidates__table-cell--actions">
-                      <div className="hr-candidates__row-actions">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyInvite(cand.inviteUrl, cand.candidateName)}
-                          disabled={cand.status === 'canceled'}
-                          className="hr-candidates__row-button hr-candidates__row-button--copy"
-                          title="کپی لینک دعوت"
-                        >
-                          <span className="material-symbols-outlined hr-candidates__row-button-icon">
-                            content_copy
-                          </span>
-                          <span>کپی لینک</span>
-                        </button>
+              {isLoadingCandidates && (
+                <tr>
+                  <td colSpan={5} className="hr-candidates__empty-state" aria-live="polite">
+                    در حال دریافت داوطلبان از سامانه...
+                  </td>
+                </tr>
+              )}
 
-                        {cand.status === 'pending' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              navigate('candidate', { candidateToken: cand.inviteToken })
-                            }
-                            className="hr-candidates__row-button hr-candidates__row-button--test"
-                            title="ورود مستقیم به پورتال داوطلب با این توکن"
+              {!isLoadingCandidates &&
+                filteredCandidates.map((cand, index) => {
+                  const status = toDisplayStatus(cand);
+                  const contact = [cand.phone, cand.email].filter(Boolean).join(' / ');
+                  return (
+                    <tr
+                      key={`${cand.first_name}-${cand.last_name}-${index}`}
+                      className="hr-candidates__table-row"
+                    >
+                      <td className="hr-candidates__table-cell hr-candidates__table-cell--candidate">
+                        <div className="hr-candidates__candidate-identity">
+                          <div className="hr-candidates__candidate-avatar">
+                            {initialsOf(cand.first_name, cand.last_name)}
+                          </div>
+                          <div>
+                            <p className="hr-candidates__candidate-name">
+                              {cand.first_name} {cand.last_name}
+                            </p>
+                            <p className="hr-candidates__candidate-contact" dir="ltr">
+                              {contact || '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
+                        <span className="hr-candidates__duration">
+                          {INVITATION_STATUS_LABELS[cand.invitation_status] ??
+                            cand.invitation_status}
+                        </span>
+                      </td>
+                      <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
+                        <span className="hr-candidates__duration">
+                          {cand.attempt_status
+                            ? (ATTEMPT_STATUS_LABELS[cand.attempt_status] ?? cand.attempt_status)
+                            : '—'}
+                        </span>
+                      </td>
+                      <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
+                        {renderStatusBadge(status)}
+                      </td>
+                      <td className="hr-candidates__table-cell hr-candidates__table-cell--actions">
+                        <div className="hr-candidates__row-actions">
+                          <span
+                            className="hr-candidates__token-unavailable"
+                            title="سرور فقط هش توکن دعوت را نگه می‌دارد و توکن خام تنها یک‌بار هنگام صدور بازگردانده می‌شود."
                           >
                             <span className="material-symbols-outlined hr-candidates__row-button-icon">
-                              open_in_new
+                              lock
                             </span>
-                            <span>آزمایش</span>
-                          </button>
-                        )}
+                            <span>لینک قابل بازیابی نیست</span>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
 
-                        <button
-                          type="button"
-                          onClick={() => setCancelTarget(cand)}
-                          disabled={!canCancel}
-                          className="hr-candidates__row-button hr-candidates__row-button--cancel"
-                        >
-                          لغو آزمون
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-
-              {filteredAssignments.length === 0 && (
+              {!isLoadingCandidates && candidatesError && (
                 <tr>
-                    <td colSpan={6} className="hr-candidates__empty-state">
-                    موردی با فیلترهای انتخابی یافت نشد.
+                  <td colSpan={5} className="hr-candidates__empty-state" role="alert">
+                    <span>{candidatesError}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        selectedExamId !== null && void loadCandidates(selectedExamId)
+                      }
+                      className="hr-management__list-retry"
+                    >
+                      تلاش دوباره
+                    </button>
+                  </td>
+                </tr>
+              )}
+
+              {!isLoadingCandidates && !candidatesError && filteredCandidates.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="hr-candidates__empty-state">
+                    {candidates.length === 0
+                      ? 'برای این آزمون هنوز داوطلبی ثبت نشده است.'
+                      : 'موردی با فیلترهای انتخابی یافت نشد.'}
                   </td>
                 </tr>
               )}
@@ -508,26 +922,22 @@ export const CandidatesView: React.FC = () => {
         </div>
       </section>
 
-      {/* Cancel Confirmation Modal */}
-      {cancelTarget && (
+      {/* Exam Cancellation Confirmation Modal */}
+      {isCancelDialogOpen && selectedExam && (
         <div
           className="hr-candidates__cancel-overlay"
-          onClick={() => setCancelTarget(null)}
+          onClick={() => setIsCancelDialogOpen(false)}
         >
-          <div
-            className="hr-candidates__cancel-dialog"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="hr-candidates__cancel-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="hr-candidates__cancel-heading">
               <div className="hr-candidates__cancel-icon-box">
                 <span className="material-symbols-outlined hr-candidates__cancel-icon">cancel</span>
               </div>
               <div>
-                <h3 className="hr-candidates__cancel-title">لغو دعوت‌نامه آزمون</h3>
+                <h3 className="hr-candidates__cancel-title">لغو آزمون</h3>
                 <p className="hr-candidates__cancel-copy">
-                  آیا از لغو آزمون <strong className="hr-candidates__cancel-candidate">{cancelTarget.candidateName}</strong>{' '}
-                  برای قالب «{cancelTarget.templateTitle}» اطمینان دارید؟ پس از لغو، لینک دعوت غیرفعال
-                  خواهد شد.
+                  آیا از لغو آزمون <strong className="hr-candidates__cancel-candidate">{selectedExam.name}</strong>{' '}
+                  اطمینان دارید؟ پس از لغو، دعوت‌نامه‌های این آزمون دیگر قابل استفاده نخواهند بود.
                 </p>
               </div>
             </div>
@@ -535,20 +945,18 @@ export const CandidatesView: React.FC = () => {
             <div className="hr-candidates__cancel-actions">
               <button
                 type="button"
-                onClick={() => setCancelTarget(null)}
+                onClick={() => setIsCancelDialogOpen(false)}
                 className="hr-candidates__cancel-dismiss"
               >
                 انصراف
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  cancelAssignment(cancelTarget.id);
-                  setCancelTarget(null);
-                }}
+                onClick={() => void handleCancelExam()}
+                disabled={isCancelling}
                 className="hr-candidates__cancel-confirm"
               >
-                تأیید و لغو آزمون
+                {isCancelling ? 'در حال لغو...' : 'تأیید و لغو آزمون'}
               </button>
             </div>
           </div>

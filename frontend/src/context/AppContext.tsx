@@ -1,21 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_ATTEMPTS,
-  INITIAL_CANDIDATE_ASSIGNMENTS,
   INITIAL_DIAGNOSTIC_EVENTS,
   INITIAL_EXAM_REPORTS,
   INITIAL_HR_ACCOUNTS,
   INITIAL_OPERATIONAL_ERRORS,
   INITIAL_TECH_SERVICES,
   INITIAL_TECHNICAL_LOGS,
-  INITIAL_TEMPLATES,
 } from '../data/seedData';
 import type {
-  CandidateAssignment,
   DiagnosticEventItem,
   ExamAttempt,
   ExamReportSummary,
-  ExamTemplate,
   HealthPreset,
   HrAccount,
   HrDecision,
@@ -46,8 +42,6 @@ interface PersistedState {
   techOpsTab: TechOpsTab;
   activeCandidateToken: string;
   hrAccounts: HrAccount[];
-  templates: ExamTemplate[];
-  assignments: CandidateAssignment[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
   healthPreset: HealthPreset;
@@ -67,10 +61,8 @@ function buildInitialState(): PersistedState {
     hrExamSection: 'candidates',
     selectedExamReportId: 'rep-ops',
     techOpsTab: 'overview',
-    activeCandidateToken: INITIAL_CANDIDATE_ASSIGNMENTS[0].inviteToken,
+    activeCandidateToken: '',
     hrAccounts: INITIAL_HR_ACCOUNTS,
-    templates: INITIAL_TEMPLATES,
-    assignments: INITIAL_CANDIDATE_ASSIGNMENTS,
     examReports: INITIAL_EXAM_REPORTS,
     attempts: INITIAL_ATTEMPTS,
     healthPreset: 'agent-lag',
@@ -93,8 +85,6 @@ function loadState(): PersistedState {
       ...defaults,
       ...parsed,
       hrAccounts: parsed.hrAccounts?.length ? parsed.hrAccounts : defaults.hrAccounts,
-      templates: parsed.templates?.length ? parsed.templates : defaults.templates,
-      assignments: parsed.assignments?.length ? parsed.assignments : defaults.assignments,
       examReports: parsed.examReports?.length ? parsed.examReports : defaults.examReports,
       attempts: parsed.attempts?.length ? parsed.attempts : defaults.attempts,
       operationalErrors: parsed.operationalErrors?.length ? parsed.operationalErrors : defaults.operationalErrors,
@@ -176,8 +166,6 @@ interface AppContextValue {
   activeCandidateToken: string;
   currentUser: StaffUser | null;
   hrAccounts: HrAccount[];
-  templates: ExamTemplate[];
-  assignments: CandidateAssignment[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
   healthPreset: HealthPreset;
@@ -193,25 +181,11 @@ interface AppContextValue {
   logoutStaff: () => void;
   toggleHrAdmin: (accountId: string) => void;
   createHrAccount: (payload: { firstName: string; lastName: string; username: string; roleTitle?: string }) => HrAccount;
-  isTemplateLocked: (templateId: string) => boolean;
-  createTemplate: (template: Omit<ExamTemplate, 'id' | 'code'>) => ExamTemplate;
-  updateTemplate: (templateId: string, updated: Partial<ExamTemplate>) => void;
-  renameTemplate: (templateId: string, newTitle: string) => void;
-  deleteTemplate: (templateId: string) => boolean;
-  createAssignment: (payload: {
-    candidateName: string;
-    contact: string;
-    templateId: string;
-    expiryHours: number;
-    durationMinutes: number;
-  }) => CandidateAssignment;
-  cancelAssignment: (assignmentId: string) => void;
   updateAttemptDecision: (attemptId: string, decision: HrDecision, hrNote?: string) => void;
   submitCandidateAttempt: (payload: {
     assignmentToken?: string;
     candidateName: string;
-    templateId: string;
-    score: number;
+    templateId: number;
     durationMinutes: number;
     tabExitCount: number;
     copyCount: number;
@@ -407,138 +381,6 @@ export const AppProvider: React.FC<{
     [showToast],
   );
 
-  const isTemplateLocked = useCallback(
-    (templateId: string) => {
-      if (templateId === 'backend') return true;
-      return state.assignments.some((a) => a.templateId === templateId && a.status === 'in_progress');
-    },
-    [state.assignments],
-  );
-
-  const createTemplate = useCallback(
-    (template: Omit<ExamTemplate, 'id' | 'code'>) => {
-      const id = `tpl-${Date.now()}`;
-      const code = `TMP-${toFa(Math.floor(8100 + Math.random() * 899))}`;
-      const created: ExamTemplate = {
-        ...template,
-        id,
-        code,
-        questionCount: template.questions.length,
-      };
-      setState((prev) => ({
-        ...prev,
-        templates: [created, ...prev.templates],
-      }));
-      showToast(`قالب جدید «${created.title}» ذخیره شد.`, 'success');
-      return created;
-    },
-    [showToast],
-  );
-
-  const updateTemplate = useCallback(
-    (templateId: string, updated: Partial<ExamTemplate>) => {
-      setState((prev) => ({
-        ...prev,
-        templates: prev.templates.map((t) =>
-          t.id === templateId
-            ? {
-                ...t,
-                ...updated,
-                questionCount: updated.questions ? updated.questions.length : updated.questionCount ?? t.questionCount,
-              }
-            : t,
-        ),
-      }));
-      showToast('تغییرات قالب آزمون با موفقیت ذخیره شد.', 'success');
-    },
-    [showToast],
-  );
-
-  const renameTemplate = useCallback(
-    (templateId: string, newTitle: string) => {
-      setState((prev) => ({
-        ...prev,
-        templates: prev.templates.map((t) => (t.id === templateId ? { ...t, title: newTitle.trim() } : t)),
-      }));
-      showToast(`نام قالب به «${newTitle.trim()}» تغییر یافت.`, 'success');
-    },
-    [showToast],
-  );
-
-  const deleteTemplate = useCallback(
-    (templateId: string) => {
-      if (isTemplateLocked(templateId)) {
-        showToast('قالب دارای آزمون فعال غیرقابل حذف است.', 'warning');
-        return false;
-      }
-      setState((prev) => ({
-        ...prev,
-        templates: prev.templates.filter((t) => t.id !== templateId),
-      }));
-      showToast('قالب آزمون با موفقیت حذف گردید.', 'success');
-      return true;
-    },
-    [isTemplateLocked, showToast],
-  );
-
-  const createAssignment = useCallback(
-    (payload: {
-      candidateName: string;
-      contact: string;
-      templateId: string;
-      expiryHours: number;
-      durationMinutes: number;
-    }) => {
-      const tpl = state.templates.find((t) => t.id === payload.templateId) ?? state.templates[0];
-      const parts = payload.candidateName.trim().split(/\s+/);
-      const initials =
-        parts.length >= 2
-          ? `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`
-          : (payload.candidateName.trim().slice(0, 2) || 'دا');
-      const token = `${Math.random().toString(36).slice(2, 6)}-${Math.floor(1000 + Math.random() * 8999)}`;
-      const expiryLabel =
-        payload.expiryHours === 168 ? '۷ روز مانده' : `${toFa(payload.expiryHours)} ساعت مانده`;
-      const created: CandidateAssignment = {
-        id: `cand-${Date.now()}`,
-        candidateName: payload.candidateName.trim(),
-        contact: payload.contact.trim() || 'candidate@okala.ir',
-        initials,
-        templateId: tpl.id,
-        templateTitle: tpl.title.split('(')[0].trim(),
-        templateSubtitle: tpl.subtitle,
-        expiryHours: payload.expiryHours,
-        expiryLabel,
-        durationMinutes: payload.durationMinutes,
-        questionCount: tpl.questionCount,
-        status: 'pending',
-        inviteToken: token,
-        inviteUrl: `https://okala.ir/exam/inv/${token}`,
-      };
-      setState((prev) => ({
-        ...prev,
-        assignments: [created, ...prev.assignments],
-      }));
-      showToast(`لینک آزمون برای ${created.candidateName} ایجاد شد.`, 'success');
-      return created;
-    },
-    [state.templates, showToast],
-  );
-
-  const cancelAssignment = useCallback(
-    (assignmentId: string) => {
-      setState((prev) => ({
-        ...prev,
-        assignments: prev.assignments.map((a) =>
-          a.id === assignmentId
-            ? { ...a, status: 'canceled', expiryHours: 0, expiryLabel: 'لغوشده' }
-            : a,
-        ),
-      }));
-      showToast('آزمون داوطلب با موفقیت لغو شد.', 'info');
-    },
-    [showToast],
-  );
-
   const updateAttemptDecision = useCallback(
     (attemptId: string, decision: HrDecision, hrNote?: string) => {
       setState((prev) => ({
@@ -562,8 +404,7 @@ export const AppProvider: React.FC<{
     (payload: {
       assignmentToken?: string;
       candidateName: string;
-      templateId: string;
-      score: number;
+      templateId: number;
       durationMinutes: number;
       tabExitCount: number;
       copyCount: number;
@@ -575,16 +416,10 @@ export const AppProvider: React.FC<{
         parts.length >= 2
           ? `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`
           : (payload.candidateName.trim().slice(0, 2) || 'دا');
-      const reportMatch =
-        state.examReports.find((r) =>
-          payload.templateId === 'react'
-            ? r.id === 'rep-react'
-            : payload.templateId === 'qa'
-              ? r.id === 'rep-qa'
-              : payload.templateId === 'bi'
-                ? r.id === 'rep-bi'
-                : r.id === 'rep-ops',
-        ) ?? state.examReports[0];
+      // The candidate never receives an answer key, so this flow cannot compute a
+      // score. The attempt is recorded as submitted and left unscored; scoring is
+      // the Backend's responsibility.
+      const reportMatch = state.examReports[0];
 
       const newAttempt: ExamAttempt = {
         id: `ATT-${Date.now()}`,
@@ -596,7 +431,7 @@ export const AppProvider: React.FC<{
         startTime: '۱۴۰۳/۰۸/۲۸ - لحظاتی پیش',
         endTime: '۱۴۰۳/۰۸/۲۸ - اکنون',
         netDurationMinutes: Math.max(1, payload.durationMinutes),
-        score: payload.score,
+        score: null,
         recordingStatus: 'کامل',
         recordingDetail: `ضبط کامل (${toFa(Math.max(1, payload.durationMinutes))} دقیقه)`,
         eventsCount: payload.tabExitCount + payload.copyCount,
@@ -610,7 +445,7 @@ export const AppProvider: React.FC<{
           payload.tabExitCount === 0 && payload.copyCount === 0
             ? 'آزمون داوطلب به‌صورت آنلاین در سامانه اجرا و بدون هیچ رخداد نظارتی ثبت نهایی گردید.'
             : `در طول آزمون ${toFa(payload.tabExitCount)} تغییر فوکوس و ${toFa(payload.copyCount)} تلاش کپی توسط مرورگر ثبت شده است.`,
-        hrDecision: payload.score >= 70 ? 'نیازمند بررسی' : 'ردشده',
+        hrDecision: 'نیازمند بررسی',
         events: [
           {
             id: 1,
@@ -626,7 +461,7 @@ export const AppProvider: React.FC<{
             eventType: 'ثبت قطعی پاسخنامه',
             severity: 'عادی',
             duration: `${toFa(Math.max(1, payload.durationMinutes))} دقیقه`,
-            description: `پاسخنامه با نمره ${toFa(payload.score)} از ۱۰۰ در سرور ثبت شد.`,
+            description: 'پاسخنامه داوطلب در سرور ثبت شد و در انتظار تصحیح است.',
           },
         ],
       };
@@ -634,22 +469,11 @@ export const AppProvider: React.FC<{
       setState((prev) => ({
         ...prev,
         attempts: [newAttempt, ...prev.attempts],
-        assignments: payload.assignmentToken
-          ? prev.assignments.map((a) =>
-              a.inviteToken === payload.assignmentToken
-                ? { ...a, status: 'completed', expiryHours: 0, expiryLabel: 'تکمیل‌شده' }
-                : a,
-            )
-          : prev.assignments,
         examReports: prev.examReports.map((r) =>
           r.id === reportMatch.id
             ? {
                 ...r,
                 totalAttempts: r.totalAttempts + 1,
-                successCount: payload.score >= 70 ? r.successCount + 1 : r.successCount,
-                avgScore: Number(
-                  (((r.avgScore * r.totalAttempts + payload.score) / (r.totalAttempts + 1))).toFixed(1),
-                ),
               }
             : r,
         ),
@@ -716,8 +540,6 @@ export const AppProvider: React.FC<{
     activeCandidateToken: state.activeCandidateToken,
     currentUser,
     hrAccounts: state.hrAccounts,
-    templates: state.templates,
-    assignments: state.assignments,
     examReports: state.examReports,
     attempts: state.attempts,
     healthPreset: state.healthPreset,
@@ -733,13 +555,6 @@ export const AppProvider: React.FC<{
     logoutStaff,
     toggleHrAdmin,
     createHrAccount,
-    isTemplateLocked,
-    createTemplate,
-    updateTemplate,
-    renameTemplate,
-    deleteTemplate,
-    createAssignment,
-    cancelAssignment,
     updateAttemptDecision,
     submitCandidateAttempt,
     setHealthPreset,

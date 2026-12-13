@@ -36,35 +36,44 @@ export interface HrAccount {
   createdAt: number;
 }
 
-export interface QuestionOption {
-  id: string;
-  text: string;
-  isCorrect: boolean;
+/**
+ * Reusable exam-template types, aligned with the Backend contracts in
+ * `backend/app/schemas/exam_template.py` and
+ * `backend/app/schemas/exam_template_question.py`.
+ *
+ * Every identifier is the Backend numeric primary key. There is no `code`,
+ * `durationMinutes`, `topicDistribution`, `topic`, `type`, or `explanation`:
+ * the Backend template/question contract has no such fields, and exam duration
+ * belongs to Exam creation rather than to a reusable template.
+ */
+
+/** One answer option of a template question, including its correctness flag. */
+export interface TemplateQuestionOption {
+  id: number;
+  option_text: string;
+  position: number;
+  is_correct: boolean;
 }
 
+/** One question inside a reusable template, as authorized HR sees it. */
 export interface TemplateQuestion {
-  id: string;
-  topic: string;
-  points: number;
-  type: 'single' | 'multi';
-  prompt: string;
-  imageName?: string;
-  imageSize?: string;
-  imageDataUrl?: string;
-  options: QuestionOption[];
-  explanation?: string;
+  id: number;
+  question_text: string;
+  score: number;
+  image_reference: string | null;
+  position: number;
+  options: TemplateQuestionOption[];
 }
 
+/** The template record itself. Questions are fetched separately. */
 export interface ExamTemplate {
-  id: string;
-  code: string;
-  title: string;
-  subtitle: string;
-  icon: string;
-  durationMinutes: number;
-  questionCount: number;
-  questions: TemplateQuestion[];
-  topicDistribution: { label: string; percentage: number; count: number }[];
+  id: number;
+  name: string;
+  description: string | null;
+  created_by_hr_user_id: number;
+  created_at: string;
+  updated_at: string;
+  question_count: number;
 }
 
 export type CandidateExamStatus = 'pending' | 'in_progress' | 'completed' | 'canceled';
@@ -74,7 +83,7 @@ export interface CandidateAssignment {
   candidateName: string;
   contact: string;
   initials: string;
-  templateId: string;
+  templateId: number;
   templateTitle: string;
   templateSubtitle: string;
   expiryHours: number;
