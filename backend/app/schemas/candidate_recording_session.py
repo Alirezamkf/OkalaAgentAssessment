@@ -1,8 +1,15 @@
-"""Candidate-facing recording-session API contract for Issue #117.
+"""Candidate-facing recording-session API contract for Issue #117 / Issue #144.
 
-The invitation token is the only credential. Attempt identifiers, storage
+The invitation token authenticates the candidate. Attempt identifiers, storage
 references, media bytes, candidate details, and assessment lifecycle fields are
 never accepted or returned at this boundary.
+
+Issue #144 adds no field here. ``session_id`` was already part of this contract
+as a logical correlation identifier, and the issue makes it the browser-session
+ownership key as well: its hash is compared against
+``assessment_attempts.active_session_id_hash``. Because the key already travelled
+on this request, ownership needs no new field, no new endpoint, and no second
+credential alongside it.
 """
 
 from datetime import datetime
@@ -13,10 +20,6 @@ from pydantic import Field, SkipValidation, StrictInt, computed_field, field_val
 
 from app.models.recording_metadata import RecordingStatus
 from app.schemas.base import StrictModel
-from app.schemas.candidate_session_capability import (
-    SessionCapabilityRequestFields,
-    SessionCapabilityResponseFields,
-)
 from app.schemas.recording_session import RECORDING_SOURCES, RecordingSource, RecordingSourceResult
 
 MIN_TOKEN_LENGTH = 16
@@ -31,18 +34,22 @@ class CandidateRecordingSessionInputError(ValueError):
     """A fixed, non-sensitive request error."""
 
 
-class CandidateRecordingSessionRequest(SessionCapabilityRequestFields):
+class CandidateRecordingSessionRequest(StrictModel):
     """Initialize one source or request one approved transition for that source.
 
     Omitting status initializes the source as Pending. Supplying status requests
     a transition from its currently persisted status. The backend validates the
     transition graph and remains authoritative.
 
-    Issue #144 adds ``session_capability``, the browser-generated ownership
-    credential. The browser makes it, persists it, and presents it; the Backend
-    only checks its shape and compares its digest. It is inherited from
-    ``SessionCapabilityRequestFields`` so the redaction of the value in
-    ``repr()`` is defined once.
+    Issue #144 makes ``session_id`` the browser-session ownership key. It is
+    typed as a UUID so the shape is enforced at the boundary, and it is the only
+    ownership material the client sends: the Backend hashes it and compares the
+    hash to the persisted owner. The raw value is never stored, logged, or
+    returned.
+
+    Unknown fields remain rejected by ``StrictModel``, so a smuggled
+    ``active_session_id_hash``, ``attempt_id``, ``candidate_id``, or ``is_owner``
+    cannot enter through this contract.
     """
 
     token: Annotated[str, SkipValidation]
@@ -82,10 +89,10 @@ def validate_candidate_recording_session_request(
 class CandidateRecordingRecoveryState(StrictModel):
     """Backend snapshot of the attempt-wide recording recovery window.
 
-    ``session_id`` remains a logical correlation identifier. The invitation
-    bearer token and resolved active attempt establish ownership; this response
-    does not imply that a database session row or persisted session id exists.
-    Internet connectivity is intentionally absent from recording pause state.
+    ``session_id`` is the browser-session ownership key (Issue #144), not a
+    database session row: the response does not imply that a persisted session
+    row or session id exists. Internet connectivity is intentionally absent from
+    recording pause state.
     """
 
     paused: bool
@@ -103,15 +110,14 @@ class CandidateRecordingRecoveryState(StrictModel):
         return value
 
 
-class CandidateRecordingSessionResponse(SessionCapabilityResponseFields):
+class CandidateRecordingSessionResponse(StrictModel):
     """Persisted source states without attempt identity or private metadata.
 
-    Issue #144 adds ``session_capability`` as a permanently ``None`` compatibility
-    slot. The browser already holds the capability it generated, so there is
-    nothing for the Backend to hand back, and re-issuing one would recreate the
-    exposure the browser-generated design removes. The key is retained so a
-    client that still reads it does not break while the value it reads is never a
-    credential.
+    Deliberately absent: the owner hash, the raw ``session_id`` beyond the
+    caller's own echo, the attempt id, the candidate id, the invitation token,
+    and every recording field. The owner hash is what the server stores so that
+    it never has to store the ``session_id``; returning it would defeat the
+    point.
     """
 
     session_id: UUID

@@ -41,8 +41,8 @@ from app.services.recording_interruption import (
 )
 from app.services.candidate_reentry import (
     AttemptNotEligibleForSessionError,
-    SessionCapabilityRejectedError,
     SessionClaimedError,
+    SessionIdRejectedError,
     establish_session,
 )
 from app.services.invitation_validation import validate_invitation_token
@@ -163,20 +163,20 @@ def update_candidate_recording_session(
             raise _unavailable()
 
         # Issue #144: every recording-session call passes through the session
-        # ownership guard first. The browser generated its capability and
-        # persisted it before this request, so the first call on an unowned
-        # attempt claims it by storing only the digest; every later call must
-        # present the same capability, and a different browser is refused and
-        # recorded. This runs before any source reaches Recording, so the attempt
-        # is never left unowned for a second browser to take over.
+        # ownership guard first. ``session_id`` is the browser-session ownership
+        # key, so the first call on an unowned attempt claims it by storing only
+        # the SHA-256 hash of that id; every later call must present the same id,
+        # and a different browser is refused and recorded. This runs before any
+        # source reaches Recording, so the attempt is never left unowned for a
+        # second browser to take over.
         #
-        # The Backend holds no derivation key and generates nothing here: there is
-        # no server-side secret to configure, and no recovery path that could
-        # re-issue a capability to a browser that did not generate it.
+        # The same ``session_id`` arrives on the webcam request, the screen
+        # request, and every retry of either, which is exactly why those are
+        # treated as one browser session rather than as competing ones.
         claim = establish_session(
             db,
             attempt.id,
-            request.session_capability,
+            request.session_id,
         )
 
         if request.status is None:
@@ -260,9 +260,6 @@ def update_candidate_recording_session(
             session_id=request.session_id,
             sources=tuple(_source_result(row) for row in state.sources),
             recovery=_recovery_result(db, attempt.id),
-            # Always None: the browser already holds the capability it
-            # generated, and the Backend never returns the raw value.
-            session_capability=claim.capability,
         )
         db.commit()
         return response
@@ -291,20 +288,17 @@ def update_candidate_recording_session(
         # already uses.
         db.commit()
         raise _unavailable() from None
-    except SessionCapabilityRejectedError:
-        # The request is incomplete: claiming an unowned attempt needs the
-        # capability the browser generated for itself, and none usable was
-        # presented. This is the client's error, so it is a 422 rather than a 500,
-        # and the Frontend can fix it by generating a capability, persisting it,
-        # and resending. Nothing was written, so the attempt is still unowned and
-        # still claimable by a corrected request.
-        #
-        # The detail is fixed and carries no input, so the capability cannot be
-        # echoed back through the error body.
+    except SessionIdRejectedError:
+        # The request carried no usable ``session_id``. The contract types it as
+        # a UUID, so a real request is refused by the parser before reaching this
+        # handler; this exists so a direct service call fails closed. Nothing was
+        # written, so the attempt is still unowned and still claimable by a
+        # corrected request. The detail is fixed and carries no input, so the
+        # presented value cannot be echoed back through the error body.
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A session capability is required to establish a recording session",
+            detail="A session id is required to establish a recording session",
         ) from None
     except (
         AttemptNotEligibleForSessionError,

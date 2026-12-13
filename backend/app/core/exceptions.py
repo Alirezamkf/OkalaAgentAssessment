@@ -3,23 +3,23 @@
 FastAPI's default ``RequestValidationError`` handler copies Pydantic's
 ``exc.errors()`` into the 422 body, and each error dict carries an ``input`` key
 holding the value that was rejected. For an ordinary field that is a convenience.
-For a bearer credential it is a disclosure: a client that sends its live session
-capability under the wrong field name -- ``capability`` instead of
-``session_capability``, or a capability pasted into ``session_id`` -- gets that
-capability echoed back verbatim, and a 422 body is exactly what error trackers,
-APM tools, and analytics capture. Issue #144 promises the capability never
-appears in a ``422``.
+For an ownership key it is a disclosure: a client that sends its live
+``session_id`` under the wrong field name -- ``sessionId`` instead of
+``session_id``, or a session id pasted into another field -- gets that value
+echoed back verbatim, and a 422 body is exactly what error trackers, APM tools,
+and analytics capture. Issue #144 promises the raw ``session_id`` never appears
+in a ``422``, a log line, or an API response.
 
 ``input`` is therefore dropped from *every* validation error, whatever its type.
 Restricting the rule to ``extra_forbidden`` would leave the guarantee true only
-for the field names someone remembered to enumerate: a capability in
-``session_id`` fails ``uuid_parsing`` instead and would be echoed just as
-readily. ``type``, ``loc``, ``msg``, ``ctx``, and ``url`` all survive, so a client
-still learns what was wrong and where -- which is what it needs, because the
-submitted value is the one thing it already knows: it sent it.
+for the field names someone remembered to enumerate: a session id in the wrong
+place fails ``uuid_parsing`` instead and would be echoed just as readily.
+``type``, ``loc``, ``msg``, ``ctx``, and ``url`` all survive, so a client still
+learns what was wrong and where -- which is what it needs, because the submitted
+value is the one thing it already knows: it sent it.
 
 Nothing is logged here. The handler returns a response and writes no log line, so
-a rejected credential cannot reach the logs through this path either.
+a rejected ownership key cannot reach the logs through this path either.
 """
 
 from typing import Any
