@@ -1,4 +1,4 @@
-﻿"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
+"""Verify the HR session migration on an isolated SQLite database (Issue #82)."""
 
 import importlib.util
 from pathlib import Path

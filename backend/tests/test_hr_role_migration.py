@@ -1,4 +1,4 @@
-﻿"""Role column is part of the baseline schema; no role-table revision exists."""
+"""Role column is part of the baseline schema; no role-table revision exists."""
 
 from pathlib import Path
 
