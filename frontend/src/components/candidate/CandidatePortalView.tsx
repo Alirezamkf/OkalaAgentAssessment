@@ -10,6 +10,8 @@ import {
   USABLE_INVITATION_OUTCOME,
   describeUnusableOutcome,
   validateCandidateInvitation,
+  submitCandidateConsent,
+  verifyCandidateIdentity,
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import '@/styles/candidate/portal.css';
@@ -69,30 +71,41 @@ export const CandidatePortalView: React.FC = () => {
   const { activeCandidateToken, submitCandidateAttempt, navigate, showToast } = useApp();
 
   // The invitation token is the only credential a candidate has, and it arrives
-  // in the invitation link. There is no local fallback: without a token there is
-  // no invitation, and no seed assignment stands in for one.
-  const invitationToken = activeCandidateToken?.trim() ?? '';
+  // in the invitation link. Tokens are opaque credentials and are sent exactly
+  // as received; there is no local assignment fallback.
+  const invitationToken = activeCandidateToken ?? '';
 
   const [step, setStep] = useState<CandidateStep>('login');
   const [loginMode, setLoginMode] = useState<CandidateLoginPreview>('both');
-  const [phone, setPhone] = useState('09123456789');
-  const [email, setEmail] = useState('amir.rezaei@example.com');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [phoneRegion] = useState('IR');
   const [lockSeconds, setLockSeconds] = useState(54);
   const [consentAgreed, setConsentAgreed] = useState(true);
+  const [isSubmittingConsent, setIsSubmittingConsent] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
 
   // What the Backend says about this invitation: exam name and duration come
   // from the exam, not from any template, and never from seed data.
   const [invitation, setInvitation] = useState<InvitationValidation | null>(null);
+  const [invitationTokenForState, setInvitationTokenForState] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
+  const [identityVerified, setIdentityVerified] = useState(false);
+  const [identityError, setIdentityError] = useState<string | null>(null);
+  const [isVerifyingIdentity, setIsVerifyingIdentity] = useState(false);
 
-  const examTitle = invitation?.exam_name ?? 'قالب آزمون اختصاصی';
-  const examDurationMinutes = invitation?.exam_duration_minutes ?? 25;
-
-  // Without a token there is no invitation to validate, so the portal says so
-  // rather than rendering a login form for a link that cannot work.
-  const invitationProblem = invitationToken
-    ? invitationError
-    : 'توکن دعوت‌نامه در دسترس نیست.';
+  const usableInvitation =
+    invitationTokenForState === invitationToken ? invitation : null;
+  const isValidatingInvitation =
+    Boolean(invitationToken) && invitationTokenForState !== invitationToken;
+  const effectiveInvitationError = !invitationToken
+    ? 'دعوت‌نامه آزمون در دسترس نیست.'
+    : invitationTokenForState === invitationToken
+      ? invitationError
+      : null;
+  const examTitle = usableInvitation?.exam_name ?? 'قالب آزمون اختصاصی';
+  const examDurationMinutes = usableInvitation?.exam_duration_minutes ?? 25;
+  const invitationProblem = effectiveInvitationError;
 
   // Equipment Check State
   const [camReady, setCamReady] = useState(true);
@@ -129,8 +142,7 @@ export const CandidatePortalView: React.FC = () => {
   // from the exam, not from any template, and never from seed data.
   useEffect(() => {
     if (!invitationToken) {
-      // No token means no invitation. The message is derived at render time
-      // instead of being pushed into state from the effect body.
+
       return;
     }
     const controller = new AbortController();
@@ -138,15 +150,19 @@ export const CandidatePortalView: React.FC = () => {
       validateCandidateInvitation(invitationToken, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
-          setInvitation(result);
-          // A 200 does not mean the invitation is usable: the Backend reports
-          // "Invalid Token", "Expired", "Cancelled" and the rest with the same
-          // status. Only "Eligible" may proceed.
-          setInvitationError(
-            result.outcome === USABLE_INVITATION_OUTCOME
-              ? null
-              : describeUnusableOutcome(result.outcome),
-          );
+          if (result.outcome === 'Eligible' || result.outcome === 'In Progress') {
+            setInvitation(result);
+            setInvitationTokenForState(invitationToken);
+            setInvitationError(
+              result.outcome === USABLE_INVITATION_OUTCOME
+                ? null
+                : describeUnusableOutcome(result.outcome),
+            );
+          } else {
+            setInvitation(null);
+            setInvitationTokenForState(invitationToken);
+            setInvitationError(describeUnusableOutcome(result.outcome));
+          }
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -247,22 +263,60 @@ export const CandidatePortalView: React.FC = () => {
 
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (loginMode === 'lockout' && lockSeconds > 0) return;
-    if (loginMode !== 'phone_only' && !email.includes('@')) {
-      setLoginMode('validation_error');
+    if (isValidatingInvitation || !usableInvitation || effectiveInvitationError) {
+      showToast(effectiveInvitationError ?? 'در حال بررسی دعوت‌نامه هستیم.', 'error');
       return;
     }
-    if (loginMode !== 'email_only' && phone.trim().length < 10) {
-      setLoginMode('validation_error');
+    setIdentityError(null);
+    setIsVerifyingIdentity(true);
+    void verifyCandidateIdentity({
+      token: invitationToken,
+      ...(email.trim() ? { email: email.trim() } : {}),
+      ...(phone.trim() ? { phone: phone.trim(), phone_region: phoneRegion } : {}),
+    })
+      .then((result) => {
+        if (result.outcome !== 'Verified') {
+          setIdentityVerified(false);
+          setIdentityError('اطلاعات واردشده با دعوت‌نامه مطابقت ندارد.');
+          return;
+        }
+        setIdentityVerified(true);
+        setIdentityError(null);
+        setStep('consent');
+      })
+      .catch((error: unknown) => {
+        setIdentityVerified(false);
+        setIdentityError(error instanceof Error ? error.message : 'احراز هویت ناموفق بود.');
+      })
+      .finally(() => setIsVerifyingIdentity(false));
+  };
+
+  const handleConsentSubmit = () => {
+    if (
+      !consentAgreed ||
+      !identityVerified ||
+      !usableInvitation ||
+      invitationTokenForState !== invitationToken ||
+      isSubmittingConsent
+    ) {
       return;
     }
-    // A real invitation link is authorized by the Backend before the candidate
-    // is taken any further. An unusable token is reported, never stepped past.
-    if (invitationToken && invitationProblem) {
-      showToast(invitationProblem, 'error');
-      return;
-    }
-    setStep('consent');
+
+    setConsentError(null);
+    setIsSubmittingConsent(true);
+    void submitCandidateConsent(invitationToken)
+      .then((response) => {
+        if (response.accepted !== true) {
+          setConsentError('رضایت‌نامه برای این دعوت‌نامه تأیید نشد.');
+          return;
+        }
+        setStep('equipment');
+      })
+      .catch((error: unknown) => {
+        setConsentError(error instanceof Error ? error.message : 'ثبت رضایت‌نامه ناموفق بود.');
+      })
+      .finally(() => setIsSubmittingConsent(false));
+
   };
 
   const handleFinishExam = () => {
@@ -461,6 +515,7 @@ export const CandidatePortalView: React.FC = () => {
                       {invitationProblem
                         ? 'دعوت‌نامه معتبر نیست'
                         : `دعوت‌نامه معتبر: ${invitation?.exam_name ?? 'داوطلب گرامی'}`}
+                      دعوت‌نامه معتبر
                     </span>
                     <h1 className="text-[22px] font-extrabold text-text-main mb-1">
                       ورود به آزمون تخصصی اکالا
@@ -493,6 +548,18 @@ export const CandidatePortalView: React.FC = () => {
                   {loginMode === 'validation_error' && (
                     <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
                       شماره همراه یا ایمیل وارد شده با اطلاعات ثبت‌شده در دعوت‌نامه مطابقت ندارد.
+                    </div>
+                  )}
+
+                  {effectiveInvitationError && (
+                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
+                      {effectiveInvitationError}
+                    </div>
+                  )}
+
+                  {identityError && (
+                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
+                      {identityError}
                     </div>
                   )}
 
@@ -529,7 +596,7 @@ export const CandidatePortalView: React.FC = () => {
 
                     <button
                       type="submit"
-                      disabled={loginMode === 'lockout' && lockSeconds > 0}
+                      disabled={isValidatingInvitation || isVerifyingIdentity || !usableInvitation || Boolean(effectiveInvitationError) || (loginMode === 'lockout' && lockSeconds > 0)}
                       className="w-full h-11 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-[14px] shadow-sm transition-colors disabled:opacity-50"
                     >
                       تأیید و ورود به مرحله بعد
@@ -602,6 +669,12 @@ export const CandidatePortalView: React.FC = () => {
                 </span>
               </label>
 
+              {consentError && (
+                <div className="candidate-state-error border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
+                  {consentError}
+                </div>
+              )}
+
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="button"
@@ -612,8 +685,14 @@ export const CandidatePortalView: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={!consentAgreed}
-                  onClick={() => setStep('equipment')}
+                  disabled={
+                    !consentAgreed ||
+                    !identityVerified ||
+                    !usableInvitation ||
+                    invitationTokenForState !== invitationToken ||
+                    isSubmittingConsent
+                  }
+                  onClick={handleConsentSubmit}
                   className="h-11 px-6 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-[13.5px] disabled:opacity-50"
                 >
                   موافقم و ادامه می‌دهم

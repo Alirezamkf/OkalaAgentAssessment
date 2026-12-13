@@ -107,8 +107,10 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 
 ENDPOINT = "/api/v1/candidates/next-question"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 NOW = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 BASE = NOW - timedelta(minutes=5)
@@ -390,6 +392,8 @@ def seed(
         started_at=resolved_started_at,
         deadline_at=resolved_deadline_at,
         current_question_position=position,
+        active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+        session_generation=1,
     )
     db.add(attempt)
     db.flush()
@@ -408,7 +412,7 @@ def seed(
 
 
 def post(client, token, **extra):
-    return client.post(ENDPOINT, json={"token": token, **extra})
+    return client.post(ENDPOINT, json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1, **extra})
 
 
 def add_outage(db, attempt, source, *, started_at=BASE):
@@ -858,7 +862,7 @@ def test_endpoint_requires_no_hr_authentication(client, db):
 def test_malformed_tokens_are_refused(client, db, token):
     seed(db, position=1)
 
-    response = client.post(ENDPOINT, json={"token": token})
+    response = client.post(ENDPOINT, json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1})
 
     # A blank token is a 422 at the schema boundary; anything else that cannot
     # resolve is the same generic 409. Neither path may reveal why.
@@ -944,7 +948,7 @@ def test_malformed_bodies_are_rejected(client, db):
 def test_whitespace_around_a_valid_token_is_tolerated(client, db):
     world = seed(db, position=1)
 
-    response = client.post(ENDPOINT, json={"token": f"  {world.token}  "})
+    response = client.post(ENDPOINT, json={"token": f"  {world.token}  ", "session_id": TEST_SESSION_ID, "session_generation": 1})
 
     assert response.status_code == 200
 

@@ -179,7 +179,11 @@ def seed(
 def prepare(db, token, at=NOW):
     return prepare_candidate_assessment_attempt(
         db,
-        CandidateAssessmentStartRequest(token=token),
+        CandidateAssessmentStartRequest(
+            token=token,
+            session_id="00000000-0000-0000-0000-000000000001",
+            session_generation=1,
+        ),
         now_fn=lambda: at,
     )
 

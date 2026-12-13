@@ -50,10 +50,12 @@ from app.schemas.candidate_identity_verification import (
 from app.schemas.candidate_question import CandidateQuestion
 from app.schemas.candidate_next_question import CandidateNextQuestionResponse
 from app.schemas.invitation_validation import (
+    CandidateSessionRequest,
     InvitationValidationOutcome,
     InvitationValidationRequest,
     InvitationValidationResponse,
 )
+from app.services.candidate_reentry import require_active_session, SessionClaimedError
 from app.services.candidate_consent import (
     ConsentSubmissionStatus,
     record_candidate_consent,
@@ -632,7 +634,7 @@ def submit_recording_consent(
     status_code=status.HTTP_200_OK,
 )
 def get_current_question(
-    request: InvitationValidationRequest,
+    request: CandidateSessionRequest,
     db: Session = Depends(get_db),
 ) -> CandidateQuestion:
     """Return the question at the attempt's persisted current position.
@@ -693,7 +695,7 @@ def get_current_question(
     """
 
     try:
-        validation = validate_invitation_token(db, request.token)
+        validation = validate_invitation_token(db, request.token, for_update=True)
         attempt = validation.attempt
 
         # Exactly one outcome permits delivery. ``IN_PROGRESS`` is the only
@@ -707,6 +709,7 @@ def get_current_question(
         ):
             db.rollback()
             raise _current_question_not_available()
+        require_active_session(db, attempt.id, request.session_id, request.session_generation)
 
         position = attempt.current_question_position
 
@@ -725,6 +728,9 @@ def get_current_question(
         )
         return question
 
+    except SessionClaimedError:
+        db.rollback()
+        raise _current_question_not_available() from None
     except HTTPException:
         raise
     except CandidateQuestionRetrievalError:
@@ -820,10 +826,17 @@ def save_answer(
 
     try:
         token = validate_candidate_answer_auto_save_request(request)
+        validation = validate_invitation_token(db, token, for_update=True)
+        if validation.attempt is None:
+            raise _answer_not_writable()
+        require_active_session(db, validation.attempt.id, request.session_id, request.session_generation)
         response = save_candidate_answer(db, token, request.answer)
         # The service flushed but did not commit; the route owns the commit.
         # This persists the answer row the response is confirming.
         db.commit()
+    except SessionClaimedError:
+        db.rollback()
+        raise _answer_not_writable() from None
     except CandidateAnswerAutoSaveInputError:
         # Raised before any state is read, so no answer was written and no
         # attempt was touched. The rollback still runs to leave the session clean.
@@ -863,7 +876,7 @@ def save_answer(
     status_code=status.HTTP_200_OK,
 )
 def get_pre_submission_review(
-    request: InvitationValidationRequest,
+    request: CandidateSessionRequest,
     db: Session = Depends(get_db),
 ) -> CandidatePreSubmissionReviewResponse:
     """Return the counts for the attempt resolved by the invitation token.
@@ -880,19 +893,23 @@ def get_pre_submission_review(
     """
 
     try:
-        validation = validate_invitation_token(db, request.token)
+        validation = validate_invitation_token(db, request.token, for_update=True)
         if (
             validation.outcome is not InvitationValidationOutcome.IN_PROGRESS
             or validation.attempt is None
             or validation.invitation is None
         ):
             raise _pre_submission_review_not_available()
+        require_active_session(db, validation.attempt.id, request.session_id, request.session_generation)
 
         review = get_candidate_pre_submission_review(
             db,
             validation.attempt.id,
             validation.invitation.id,
         )
+    except SessionClaimedError:
+        db.rollback()
+        raise _pre_submission_review_not_available() from None
     except HTTPException:
         raise
     except CandidatePreSubmissionReviewError:
@@ -913,7 +930,7 @@ def get_pre_submission_review(
     status_code=status.HTTP_200_OK,
 )
 def navigate_to_next_question_endpoint(
-    request: InvitationValidationRequest,
+    request: CandidateSessionRequest,
     db: Session = Depends(get_db),
 ) -> CandidateNextQuestionResponse:
     """Advance the attempt one question and return the question now current.
@@ -987,6 +1004,10 @@ def navigate_to_next_question_endpoint(
     """
 
     try:
+        validation = validate_invitation_token(db, request.token, for_update=True)
+        if validation.attempt is None:
+            raise _next_question_not_available()
+        require_active_session(db, validation.attempt.id, request.session_id, request.session_generation)
         navigation = navigate_to_next_question(db, request.token)
 
         # The question is read at the position the navigation just persisted, not
@@ -1000,6 +1021,9 @@ def navigate_to_next_question_endpoint(
         # runs after the read so a retrieval failure cannot leave the position
         # advanced with no question returned for it.
         db.commit()
+    except SessionClaimedError:
+        db.rollback()
+        raise _next_question_not_available() from None
     except CandidateNavigationError:
         # Every refusal from Issue #130 (an invitation that does not resolve to
         # an In Progress attempt, an active interruption, a missing or unusable
@@ -1048,7 +1072,7 @@ def navigate_to_next_question_endpoint(
     status_code=status.HTTP_200_OK,
 )
 def submit_assessment(
-    request: InvitationValidationRequest,
+    request: CandidateSessionRequest,
     db: Session = Depends(get_db),
 ) -> CandidateAssessmentSubmissionResponse:
     """Submit the candidate's attempt, or confirm it was already submitted.
@@ -1160,11 +1184,18 @@ def submit_assessment(
     """
 
     try:
+        validation = validate_invitation_token(db, request.token, for_update=True)
+        if validation.attempt is None:
+            raise _submission_not_allowed()
+        require_active_session(db, validation.attempt.id, request.session_id, request.session_generation)
         response = submit_candidate_assessment(db, request.token)
         # The service flushed but did not commit; the route owns the commit. This
         # persists the transition and the completion instant the response is
         # confirming.
         db.commit()
+    except SessionClaimedError:
+        db.rollback()
+        raise _submission_not_allowed() from None
     except (SubmissionNotAllowedError, AttemptExpiredError):
         # Ordinary refusals from Issue #133: an unusable nonblank token, an
         # invitation with no attempt, a Not Started attempt, a terminal status

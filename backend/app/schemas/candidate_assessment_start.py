@@ -93,6 +93,7 @@ construction, raising a fixed domain error with no user input in it.
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Iterator, Literal
+from uuid import UUID
 
 from pydantic import (
     Field,
@@ -176,6 +177,8 @@ class CandidateAssessmentStartRequest(StrictModel):
     token: _UnvalidatedToken = Field(
         description="Invitation bearer token. The only accepted credential.",
     )
+    session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)]
 
     def __repr_args__(self) -> "Iterator[tuple[str, object]]":
         """Render every field except the bearer credential."""

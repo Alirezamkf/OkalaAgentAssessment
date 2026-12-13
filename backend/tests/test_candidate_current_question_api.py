@@ -109,8 +109,10 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 
 ENDPOINT = "/api/v1/candidates/current-question"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 NOW = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
@@ -401,6 +403,8 @@ def seed(
         started_at=resolved_started_at,
         deadline_at=resolved_deadline_at,
         current_question_position=position,
+        active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+        session_generation=1,
     )
     db.add(attempt)
     db.flush()
@@ -414,7 +418,7 @@ def seed(
 
 
 def post(client, token, **extra):
-    return client.post(ENDPOINT, json={"token": token, **extra})
+    return client.post(ENDPOINT, json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1, **extra})
 
 
 def question_id_at(db, attempt_id, position):
@@ -610,7 +614,7 @@ def test_endpoint_requires_no_hr_authentication(client, db):
 
     seeded = seed(db, position=1)
 
-    response = client.post(ENDPOINT, json={"token": seeded.token})
+    response = client.post(ENDPOINT, json={"token": seeded.token, "session_id": TEST_SESSION_ID, "session_generation": 1})
 
     assert response.status_code == 200
     assert "authorization" not in {key.lower() for key in response.request.headers}
@@ -1284,7 +1288,7 @@ def test_raw_token_never_appears_in_logs(client, db, caplog):
         assert post(client, ineligible.token).status_code == 409
         assert post(client, "unknown-token").status_code == 409
         assert client.post(ENDPOINT, json={}).status_code == 422
-        assert client.post(ENDPOINT, json={"token": "   "}).status_code == 422
+        assert client.post(ENDPOINT, json={"token": "   ", "session_id": TEST_SESSION_ID, "session_generation": 1}).status_code == 422
 
     assert seeded.token not in caplog.text
     assert ineligible.token not in caplog.text

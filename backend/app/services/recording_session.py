@@ -118,6 +118,39 @@ class InvalidRecordingMetadataError(RecordingSessionError):
     """A supplied media type or size is not representable on the row."""
 
 
+def retry_failed_source(
+    db: Session,
+    attempt_id: int,
+    source: RecordingSource,
+) -> RecordingMetadata:
+    """Reset one failed initial source for retry on the same Not Started attempt."""
+
+    attempt = _load_eligible_attempt(db, attempt_id)
+    if attempt.status is not AttemptStatus.NOT_STARTED:
+        raise InvalidRecordingTransitionError(
+            "Initial recording retry requires a Not Started attempt"
+        )
+    recording = _find_source(db, attempt_id, source)
+    if recording is None:
+        raise SourceNotInitializedError(
+            f"Recording source {source.value} is not initialized for attempt {attempt_id}"
+        )
+    if recording.status is not RecordingStatus.FAILED:
+        if recording.status is RecordingStatus.STARTING:
+            return recording
+        raise InvalidRecordingTransitionError(
+            f"Initial recording retry requires a Failed source, got {recording.status.value}"
+        )
+
+    recording.status = RecordingStatus.STARTING
+    recording.started_at = None
+    recording.ended_at = None
+    recording.media_type = None
+    recording.file_size_bytes = None
+    db.flush()
+    return recording
+
+
 # An attempt may hold recording metadata while Not Started (initialization
 # happens before the start gate) and while In Progress (a source may be
 # interrupted and recovered during a live attempt). Issue #116 requires both:

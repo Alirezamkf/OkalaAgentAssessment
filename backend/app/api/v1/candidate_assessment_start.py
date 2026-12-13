@@ -22,6 +22,9 @@ from app.services.candidate_assessment_attempt_preparation import (
     AttemptPreparationStatus,
     prepare_candidate_assessment_attempt,
 )
+from app.services.candidate_reentry import require_active_session, SessionClaimedError
+from app.services.invitation_validation import validate_invitation_token
+from app.schemas.candidate_assessment_start import validate_assessment_start_request
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
@@ -76,6 +79,14 @@ def start_candidate_assessment(
     """
 
     try:
+        token = validate_assessment_start_request(request)
+        resolved = validate_invitation_token(db, token, for_update=True)
+        if resolved.attempt is None:
+            db.rollback()
+            raise _not_available()
+        require_active_session(
+            db, resolved.attempt.id, request.session_id, request.session_generation
+        )
         prepared = prepare_candidate_assessment_attempt(db, request)
         if prepared.status not in _PREPARED_STATUSES or prepared.attempt is None:
             db.rollback()
@@ -118,6 +129,9 @@ def start_candidate_assessment(
     except HTTPException:
         db.rollback()
         raise
+    except SessionClaimedError:
+        db.rollback()
+        raise _not_available() from None
     except (StartupOrchestrationError, SQLAlchemyError):
         db.rollback()
         raise _start_failed() from None

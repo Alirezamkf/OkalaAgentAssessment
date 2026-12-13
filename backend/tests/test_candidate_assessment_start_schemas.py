@@ -15,6 +15,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from uuid import UUID
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -42,7 +43,7 @@ DEADLINE_AT = STARTED_AT + timedelta(minutes=25)
 
 
 def request_data(**overrides) -> dict:
-    data = {"token": TOKEN}
+    data = {"token": TOKEN, "session_id": UUID("00000000-0000-0000-0000-000000000001"), "session_generation": 1}
     data.update(overrides)
     return data
 
@@ -83,7 +84,7 @@ def test_token_only_request_is_accepted() -> None:
 def test_request_declares_exactly_one_field() -> None:
     """Issue #109: no candidate id, exam id, flag, or timestamp is in the contract."""
 
-    assert set(CandidateAssessmentStartRequest.model_fields) == {"token"}
+    assert set(CandidateAssessmentStartRequest.model_fields) == {"token", "session_id", "session_generation"}
 
 
 def test_token_is_returned_unchanged_for_hashing() -> None:

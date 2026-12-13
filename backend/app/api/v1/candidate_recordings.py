@@ -23,6 +23,7 @@ from app.schemas.candidate_recording_session import (
     CandidateRecordingSessionInputError,
     CandidateRecordingSessionRequest,
     CandidateRecordingSessionResponse,
+    CandidateSessionTakeoverRequest,
     validate_candidate_recording_session_request,
 )
 from app.schemas.invitation_validation import InvitationValidationOutcome
@@ -44,6 +45,8 @@ from app.services.candidate_reentry import (
     SessionClaimedError,
     SessionIdRejectedError,
     establish_session,
+    takeover_session,
+    require_active_session,
 )
 from app.services.invitation_validation import validate_invitation_token
 from app.services.recording_session import (
@@ -53,10 +56,48 @@ from app.services.recording_session import (
     SourceNotInitializedError,
     get_session,
     initialize_source,
+    retry_failed_source,
     transition_source,
 )
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
+
+
+@router.post("/session-takeover", status_code=status.HTTP_200_OK)
+def takeover_candidate_session(
+    request: CandidateSessionTakeoverRequest,
+    db: Session = Depends(get_db),
+):
+    """Explicitly take ownership; ordinary recording calls never do so."""
+    try:
+        token = request.token
+        if not isinstance(token, str) or not (16 <= len(token) <= 512):
+            raise CandidateRecordingSessionInputError("Invalid session takeover request")
+        invitation_result = validate_invitation_token(db, token, for_update=True)
+        invitation = invitation_result.invitation
+        attempt = invitation_result.attempt
+        if (
+            invitation is None or attempt is None
+            or attempt.status not in {AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS}
+            or invitation.identity_verified_at is None
+        ):
+            db.rollback()
+            raise _unavailable()
+        consent = db.scalar(select(CandidateConsent).where(CandidateConsent.exam_invitation_id == invitation.id))
+        if consent is None:
+            db.rollback()
+            raise _unavailable()
+        claim = takeover_session(db, attempt.id, request.session_id)
+        db.commit()
+        return {"session_id": request.session_id, "generation": attempt.session_generation}
+    except HTTPException:
+        raise
+    except (CandidateRecordingSessionInputError, SessionClaimedError, AttemptNotEligibleForSessionError):
+        db.rollback()
+        raise _unavailable() from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Session takeover could not be completed") from None
 
 
 def _unavailable() -> HTTPException:
@@ -178,6 +219,7 @@ def update_candidate_recording_session(
             attempt.id,
             request.session_id,
         )
+        require_active_session(db, attempt.id, request.session_id, request.session_generation)
 
         if request.status is None:
             initialize_source(
@@ -246,14 +288,35 @@ def update_candidate_recording_session(
                     file_size_bytes=request.file_size_bytes,
                 )
         else:
-            transition_source(
-                db,
-                attempt.id,
-                request.source,
-                request.status,
-                media_type=request.media_type,
-                file_size_bytes=request.file_size_bytes,
-            )
+            if request.status is RecordingStatus.STARTING:
+                existing = next(
+                    (
+                        row
+                        for row in get_session(db, attempt.id, request.session_id).sources
+                        if row.source == request.source.value
+                    ),
+                    None,
+                )
+                if existing is not None and existing.status is RecordingStatus.FAILED:
+                    retry_failed_source(db, attempt.id, request.source)
+                else:
+                    transition_source(
+                        db,
+                        attempt.id,
+                        request.source,
+                        request.status,
+                        media_type=request.media_type,
+                        file_size_bytes=request.file_size_bytes,
+                    )
+            else:
+                transition_source(
+                    db,
+                    attempt.id,
+                    request.source,
+                    request.status,
+                    media_type=request.media_type,
+                    file_size_bytes=request.file_size_bytes,
+                )
 
         state = get_session(db, attempt.id, request.session_id)
         response = CandidateRecordingSessionResponse(

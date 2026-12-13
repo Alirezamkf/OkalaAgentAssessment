@@ -89,6 +89,7 @@ class FakeAttempt:
         self.status = status
         self.deadline_at = deadline_at
         self.active_session_id_hash = None
+        self.session_generation = 0
 
 
 class FakeInvitation:

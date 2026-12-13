@@ -124,6 +124,7 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 from app.services.recording_finalization import (  # noqa: E402
     InconsistentRecordingFinalizationStateError,
 )
@@ -149,6 +150,7 @@ else:
     os.environ["DATABASE_URL"] = _ORIGINAL_DATABASE_URL
 
 ENDPOINT = "/api/v1/candidates/submission"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 BASE = NOW - timedelta(minutes=10)
 DAY = timedelta(days=1)
@@ -449,6 +451,8 @@ def seed_world(
             deadline_at=deadline_at,
             completed_at=completed_at,
             current_question_position=position,
+            active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+            session_generation=1,
         )
         db.add(attempt)
         db.flush()
@@ -482,7 +486,7 @@ def answer(db, world, question_index, *, option_index=1, cleared=False):
 
 
 def post_submission(client, token):
-    return client.post(ENDPOINT, json={"token": token})
+    return client.post(ENDPOINT, json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1})
 
 
 def stored_status(db, attempt_id):
@@ -652,7 +656,7 @@ def test_a_candidate_cannot_supply_the_submission_instant(client, db):
 
     response = client.post(
         ENDPOINT,
-        json={"token": world.token, "submitted_at": "2020-01-01T00:00:00+00:00"},
+        json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1, "submitted_at": "2020-01-01T00:00:00+00:00"},
     )
 
     assert response.status_code == 422
@@ -840,7 +844,7 @@ def test_a_repeated_submission_reports_the_same_unanswered_count(client, db):
 def test_a_smuggled_field_is_a_validation_error(client, db, field, value):
     world = seed_world(db)
 
-    response = client.post(ENDPOINT, json={"token": world.token, field: value})
+        response = client.post(ENDPOINT, json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1, field: value})
 
     assert response.status_code == 422
     assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
@@ -1203,7 +1207,7 @@ def test_an_unexpected_exception_does_not_echo_internals_to_the_client(
     monkeypatch.setattr(submission_service, "_assert_association", explode)
 
     with _TestClient(app, raise_server_exceptions=False) as lenient:
-        response = lenient.post(ENDPOINT, json={"token": world.token})
+        response = lenient.post(ENDPOINT, json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1})
 
     assert response.status_code == 500
     assert marker not in response.text
@@ -1320,7 +1324,7 @@ def test_reaching_the_final_question_does_not_submit(client, db, monkeypatch):
     )
 
     response = client.post(
-        "/api/v1/candidates/next-question", json={"token": world.token}
+        "/api/v1/candidates/next-question", json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1}
     )
 
     assert response.status_code == 200
@@ -1349,7 +1353,7 @@ def test_advancing_past_the_final_question_does_not_submit(client, db, monkeypat
     )
 
     response = client.post(
-        "/api/v1/candidates/next-question", json={"token": world.token}
+        "/api/v1/candidates/next-question", json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1}
     )
 
     assert response.status_code == 409

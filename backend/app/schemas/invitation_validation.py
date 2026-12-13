@@ -4,6 +4,9 @@ from datetime import datetime
 from enum import Enum
 
 from pydantic import field_validator
+from pydantic import Field, StrictInt
+from typing import Annotated
+from uuid import UUID
 
 from app.schemas.base import StrictModel
 
@@ -27,6 +30,11 @@ class InvitationValidationRequest(StrictModel):
         if not value.strip():
             raise ValueError("Token must not be blank")
         return value
+
+
+class CandidateSessionRequest(InvitationValidationRequest):
+    session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)]
 
 
 class InvitationValidationOutcome(str, Enum):

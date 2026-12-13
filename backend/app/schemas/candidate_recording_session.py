@@ -54,10 +54,21 @@ class CandidateRecordingSessionRequest(StrictModel):
 
     token: Annotated[str, SkipValidation]
     session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)] = 1
     source: RecordingSource
     status: RecordingStatus | None = None
     media_type: str | None = None
     file_size_bytes: StrictNonNegativeInt | None = None
+
+
+class CandidateSessionTakeoverRequest(StrictModel):
+    token: Annotated[str, SkipValidation]
+    session_id: UUID
+
+    def __repr_args__(self):
+        for name, value in super().__repr_args__():
+            if name != "token":
+                yield name, value
 
     def __repr_args__(self):
         for name, value in super().__repr_args__():

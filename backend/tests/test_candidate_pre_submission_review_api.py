@@ -37,6 +37,7 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
 
 if _ORIGINAL_DATABASE_URL is None:
@@ -45,6 +46,7 @@ else:
     os.environ["DATABASE_URL"] = _ORIGINAL_DATABASE_URL
 
 ENDPOINT = "/api/v1/candidates/pre-submission-review"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 NOT_AVAILABLE_DETAIL = "Pre-submission review is not available for this invitation"
@@ -199,6 +201,8 @@ def seed_world(
                 hr_decision=HRDecision.REJECTED,
                 hr_decided_by_id=700 + attempt_id,
                 hr_decision_updated_at=NOW - DAY,
+                active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+                session_generation=1,
             )
         )
         for index, question_id in enumerate(question_ids, start=1):
@@ -242,7 +246,7 @@ def seed_world(
 
 
 def post_review(client, token, **extra_fields):
-    return client.post(ENDPOINT, json={"token": token, **extra_fields})
+    return client.post(ENDPOINT, json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1, **extra_fields})
 
 
 def test_valid_token_and_fully_answered_attempt_return_exact_counts(client, db):

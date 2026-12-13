@@ -17,7 +17,9 @@ client could use to name a candidate, an invitation, an attempt, or a question.
 any handler runs.
 """
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, StrictInt
+from typing import Annotated
+from uuid import UUID
 
 from app.schemas.base import StrictModel
 
@@ -41,6 +43,8 @@ class CandidateQuestionImageRequest(StrictModel):
     """
 
     token: str = Field(min_length=1, max_length=1024)
+    session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)]
 
     @field_validator("token")
     @classmethod

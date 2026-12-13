@@ -1517,6 +1517,8 @@ def test_the_request_model_repr_hides_the_token():
     token = generate_invitation_token()
     request = CandidateAnswerAutoSaveRequest(
         token=token,
+        session_id="00000000-0000-0000-0000-000000000001",
+        session_generation=1,
         answer=CandidateAnswerSubmissionRequest(clear=True),
     )
 

@@ -18,6 +18,7 @@ from app.domain.hr_roles import HRRole
 from app.models.user_session import UserSession
 from app.models.user import User
 from app.models.recording_metadata import RecordingMetadata
+from app.models.attempt_session_revocation import AttemptSessionRevocation
 
 __all__ = [
     "Candidate",
@@ -44,4 +45,5 @@ __all__ = [
     "ExamTemplateQuestionOption",
     "InvitationStatus",
     "RecordingMetadata",
+    "AttemptSessionRevocation",
 ]

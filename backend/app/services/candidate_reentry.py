@@ -80,6 +80,7 @@ from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_event import AttemptEvent, AttemptEventType
+from app.models.attempt_session_revocation import AttemptSessionRevocation
 
 __all__ = [
     "SessionOwnershipError",
@@ -94,6 +95,8 @@ __all__ = [
     "is_session_expired",
     "session_id_matches_hash",
     "establish_session",
+    "takeover_session",
+    "require_active_session",
     "reenter_session",
     "release_session",
 ]
@@ -422,6 +425,7 @@ def establish_session(
         # second browser to have been kept out of.
         owner_hash = hash_session_id(session_id)
         attempt.active_session_id_hash = owner_hash
+        attempt.session_generation = max(attempt.session_generation or 0, 0) + 1
         db.flush()
         return SessionClaim(
             outcome=SessionOwnershipOutcome.CLAIMED,
@@ -435,9 +439,6 @@ def establish_session(
         raise SessionClaimedError("Assessment attempt already has an active session")
 
     if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
-        # The persisted hash is the only authority. A second browser's own
-        # session id does not match it, so this is a blocked takeover and is
-        # recorded.
         _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
         raise SessionClaimedError("Assessment attempt already has an active session")
 
@@ -446,6 +447,46 @@ def establish_session(
         attempt_id=attempt.id,
         owner_hash_persisted=False,
     )
+
+
+def takeover_session(db: Session, attempt_id: int, session_id: object, *, now_fn=None) -> SessionClaim:
+    """Explicitly replace the active browser owner under the attempt lock."""
+    now = _as_utc((now_fn or _utc_now)())
+    attempt = _lock_attempt(db, attempt_id)
+    if attempt is None or attempt.status not in (AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS):
+        raise AttemptNotEligibleForSessionError("Assessment attempt is not available for a session")
+    if attempt.status is AttemptStatus.IN_PROGRESS and is_session_expired(_as_utc(attempt.deadline_at), now):
+        raise AttemptNotEligibleForSessionError("Assessment attempt is not available for a session")
+    if attempt.active_session_id_hash is None:
+        raise SessionClaimedError("Assessment attempt has no active session")
+    presented = hash_session_id(session_id)
+    if db.scalar(select(AttemptSessionRevocation.id).where(
+        AttemptSessionRevocation.attempt_id == attempt.id,
+        AttemptSessionRevocation.session_id_hash == presented,
+    )) is not None:
+        raise SessionClaimedError("Assessment attempt session is no longer active")
+    if session_id_matches_hash(session_id, attempt.active_session_id_hash):
+        return SessionClaim(SessionOwnershipOutcome.REENTERED, attempt.id, False)
+    old_hash = attempt.active_session_id_hash
+    attempt.previous_session_id_hash = old_hash
+    attempt.active_session_id_hash = presented
+    attempt.session_generation = (attempt.session_generation or 0) + 1
+    db.add(AttemptSessionRevocation(
+        attempt_id=attempt.id,
+        session_id_hash=old_hash,
+        generation=attempt.session_generation - 1,
+    ))
+    db.flush()
+    return SessionClaim(SessionOwnershipOutcome.REENTERED, attempt.id, True)
+
+
+def require_active_session(db: Session, attempt_id: int, session_id: object, generation: int) -> None:
+    """Authorize a mutation for the current owner and generation."""
+    attempt = _lock_attempt(db, attempt_id)
+    if attempt is None or attempt.session_generation != generation:
+        raise SessionClaimedError("Assessment attempt session is no longer active")
+    if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
+        raise SessionClaimedError("Assessment attempt session is no longer active")
 
 
 def reenter_session(

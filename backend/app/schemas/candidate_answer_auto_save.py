@@ -65,6 +65,8 @@ disclosing anything FR-03, FR-13, or DD-19 keeps from the candidate.
 """
 
 from typing import Annotated
+from uuid import UUID
+from pydantic import Field, StrictInt
 
 from pydantic import SkipValidation
 
@@ -124,6 +126,8 @@ class CandidateAnswerAutoSaveRequest(StrictModel):
     """
 
     token: Annotated[str, SkipValidation]
+    session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)]
     answer: CandidateAnswerSubmissionRequest
 
     def __repr_args__(self):

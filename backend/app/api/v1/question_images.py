@@ -62,6 +62,7 @@ from app.services.candidate_question_image_authorization import (
     CandidateQuestionImageAuthorizationError,
     authorize_candidate_question_image,
 )
+from app.services.candidate_reentry import require_active_session, SessionClaimedError
 from app.services.user_session import AuthenticatedHR
 from app.storage.question_image_interface import (
     QuestionImageReadError,
@@ -233,8 +234,9 @@ def get_candidate_question_image(
 
     try:
         grant = authorize_candidate_question_image(db, request.token, image_reference)
+        require_active_session(db, grant.attempt_id, request.session_id, request.session_generation)
         stored = image_service.retrieve(grant.image_reference)
-    except CandidateQuestionImageAuthorizationError:
+    except (CandidateQuestionImageAuthorizationError, SessionClaimedError):
         db.rollback()
         raise _image_unavailable() from None
     except (QuestionImageReadError, ValueError):

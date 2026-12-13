@@ -87,6 +87,7 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
 from app.storage.filesystem_question_image_storage import (  # noqa: E402
     FileSystemQuestionImageStorage,
@@ -99,6 +100,7 @@ from app.storage.question_image_service import (  # noqa: E402
 UPLOAD_URL = "/api/v1/question-images"
 HR_IMAGE_URL = "/api/v1/question-images/{reference}"
 CANDIDATE_IMAGE_URL = "/api/v1/candidates/question-images/{reference}"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 
 PASSWORD = "a-very-strong-password"
 NOW = datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc)
@@ -449,6 +451,8 @@ def seed_candidate(
         ),
         deadline_at=NOW + DAY if deadline_at == "default" else deadline_at,
         current_question_position=1,
+        active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+        session_generation=1,
     )
     db.add(attempt)
     db.flush()
@@ -462,7 +466,8 @@ def seed_candidate(
 
 def candidate_image(client, token, reference):
     return client.post(
-        CANDIDATE_IMAGE_URL.format(reference=reference), json={"token": token}
+        CANDIDATE_IMAGE_URL.format(reference=reference),
+        json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1},
     )
 
 
@@ -996,7 +1001,7 @@ def test_an_unusable_token_is_refused(client, db, image_service, token) -> None:
     reference = store_reference(image_service, png_bytes())
 
     response = client.post(
-        CANDIDATE_IMAGE_URL.format(reference=reference), json={"token": token}
+        CANDIDATE_IMAGE_URL.format(reference=reference), json={"token": token, "session_id": TEST_SESSION_ID, "session_generation": 1}
     )
 
     # A blank token is a malformed request (422); a well-formed but unknown one

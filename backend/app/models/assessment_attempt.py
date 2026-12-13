@@ -111,6 +111,9 @@ class AssessmentAttempt(Base):
     # opened. A fixed 64-character width matches the digest exactly, so a value
     # that is not a SHA-256 hex digest cannot be stored.
     active_session_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_session_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Monotonic ownership generation.  Incremented on every explicit takeover.
+    session_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
     exam: Mapped["Exam"] = relationship(back_populates="attempts")
     candidate: Mapped["Candidate"] = relationship(back_populates="attempts")
