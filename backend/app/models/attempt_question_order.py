@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKeyConstraint, Index, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -24,8 +24,8 @@ class AttemptQuestionOrder(Base):
         ),
         ForeignKeyConstraint(
             ["exam_invitation_id", "exam_question_id"],
-            ["exam_invitation_questions.exam_invitation_id", "exam_invitation_questions.exam_question_id"],
-            name="fk_attempt_question_orders_selected_exam_question",
+            ["exam_questions.exam_invitation_id", "exam_questions.id"],
+            name="fk_attempt_question_orders_question_invitation",
         ),
         CheckConstraint("position >= 1", name="ck_attempt_question_orders_position_positive"),
         UniqueConstraint("attempt_id", "position", name="uq_attempt_question_orders_attempt_position"),
@@ -38,10 +38,12 @@ class AttemptQuestionOrder(Base):
     exam_invitation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     exam_question_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("exam_questions.id"),
         nullable=False,
     )
     position: Mapped[int] = mapped_column(Integer, nullable=False)
 
     attempt: Mapped["AssessmentAttempt"] = relationship(back_populates="question_order")
-    exam_question: Mapped["ExamQuestion"] = relationship(back_populates="attempt_question_orders")
+    exam_question: Mapped["ExamQuestion"] = relationship(
+        back_populates="attempt_question_orders",
+        overlaps="attempt,question_order",
+    )

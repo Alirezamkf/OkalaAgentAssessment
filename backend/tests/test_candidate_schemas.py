@@ -28,7 +28,7 @@ def invitation_data(**overrides):
         "first_name": "Sara",
         "last_name": "Ahmadi",
         "email": "sara@example.com",
-        "exam_question_ids": [101, 102],
+        "exam_template_question_ids": [101, 102],
     }
     data.update(overrides)
     return data
@@ -107,22 +107,22 @@ def test_registration_rejects_client_candidate_code():
 
 def test_invitation_requires_at_least_one_question():
     with pytest.raises(ValidationError):
-        CandidateInvitationRequest(**invitation_data(exam_question_ids=[]))
+        CandidateInvitationRequest(**invitation_data(exam_template_question_ids=[]))
 
 
 def test_invitation_rejects_duplicate_question_ids():
     with pytest.raises(ValidationError, match="unique"):
-        CandidateInvitationRequest(**invitation_data(exam_question_ids=[101, 101]))
+        CandidateInvitationRequest(**invitation_data(exam_template_question_ids=[101, 101]))
 
 
 def test_invitation_rejects_non_positive_question_ids():
     with pytest.raises(ValidationError):
-        CandidateInvitationRequest(**invitation_data(exam_question_ids=[101, 0]))
+        CandidateInvitationRequest(**invitation_data(exam_template_question_ids=[101, 0]))
 
 
 def test_invitation_accepts_unique_question_ids():
     request = CandidateInvitationRequest(**invitation_data())
-    assert request.exam_question_ids == [101, 102]
+    assert request.exam_template_question_ids == [101, 102]
 
 
 def test_invitation_response_supports_new_candidate():

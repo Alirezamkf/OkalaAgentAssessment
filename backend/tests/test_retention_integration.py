@@ -42,7 +42,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -282,7 +281,7 @@ def seed_exam(
     db.add(
         ExamQuestion(
             id=question_id,
-            exam_id=exam_id,
+            exam_invitation_id=invitation_id,
             text=f"Reusable question {exam_id}",
             score=10,
             image_reference=f"images/question-{exam_id}.png",
@@ -292,18 +291,11 @@ def seed_exam(
     db.add(
         ExamQuestionOption(
             id=question_id,
+            exam_invitation_id=invitation_id,
             exam_question_id=question_id,
             text="Reusable option",
             is_correct=True,
             position=1,
-        )
-    )
-    db.add(
-        ExamInvitationQuestion(
-            id=question_id,
-            exam_invitation_id=invitation_id,
-            exam_question_id=question_id,
-            exam_id=exam_id,
         )
     )
     db.flush()

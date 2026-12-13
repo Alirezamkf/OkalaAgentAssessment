@@ -91,9 +91,10 @@ from app.models import (  # noqa: E402
     AttemptEvent,
     AttemptStatus,
     Candidate,
+    CandidateAnswer,
+    CandidateAnswer,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -338,32 +339,6 @@ def seed(
     db.add(exam)
     db.flush()
 
-    questions = []
-    for index in range(question_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Snapshot question {index + 1}",
-            score=10 + index,
-            image_reference=(
-                f"images/question-{index + 1}.png" if index % 2 == 0 else None
-            ),
-        )
-        db.add(question)
-        db.flush()
-        # Non-contiguous option positions (10, 20, 30) so an ordering assertion
-        # cannot pass by falling back to insertion order or id order.
-        for option_position in (10, 20, 30):
-            db.add(
-                ExamQuestionOption(
-                    exam_question_id=question.id,
-                    text=f"Option {option_position} of question {index + 1}",
-                    position=option_position,
-                    is_correct=option_position == 10,
-                )
-            )
-        questions.append(question)
-    db.flush()
-
     candidate = Candidate(
         first_name="Sara",
         last_name="Ahmadi",
@@ -386,6 +361,33 @@ def seed(
     db.add(invitation)
     db.flush()
 
+    questions = []
+    for index in range(question_count):
+        question = ExamQuestion(
+            exam_invitation_id=invitation.id,
+            text=f"Snapshot question {index + 1}",
+            score=10 + index,
+            image_reference=(
+                f"images/question-{index + 1}.png" if index % 2 == 0 else None
+            ),
+        )
+        db.add(question)
+        db.flush()
+        # Non-contiguous option positions (10, 20, 30) so an ordering assertion
+        # cannot pass by falling back to insertion order or id order.
+        for option_position in (10, 20, 30):
+            db.add(
+                ExamQuestionOption(
+                    exam_invitation_id=invitation.id,
+                    exam_question_id=question.id,
+                    text=f"Option {option_position} of question {index + 1}",
+                    position=option_position,
+                    is_correct=option_position == 10,
+                )
+            )
+        questions.append(question)
+    db.flush()
+
     resolved_started_at = (
         NOW - timedelta(minutes=5) if started_at == "default" else started_at
     )
@@ -401,16 +403,6 @@ def seed(
         current_question_position=position,
     )
     db.add(attempt)
-    db.flush()
-
-    for question in questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     # The real Issue #123 service builds the order, so the positions under test
@@ -548,6 +540,7 @@ def test_returns_the_persisted_current_question(client, db):
     assert body["position"] == 1
     assert body["question_text"] == expected.text
     assert body["image_reference"] == expected.image_reference
+    assert body["selected_option_id"] is None
 
 
 def test_returns_the_question_at_a_later_persisted_position(client, db):
@@ -888,8 +881,8 @@ def test_a_position_with_no_question_order_at_all_is_refused(client, db):
     assert response.json() == {"detail": UNAVAILABLE_DETAIL}
 
 
-def test_an_order_row_naming_another_exams_question_is_refused(client, db, isolated_database):
-    """An order row pointing outside the exam fails closed, not open.
+def test_an_order_row_naming_another_invitations_question_is_refused(client, db, isolated_database):
+    """An order row pointing outside the invitation fails closed, not open.
 
     The composite foreign keys normally forbid this; the corruption is written
     with foreign keys off so the service's own snapshot guard is what refuses.
@@ -907,8 +900,21 @@ def test_an_order_row_naming_another_exams_question_is_refused(client, db, isola
     )
     db.add(other_exam)
     db.flush()
+    other_invitation = ExamInvitation(
+        candidate_id=seeded.candidate.id,
+        exam_id=other_exam.id,
+        token_hash=hash_invitation_token(generate_invitation_token()),
+        status=InvitationStatus.PENDING,
+        created_at=NOW - DAY,
+        expires_at=NOW + DAY,
+        identity_verified_at=NOW - timedelta(minutes=5),
+    )
+    db.add(other_invitation)
+    db.flush()
     other_question = ExamQuestion(
-        exam_id=other_exam.id, text="Another exam's question", score=5
+        exam_invitation_id=other_invitation.id,
+        text="Another invitation's question",
+        score=5,
     )
     db.add(other_question)
     db.commit()
@@ -947,7 +953,14 @@ def test_response_carries_only_candidate_authorized_fields(client, db):
 
     body = post(client, seeded.token).json()
 
-    assert set(body) == {"id", "question_text", "image_reference", "position", "options"}
+    assert set(body) == {
+        "id",
+        "question_text",
+        "image_reference",
+        "position",
+        "selected_option_id",
+        "options",
+    }
     for option in body["options"]:
         assert set(option) == {"id", "option_text", "position"}
 
@@ -1036,6 +1049,38 @@ def test_re_entry_does_not_advance_the_position(client, db):
 
     assert attempt_snapshot(db, seeded.attempt.id) == before
     assert db.get(AssessmentAttempt, seeded.attempt.id).current_question_position == 1
+
+
+def test_re_entry_restores_the_saved_answer_without_resetting_attempt_timing(client, db):
+    seeded = seed(db, position=2)
+    question_id = question_id_at(db, seeded.attempt.id, 2)
+    option = db.scalar(
+        select(ExamQuestionOption)
+        .where(
+            ExamQuestionOption.exam_invitation_id == seeded.invitation.id,
+            ExamQuestionOption.exam_question_id == question_id,
+        )
+        .order_by(ExamQuestionOption.position)
+    )
+    seeded.attempt.started_at = NOW - timedelta(minutes=7)
+    seeded.attempt.deadline_at = NOW + timedelta(minutes=13)
+    db.add(
+        CandidateAnswer(
+            attempt_id=seeded.attempt.id,
+            exam_question_id=question_id,
+            selected_option_id=option.id,
+            submitted_at=NOW - timedelta(minutes=1),
+        )
+    )
+    db.commit()
+    before_attempt = attempt_snapshot(db, seeded.attempt.id)
+
+    response = post(client, seeded.token)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == question_id
+    assert response.json()["selected_option_id"] == option.id
+    assert attempt_snapshot(db, seeded.attempt.id) == before_attempt
 
 
 def test_a_later_position_is_returned_after_the_cursor_moves(client, db):

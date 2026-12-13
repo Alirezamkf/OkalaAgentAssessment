@@ -1,7 +1,7 @@
 """Issue #124: candidate current question retrieval service.
 
 This module owns one read: given an attempt and a one-based requested position,
-return exactly one question from the exam's immutable snapshot, as the
+return exactly one question from that invitation's immutable snapshot, as the
 candidate-facing schema, with its options in the stored order.
 
 What this service does
@@ -16,7 +16,7 @@ What this service does
   persisted order row for the requested position is the authority for which
   question is at that position. No template table, no bank table, and no
   ``ExamTemplateQuestion*`` reference appears anywhere in this module: the
-  candidate's content is the exam's own snapshot.
+  candidate's content is the invitation's own snapshot.
 * It never chooses, shuffles, or reorders anything. Ordering was decided once
   by Issue #123 and is read here, not re-derived. Options are returned in
   ascending stored ``position``, which is the order they were authored in;
@@ -35,7 +35,9 @@ field is ``question_text``, so ``from_attributes`` cannot map it anyway. And
 an allowlist cannot leak a field that a future ORM change adds: a direct
 ``model_validate`` would silently start returning ``score`` or ``is_correct``
 the moment either became a schema field. The allowlist is what makes that
-impossible by construction, not by discipline.
+impossible by construction, not by discipline. The only persisted answer data
+included is the current attempt's selected option id for the question being
+returned, so a candidate can restore their own in-progress selection.
 
 Read-only, therefore unlocked
 -----------------------------
@@ -44,8 +46,8 @@ order (``exam -> invitation -> attempt``) exists because that service writes:
 the attempt lock is what serializes generation. This service writes nothing,
 so there is no invariant to protect from another writer, and a lock here
 would only serialize readers against each other for no gain. Consistency of
-the returned question comes from the rows being immutable: the snapshot does
-not change after the exam is published, and the order rows do not change after
+the returned question comes from the rows being immutable: the snapshot is
+created for the invitation, and the order rows do not change after
 Issue #123 persists them.
 """
 
@@ -56,6 +58,7 @@ from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_question_order import AttemptQuestionOrder
+from app.models.candidate_answer import CandidateAnswer
 from app.models.exam import Exam
 from app.models.exam_invitation import ExamInvitation
 from app.models.exam_question import ExamQuestion
@@ -124,11 +127,11 @@ class InconsistentAttemptRelationshipError(CandidateQuestionRetrievalError):
 
 
 class InconsistentQuestionSnapshotError(CandidateQuestionRetrievalError):
-    """The order row points at a question that is not this exam's snapshot.
+    """The order or answer points outside this invitation's snapshot.
 
-    The composite foreign keys normally bind an order row to the exam's own
+    The composite foreign keys normally bind an order row to the invitation's own
     question rows, so under a correctly migrated schema this cannot happen. It
-    fails closed anyway: content that does not belong to the attempt's exam is
+    fails closed anyway: content that does not belong to the attempt's invitation is
     not content this service may show a candidate.
     """
 
@@ -218,30 +221,38 @@ def _read_order_position(db: Session, attempt_id: int, position: int) -> int:
     return row.exam_question_id
 
 
-def _read_question(db: Session, exam_id: int, exam_question_id: int) -> ExamQuestion:
-    """The exam's own snapshot row for this question id, or a refusal.
+def _read_question(
+    db: Session,
+    invitation_id: int,
+    exam_question_id: int,
+) -> ExamQuestion:
+    """The invitation's own snapshot row for this question id, or a refusal.
 
-    The exam scoping is part of the query: a question id belonging to another
-    exam is indistinguishable from a missing row here, which is the fail-closed
-    outcome.
+    Invitation scoping is part of the query: a question belonging to another
+    invitation is indistinguishable from a missing row here, which is the
+    fail-closed outcome.
     """
 
     question = db.scalars(
         select(ExamQuestion).where(
             ExamQuestion.id == exam_question_id,
-            ExamQuestion.exam_id == exam_id,
+            ExamQuestion.exam_invitation_id == invitation_id,
         )
     ).one_or_none()
 
     if question is None:
         raise InconsistentQuestionSnapshotError(
-            f"Question {exam_question_id} is not a snapshot of exam {exam_id}"
+            f"Question {exam_question_id} is not a snapshot of invitation {invitation_id}"
         )
 
     return question
 
 
-def _read_options(db: Session, exam_question_id: int) -> list[ExamQuestionOption]:
+def _read_options(
+    db: Session,
+    invitation_id: int,
+    exam_question_id: int,
+) -> list[ExamQuestionOption]:
     """The question's options in ascending stored position.
 
     Ascending stored position is the authored order and the only order read
@@ -253,9 +264,44 @@ def _read_options(db: Session, exam_question_id: int) -> list[ExamQuestionOption
         db.scalars(
             select(ExamQuestionOption)
             .where(ExamQuestionOption.exam_question_id == exam_question_id)
+            .where(ExamQuestionOption.exam_invitation_id == invitation_id)
             .order_by(ExamQuestionOption.position)
         ).all()
     )
+
+
+def _read_selected_option_id(
+    db: Session,
+    *,
+    attempt_id: int,
+    invitation_id: int,
+    exam_question_id: int,
+) -> int | None:
+    """Restore only the saved selection for this attempt's current snapshot question."""
+
+    answer = db.scalars(
+        select(CandidateAnswer).where(
+            CandidateAnswer.attempt_id == attempt_id,
+            CandidateAnswer.exam_question_id == exam_question_id,
+        )
+    ).one_or_none()
+    if answer is None or answer.selected_option_id is None:
+        return None
+
+    option_exists = db.scalar(
+        select(ExamQuestionOption.id).where(
+            ExamQuestionOption.id == answer.selected_option_id,
+            ExamQuestionOption.exam_question_id == exam_question_id,
+            ExamQuestionOption.exam_invitation_id == invitation_id,
+        )
+    )
+    if option_exists is None:
+        raise InconsistentQuestionSnapshotError(
+            f"Saved option {answer.selected_option_id} is not part of "
+            f"question {exam_question_id} in invitation {invitation_id}"
+        )
+
+    return answer.selected_option_id
 
 
 def _to_candidate_option(option: ExamQuestionOption) -> CandidateQuestionOption:
@@ -276,6 +322,7 @@ def _to_candidate_question(
     question: ExamQuestion,
     position: int,
     options: list[ExamQuestionOption],
+    selected_option_id: int | None,
 ) -> CandidateQuestion:
     """Map the ORM snapshot onto the candidate contract through an allowlist.
 
@@ -290,6 +337,7 @@ def _to_candidate_question(
         question_text=question.text,
         image_reference=question.image_reference,
         position=position,
+        selected_option_id=selected_option_id,
         options=[_to_candidate_option(option) for option in options],
     )
 
@@ -315,9 +363,9 @@ def get_candidate_current_question(
 
     Returns:
         A ``CandidateQuestion`` carrying the question text, its optional image
-        reference, the requested position, and its options in ascending stored
-        position. No score, no correctness flag, no answer key, no template or
-        HR metadata.
+        reference, the requested position, the attempt's saved option id for
+        that question (if any), and its options in ascending stored position.
+        No score, no correctness flag, no answer key, no template or HR metadata.
 
     Raises:
         AttemptNotFoundError: No attempt has that id.
@@ -351,14 +399,26 @@ def get_candidate_current_question(
     # position. Nothing is chosen, shuffled, or re-derived here.
     exam_question_id = _read_order_position(db, attempt.id, position)
 
-    # Step 5: the exam's own immutable snapshot, scoped to this exam.
-    question = _read_question(db, exam.id, exam_question_id)
+    # Step 5: the immutable snapshot owned by this invitation.
+    question = _read_question(db, invitation.id, exam_question_id)
 
     # Step 6: the options in ascending stored position, never randomized.
-    options = _read_options(db, question.id)
+    options = _read_options(db, invitation.id, question.id)
 
-    # Step 7: the explicit allowlist mapping to the candidate contract.
-    result = _to_candidate_question(question, position, options)
+    # Step 7: restore only this attempt's saved selection for the current
+    # question, then map both through the candidate-facing allowlist.
+    selected_option_id = _read_selected_option_id(
+        db,
+        attempt_id=attempt.id,
+        invitation_id=invitation.id,
+        exam_question_id=question.id,
+    )
+    result = _to_candidate_question(
+        question,
+        position,
+        options,
+        selected_option_id,
+    )
 
     logger.info(
         "candidate_question_retrieved attempt_id=%s exam_id=%s position=%s question_id=%s",

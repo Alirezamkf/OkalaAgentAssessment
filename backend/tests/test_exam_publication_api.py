@@ -48,9 +48,8 @@ from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
-from app.models.exam_question import ExamQuestion  # noqa: E402
-from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.hr_user import HRUser  # noqa: E402
+from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.services.exam_publication import (  # noqa: E402
     ExamPublishIneligibleStateError,
     ExamPublishNotFoundError,
@@ -80,6 +79,23 @@ DDL = [
     "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
     "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
     "CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
+    "CREATE TABLE exam_templates ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
+    "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
+    "created_at DATETIME, updated_at DATETIME, "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
+    "CREATE TABLE exam_template_questions ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_id INTEGER NOT NULL, "
+    "question_text TEXT NOT NULL, position INTEGER NOT NULL, score INTEGER NOT NULL, "
+    "image_reference VARCHAR(500), created_at DATETIME, updated_at DATETIME, "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id) ON DELETE CASCADE, "
+    "UNIQUE(exam_template_id, position))",
+    "CREATE TABLE exam_template_question_options ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_question_id INTEGER NOT NULL, "
+    "option_text TEXT NOT NULL, position INTEGER NOT NULL, is_correct BOOLEAN NOT NULL, "
+    "created_at DATETIME, updated_at DATETIME, "
+    "FOREIGN KEY(exam_template_question_id) REFERENCES exam_template_questions(id) "
+    "ON DELETE CASCADE, UNIQUE(exam_template_question_id, position))",
     "CREATE TABLE exams ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL UNIQUE, "
@@ -89,19 +105,11 @@ DDL = [
     "available_from DATETIME NOT NULL, "
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(length(trim(name)) >= 1), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
-    "CREATE TABLE exam_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), UNIQUE(id, exam_id))",
-    "CREATE TABLE exam_question_options ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
-    "UNIQUE(exam_question_id, position))",
     "CREATE TABLE exam_invitations ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
     "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
@@ -223,8 +231,17 @@ def make_exam(
     created_by_hr_user_id: int = 1,
     status: ExamStatus = ExamStatus.CREATED,
 ) -> Exam:
+    db.execute(
+        text(
+            "INSERT INTO exam_templates (name, created_by_hr_user_id) "
+            "VALUES (:name, :hr_id)"
+        ),
+        {"name": f"{name} Template", "hr_id": created_by_hr_user_id},
+    )
+    template_id = db.execute(text("SELECT last_insert_rowid()")).scalar_one()
     exam = Exam(
         name=name,
+        exam_template_id=template_id,
         duration_minutes=duration_minutes,
         available_from=available_from,
         available_until=available_until,
@@ -243,25 +260,42 @@ def make_question(
     text_value: str = "What is 2 + 2?",
     score: int = 1,
     options: list[tuple[str, bool]] | None = None,
-) -> ExamQuestion:
+) -> ExamTemplateQuestion:
     if options is None:
         options = [("4", True), ("5", False)]
 
-    question = ExamQuestion(exam_id=exam.id, text=text_value, score=score)
-    db.add(question)
-    db.flush()
+    db.execute(
+        text(
+            "INSERT INTO exam_template_questions "
+            "(exam_template_id, question_text, position, score) "
+            "VALUES (:template_id, :text, 1, :score)"
+        ),
+        {
+            "template_id": exam.exam_template_id,
+            "text": text_value,
+            "score": score,
+        },
+    )
+    question_id = db.execute(text("SELECT last_insert_rowid()")).scalar_one()
 
     for position, (option_text, is_correct) in enumerate(options, start=1):
-        db.add(
-            ExamQuestionOption(
-                exam_question_id=question.id,
-                text=option_text,
-                is_correct=is_correct,
-                position=position,
-            )
+        db.execute(
+            text(
+                "INSERT INTO exam_template_question_options "
+                "(exam_template_question_id, option_text, is_correct, position) "
+                "VALUES (:question_id, :text, :correct, :position)"
+            ),
+            {
+                "question_id": question_id,
+                "text": option_text,
+                "correct": is_correct,
+                "position": position,
+            },
         )
     db.commit()
-    return question
+    return db.scalars(
+        select(ExamTemplateQuestion).where(ExamTemplateQuestion.id == question_id)
+    ).one()
 
 
 def stored_exam(db: Session, exam_id: int = 1) -> Exam:
@@ -322,12 +356,14 @@ def test_successful_response_carries_the_full_exam_representation(client, db) ->
     assert set(body) == {
         "id",
         "name",
+        "exam_template_id",
         "duration_minutes",
         "available_from",
         "available_until",
         "status",
     }
     assert body["name"] == "20261201"
+    assert body["exam_template_id"] == exam.exam_template_id
     assert body["duration_minutes"] == 25
 
 
@@ -654,29 +690,27 @@ def test_failed_publication_creates_no_invitation(client, db) -> None:
     assert count == 0
 
 
-def test_publication_does_not_modify_the_question_snapshot(client, db) -> None:
+def test_publication_does_not_create_candidate_snapshot_rows(client, db) -> None:
     headers, exam = seed_actor_and_exam(db)
+    statements = []
+
+    def collect_inserts(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith("INSERT"):
+            statements.append(statement.lower())
+
+    event.listen(db.get_bind(), "before_cursor_execute", collect_inserts)
 
     client.post(publish_url(exam.id), headers=headers)
 
-    db.expire_all()
-    question = db.scalars(
-        select(ExamQuestion).where(ExamQuestion.exam_id == exam.id)
-    ).one()
-    assert question.text == "What is 2 + 2?"
-    assert question.score == 1
-
-    options = db.execute(
-        text(
-            "SELECT text, position, is_correct FROM exam_question_options "
-            "WHERE exam_question_id = :qid ORDER BY position"
-        ),
-        {"qid": question.id},
-    ).all()
-    assert [(o.text, o.position, bool(o.is_correct)) for o in options] == [
-        ("4", 1, True),
-        ("5", 2, False),
-    ]
+    event.remove(db.get_bind(), "before_cursor_execute", collect_inserts)
+    assert not any(
+        "insert into exam_questions" in statement
+        or "insert into exam_question_options" in statement
+        for statement in statements
+    )
+    assert db.execute(
+        text("SELECT COUNT(*) FROM exam_invitations")
+    ).scalar_one() == 0
 
 
 def test_publication_changes_only_the_status_column(client, db) -> None:
@@ -771,7 +805,7 @@ def test_route_does_not_write_the_status_column() -> None:
 
 
 def test_publication_handler_does_not_query_questions_or_invitations() -> None:
-    """No content read and no invitation write inside the publication handler.
+    """No content read or invitation write inside the publication handler.
 
     The check is scoped to the handler's own body rather than the whole module.
     ``exams.py`` also hosts the Issue #84 candidate-registration route, which

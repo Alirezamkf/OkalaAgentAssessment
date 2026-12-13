@@ -12,7 +12,7 @@ rewritten by this migration. No table, index, constraint, enum, or data change
 is introduced.
 
 Revision ID: 20261210_0000
-Revises: 20261208_0000
+Revises: 20261212_0000
 """
 
 from alembic import op
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 
 revision = "20261210_0000"
-down_revision = "20261208_0000"
+down_revision = "20261212_0000"
 branch_labels = None
 depends_on = None
 

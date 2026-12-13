@@ -40,6 +40,7 @@ from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam  # noqa: E402
+from app.models.exam_invitation import ExamInvitation  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.exam_template import ExamTemplate  # noqa: E402
@@ -122,22 +123,29 @@ DDL = [
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
+    "CREATE TABLE exam_invitations ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
+    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
+    "expires_at DATETIME NOT NULL, FOREIGN KEY(exam_id) REFERENCES exams(id))",
     "CREATE TABLE exam_questions ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "exam_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "score INTEGER NOT NULL, "
     "image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
     "CHECK(score > 0), "
-    "UNIQUE(id, exam_id))",
+    "UNIQUE(exam_invitation_id, id))",
     "CREATE TABLE exam_question_options ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, "
     "is_correct BOOLEAN NOT NULL, "
     "position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
     "CHECK(position >= 1), "
     "UNIQUE(exam_question_id, position))",
 ]
@@ -1310,11 +1318,18 @@ def make_exam_from_template(db: Session, template: ExamTemplate, creator_id: int
 
 
 def exam_snapshot(db: Session, exam_id: int) -> list[tuple]:
-    """Capture the exam's question and option content as comparable tuples."""
+    """Capture invitation snapshots belonging to this exam."""
 
     db.expire_all()
     questions = list(
-        db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+        db.scalars(
+            select(ExamQuestion)
+            .join(
+                ExamInvitation,
+                ExamInvitation.id == ExamQuestion.exam_invitation_id,
+            )
+            .where(ExamInvitation.exam_id == exam_id)
+        )
     )
     snapshot = []
     for question in questions:
@@ -1340,7 +1355,7 @@ def test_updating_a_template_question_leaves_an_existing_exam_unchanged(client, 
     headers, template, question = seed(db)
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
     before = exam_snapshot(db, exam.id)
-    assert before  # the copy really happened
+    assert before == []
 
     response = patch(
         client,
@@ -1354,7 +1369,7 @@ def test_updating_a_template_question_leaves_an_existing_exam_unchanged(client, 
     assert exam_snapshot(db, exam.id) == before
 
 
-def test_replacing_template_options_leaves_exam_options_unchanged(client, db):
+def test_replacing_template_options_does_not_create_exam_snapshots(client, db):
     headers, template, question = seed(db)
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
     before = exam_snapshot(db, exam.id)
@@ -1399,22 +1414,25 @@ def test_a_future_exam_uses_the_updated_template_content(client, db):
 
     exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
 
-    snapshot = exam_snapshot(db, exam.id)
-    texts = [entry[0] for entry in snapshot]
-    assert "Updated for future exams" in texts
-    assert 33 in [entry[1] for entry in snapshot]
+    assert exam.exam_template_id == template.id
+    assert exam_snapshot(db, exam.id) == []
+    updated = db.get(ExamTemplateQuestion, question.id)
+    assert updated.question_text == "Updated for future exams"
+    assert updated.score == 33
 
 
-def test_an_exam_created_before_the_update_keeps_its_own_content(client, db):
+def test_exams_remain_template_associated_without_exam_level_copies(client, db):
     headers, template, question = seed(db)
     old_exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
-    old_snapshot = exam_snapshot(db, old_exam.id)
+    assert exam_snapshot(db, old_exam.id) == []
 
     patch(client, template.id, question.id, {"question_text": "Second version"}, headers)
     new_exam = make_exam_from_template(db, template, template.created_by_hr_user_id)
 
-    assert exam_snapshot(db, old_exam.id) == old_snapshot
-    assert "Second version" in [entry[0] for entry in exam_snapshot(db, new_exam.id)]
+    assert old_exam.exam_template_id == template.id
+    assert new_exam.exam_template_id == template.id
+    assert exam_snapshot(db, old_exam.id) == []
+    assert exam_snapshot(db, new_exam.id) == []
 
 
 # --- Data confidentiality --------------------------------------------------

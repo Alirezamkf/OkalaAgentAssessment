@@ -29,17 +29,12 @@ What this service deliberately does not do
   ``app.services.exam_publication_validation`` (Issue #75) and is reused here
   unchanged. Duplicating a single rule would create two sources of truth that
   can drift, so this module imports the validator and never restates it.
-* It does not copy questions or options. An actual exam's ``ExamQuestion`` and
-  ``ExamQuestionOption`` rows are its own snapshot, created when the exam was
-  created from a template. Publication reads that snapshot and nothing else.
-* It does not read, write, or lock ``ExamTemplate`` rows. A template edit after
-  exam creation cannot reach an exam, and publication must not be able to
-  either.
+* It does not copy questions or options. Publication validates the questions and
+  options in the Exam's associated ``ExamTemplate`` but creates no Candidate
+  Snapshot; those independent snapshots are created only with invitations.
 * It does not create invitations, candidate registrations, or assessment
   attempts. Section 5.1 step 5 has HR create candidate links, and Issue #76's
   acceptance criteria state publication has no such side effect.
-* It does not select invitation-specific questions. That is a later step built
-  from the exam's own snapshot.
 
 Eligible lifecycle state
 ------------------------
@@ -77,15 +72,11 @@ ineligible instead of publishing twice. SQLite ignores ``FOR UPDATE``, so the
 SQLite suite verifies behaviour, not this guarantee; the PostgreSQL test is what
 demonstrates it.
 
-The lock is taken on the exam row alone. That is sufficient because publication
-writes only ``exams.status``: the question and option snapshot rows are read,
-never written, so no concurrent writer of those rows can interleave a change
-that this transaction would miss. A concurrent question edit is the one case
-worth naming, and it is already excluded by FR-01, which locks question content
-once the first attempt enters ``In Progress``; before that point a concurrent
-edit either commits before this transaction reads (and is validated) or blocks
-on its own path. Publication additionally requires ``Created``, and an exam with
-an attempt in progress is not in ``Created``.
+The lock is taken on the exam row alone. Publication writes only
+``exams.status``; it reads question and option content from the associated
+template but creates or updates no question, option, or Candidate Snapshot
+records. The exam-row lock serializes publication requests for the same exam;
+it does not lock the template against concurrent edits.
 """
 
 import logging
@@ -177,7 +168,7 @@ def publish_exam(db: Session, *, exam_id: int) -> Exam:
     1. Lock the exam row ``FOR UPDATE``.
     2. Reject a missing exam.
     3. Reject any status other than ``Created``.
-    4. Validate the exam's own snapshot with Issue #75's validator.
+    4. Validate the Exam's associated template with Issue #75's validator.
     5. On any violation, raise without writing: FR-08 keeps the exam in
        ``Created``.
     6. Only then set ``status`` to ``Published`` and flush.
@@ -231,8 +222,8 @@ def publish_exam(db: Session, *, exam_id: int) -> Exam:
             )
 
         # Issue #75 owns every rule. This call is read-only: it never flushes,
-        # commits, or rolls back, and it reads the exam's own question snapshot
-        # rather than any template row.
+        # commits, or rolls back, and it reads the associated template questions
+        # rather than invitation-owned Candidate Snapshot rows.
         validation = validate_exam_for_publication(db, exam_id=exam_id)
 
         if not validation.is_publishable:

@@ -6,19 +6,35 @@ the service layer, and the API translates domain errors into fixed responses
 without exposing database details.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.exc import IntegrityError
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.api.dependencies.hr_management_auth import get_hr_management_actor
+from app.api.dependencies.profile_images import get_profile_image_service
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
 from app.schemas.hr_account_management import (
     HRAdminChangeRequest,
     HRAdminChangeResponse,
+    HRAccountListItem,
+    HRAccountListResponse,
     HRAccountCreateRequest,
     HRAccountCreatedResponse,
+    ProfileImageUploadResponse,
+    TechnicalSupportAccountCreateRequest,
+    TechnicalSupportAccountCreatedResponse,
 )
 from app.services.hr_account_management import (
     HRAuthorizationError,
@@ -26,13 +42,29 @@ from app.services.hr_account_management import (
     HRUsernameConflictError,
     HRTargetNotFoundError,
     create_hr_account,
+    create_technical_support_account,
     grant_hr_admin,
     revoke_hr_admin,
     require_hr_management_role,
 )
+from app.models.hr_user import HRUser
+from app.storage.question_image_interface import (
+    QuestionImageReadError,
+    QuestionImageStorageError,
+    QuestionImageWriteError,
+)
+from app.storage.question_image_service import (
+    InvalidQuestionImageError,
+    QuestionImageService,
+)
+from app.services.technical_authentication import (
+    TechnicalUsernameConflictError,
+    TechnicalUsernameTakenError,
+)
 from app.services.user_session import AuthenticatedHR
 
 router = APIRouter(prefix="/api/v1/hr", tags=["hr-management"])
+_HR_ROLES = (HRRole.HR, HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT)
 
 
 def _forbidden() -> HTTPException:
@@ -52,6 +84,7 @@ def create_account(
     request: HRAccountCreateRequest,
     actor: AuthenticatedHR = Depends(get_hr_management_actor),
     db: Session = Depends(get_db),
+    image_service: QuestionImageService = Depends(get_profile_image_service),
 ) -> HRAccountCreatedResponse:
     """Create one ordinary HR account (HRAdmin or HRManagement actor)."""
 
@@ -65,6 +98,8 @@ def create_account(
             last_name=request.last_name,
             position=request.position,
             role=request.role,
+            profile_image_reference=request.profile_image_reference,
+            profile_image_service=image_service,
         )
         db.commit()
     except HRAuthorizationError:
@@ -83,6 +118,216 @@ def create_account(
     return HRAccountCreatedResponse(
         id=user.id, username=user.username, role=request.role
     )
+
+
+@router.get("/accounts", response_model=HRAccountListResponse)
+def list_accounts(
+    search: str | None = Query(default=None, max_length=100),
+    account_type: str | None = Query(default=None, pattern="^(HR|TechnicalSupport)$"),
+    role: str | None = Query(
+        default=None,
+        pattern="^(HR|HRAdmin|HRManagement|TechnicalSupport)$",
+    ),
+    sort: str = Query(default="name", pattern="^(name|username)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    db: Session = Depends(get_db),
+) -> HRAccountListResponse:
+    """List safe account profiles for HR managers and HR admins."""
+
+    predicates = [HRUser.role.in_([item.value for item in _HR_ROLES] + ["TechnicalSupport"])]
+    if account_type == "HR":
+        predicates.append(HRUser.role.in_([item.value for item in _HR_ROLES]))
+    elif account_type == "TechnicalSupport":
+        predicates.append(HRUser.role == "TechnicalSupport")
+    if role is not None:
+        predicates.append(HRUser.role == role)
+    if search:
+        term = f"%{search.strip()}%"
+        predicates.append(
+            or_(
+                HRUser.first_name.ilike(term),
+                HRUser.last_name.ilike(term),
+                HRUser.username.ilike(term),
+            )
+        )
+
+    total = db.scalar(select(func.count()).select_from(HRUser).where(*predicates)) or 0
+    ordering = (
+        (HRUser.username.asc(), HRUser.id.asc())
+        if sort == "username"
+        else (HRUser.first_name.asc(), HRUser.last_name.asc(), HRUser.id.asc())
+    )
+    users = db.scalars(
+        select(HRUser)
+        .where(*predicates)
+        .order_by(*ordering)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    items = [
+        HRAccountListItem(
+            id=user.id,
+            username=user.username,
+            first_name=user.first_name,
+            last_name=user.last_name,
+            position=user.position,
+            role=user.role,
+            account_type=(
+                "TechnicalSupport"
+                if user.role == "TechnicalSupport"
+                else "HR"
+            ),
+            profile_image_reference=user.profile_image_reference,
+            profile_image_url=(
+                f"/api/v1/hr/profile-images/{user.profile_image_reference}"
+                if user.profile_image_reference
+                else None
+            ),
+            is_system_account=user.is_system_account,
+        )
+        for user in users
+        if user.role is not None
+    ]
+    return HRAccountListResponse(
+        items=items, total=total, page=page, page_size=page_size
+    )
+
+
+@router.post(
+    "/technical-support-accounts",
+    response_model=TechnicalSupportAccountCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_technical_account(
+    request: TechnicalSupportAccountCreateRequest,
+    actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    db: Session = Depends(get_db),
+    image_service: QuestionImageService = Depends(get_profile_image_service),
+) -> TechnicalSupportAccountCreatedResponse:
+    """Create a TechnicalSupport identity using the shared users table."""
+
+    try:
+        user = create_technical_support_account(
+            db,
+            actor,
+            username=request.username,
+            password=request.password.get_secret_value(),
+            first_name=request.first_name,
+            last_name=request.last_name,
+            position=request.position,
+            profile_image_reference=request.profile_image_reference,
+            profile_image_service=image_service,
+        )
+        db.commit()
+    except HRAuthorizationError:
+        db.rollback()
+        raise _forbidden() from None
+    except HRManagementOperationError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid TechnicalSupport account request",
+        ) from None
+    except (HRUsernameConflictError, IntegrityError):
+        db.rollback()
+        raise _conflict() from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to create TechnicalSupport account",
+        ) from None
+
+    return TechnicalSupportAccountCreatedResponse(id=user.id, username=user.username)
+
+
+@router.post(
+    "/profile-images",
+    response_model=ProfileImageUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_profile_image(
+    file: UploadFile = File(...),
+    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    image_service: QuestionImageService = Depends(get_profile_image_service),
+) -> ProfileImageUploadResponse:
+    """Validate and store a profile image; filenames and MIME are not trusted."""
+
+    try:
+        stored = image_service.store(file.file)
+    except InvalidQuestionImageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error),
+        ) from None
+    except QuestionImageWriteError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Profile image storage is unavailable",
+        ) from None
+    finally:
+        file.file.close()
+
+    return ProfileImageUploadResponse(
+        profile_image_reference=stored.identifier,
+        profile_image_url=f"/api/v1/hr/profile-images/{stored.identifier}",
+    )
+
+
+@router.get("/profile-images/{image_reference}")
+def get_profile_image(
+    image_reference: str,
+    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    image_service: QuestionImageService = Depends(get_profile_image_service),
+) -> Response:
+    """Return a stored image only to authorized account managers."""
+
+    try:
+        stored = image_service.retrieve(image_reference)
+    except (QuestionImageReadError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile image not found",
+        ) from None
+
+    return Response(
+        content=stored.content,
+        media_type=stored.content_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+@router.delete("/profile-images/{image_reference}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_unattached_profile_image(
+    image_reference: str,
+    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    db: Session = Depends(get_db),
+    image_service: QuestionImageService = Depends(get_profile_image_service),
+) -> Response:
+    """Remove an uploaded image only when no account currently references it."""
+
+    attached = db.scalar(
+        select(HRUser.id).where(HRUser.profile_image_reference == image_reference)
+    )
+    if attached is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Profile image is in use",
+        )
+    try:
+        image_service.delete(image_reference)
+    except (QuestionImageStorageError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile image not found",
+        ) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

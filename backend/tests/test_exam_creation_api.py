@@ -38,6 +38,7 @@ from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
+from app.models.exam_template import ExamTemplate  # noqa: E402
 from app.models.hr_user import HRUser  # noqa: E402
 from app.services.exam_name import ExamNameConflictError  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
@@ -58,6 +59,11 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
     "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
+    "CREATE TABLE exam_templates ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
+    "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
+    "created_at DATETIME, updated_at DATETIME, "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
     "CREATE TABLE exams ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL UNIQUE, "
@@ -68,6 +74,7 @@ DDL = [
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
 ]
@@ -127,6 +134,12 @@ def make_hr(db: Session, username: str, role: HRRole) -> HRUser:
     db.add(user)
     db.flush()
     user.role = role.value
+    db.add(
+        ExamTemplate(
+            name=f"{username} template",
+            created_by_hr_user_id=user.id,
+        )
+    )
     db.commit()
     return user
 
@@ -161,6 +174,7 @@ def technical_header(db: Session, user: HRUser) -> dict[str, str]:
 def payload(**overrides) -> dict:
     data = {
         "name": "20261201",
+        "exam_template_id": 1,
         "duration_minutes": 25,
         "available_from": AVAILABLE_FROM,
         "available_until": AVAILABLE_UNTIL,
@@ -196,6 +210,7 @@ def test_creates_an_exam_and_returns_201(client, db) -> None:
     body = response.json()
     assert isinstance(body["id"], int)
     assert body["name"] == "20261201"
+    assert body["exam_template_id"] == 1
     assert body["duration_minutes"] == 25
     assert body["status"] == "Created"
     # Both timestamps are returned, and both are timezone-aware.
@@ -214,6 +229,7 @@ def test_created_exam_is_persisted_with_the_authenticated_creator(client, db) ->
     assert len(persisted) == 1
     assert persisted[0].id == response.json()["id"]
     assert persisted[0].created_by_hr_user_id == actor.id
+    assert persisted[0].exam_template_id == 1
     assert persisted[0].status is ExamStatus.CREATED
 
 
@@ -389,7 +405,6 @@ def test_malformed_json_is_rejected(client, db) -> None:
         ("status", "Published"),
         ("id", 1),
         ("created_by_hr_user_id", 1),
-        ("exam_template_id", 1),
     ],
 )
 def test_client_cannot_set_system_managed_fields(client, db, field: str, value) -> None:
@@ -499,6 +514,47 @@ def test_every_persisted_hr_role_can_create_an_exam(client, db, role: HRRole) ->
     persisted = stored_exams(db)
     assert len(persisted) == 1
     assert persisted[0].created_by_hr_user_id == actor.id
+
+
+def test_hr_can_use_another_hr_users_template_under_existing_access_rules(client, db) -> None:
+    _, headers = hr_actor(db)
+    other_owner = make_hr(db, "other-owner", HRRole.HR)
+    other_template = db.scalar(
+        select(ExamTemplate).where(ExamTemplate.created_by_hr_user_id == other_owner.id)
+    )
+
+    response = client.post(
+        URL,
+        json=payload(exam_template_id=other_template.id),
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    assert stored_exams(db)[0].exam_template_id == other_template.id
+
+
+def test_nonexistent_template_returns_not_found(client, db) -> None:
+    _, headers = hr_actor(db)
+
+    response = client.post(
+        URL,
+        json=payload(exam_template_id=999),
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+    assert exam_count(db) == 0
+
+
+def test_missing_template_id_is_rejected(client, db) -> None:
+    _, headers = hr_actor(db)
+    body = payload()
+    body.pop("exam_template_id")
+
+    response = client.post(URL, json=body, headers=headers)
+
+    assert response.status_code == 422
+    assert exam_count(db) == 0
 
 
 # --- Failure handling ------------------------------------------------------

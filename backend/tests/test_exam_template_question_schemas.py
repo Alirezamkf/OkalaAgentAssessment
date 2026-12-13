@@ -269,7 +269,14 @@ def test_candidate_serialization_does_not_leak_correctness_score_or_template():
         ],
     )
     payload = question.model_dump()
-    assert set(payload) == {"id", "question_text", "image_reference", "position", "options"}
+    assert set(payload) == {
+        "id",
+        "question_text",
+        "image_reference",
+        "position",
+        "selected_option_id",
+        "options",
+    }
     assert all(set(option) == {"id", "option_text", "position"} for option in payload["options"])
     serialized = question.model_dump_json()
     for forbidden in ("is_correct", "score", "exam_template_id", "template", "answer"):
@@ -279,5 +286,12 @@ def test_candidate_serialization_does_not_leak_correctness_score_or_template():
 def test_candidate_schema_from_attributes_ignores_extra_orm_attributes():
     question = CandidateQuestion.model_validate(hr_question_object())
     payload = question.model_dump()
-    assert set(payload) == {"id", "question_text", "image_reference", "position", "options"}
+    assert set(payload) == {
+        "id",
+        "question_text",
+        "image_reference",
+        "position",
+        "selected_option_id",
+        "options",
+    }
     assert all("is_correct" not in option for option in payload["options"])

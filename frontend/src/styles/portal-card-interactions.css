@@ -1,0 +1,43 @@
+.portal-management,
+.portal-exam {
+  cursor: pointer;
+  transition:
+    transform 0.22s ease,
+    box-shadow 0.22s ease,
+    border-color 0.22s ease;
+}
+
+.portal-management:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 38px rgba(0, 101, 116, 0.12);
+}
+
+.portal-exam:hover {
+  transform: translateY(-2px);
+  border-color: rgba(240, 20, 54, 0.24);
+  box-shadow:
+    0 4px 10px rgba(80, 25, 35, 0.035),
+    0 20px 40px rgba(80, 25, 35, 0.09);
+}
+
+.portal-management:focus-visible {
+  outline: 2px solid #006574;
+  outline-offset: 3px;
+}
+
+.portal-exam:focus-visible {
+  outline: 2px solid #f01436;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-management,
+  .portal-exam {
+    transition: none;
+  }
+
+  .portal-management:hover,
+  .portal-exam:hover {
+    transform: none;
+  }
+}

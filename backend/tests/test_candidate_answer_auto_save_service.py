@@ -49,7 +49,6 @@ from app.models.candidate import Candidate  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.schemas.candidate_answer_submission import (  # noqa: E402
@@ -64,7 +63,10 @@ from app.services.candidate_answer_auto_save import (  # noqa: E402
     OptionNotInCurrentQuestionError,
     save_candidate_answer,
 )
-from app.services.invitation_token import hash_invitation_token  # noqa: E402
+from app.services.invitation_token import (  # noqa: E402
+    generate_invitation_token,
+    hash_invitation_token,
+)
 
 BASE = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 TOKEN = "issue128-auto-save-token-value"
@@ -201,7 +203,6 @@ def engine():
             _table_from(AssessmentAttempt, metadata).create(connection)
             _table_from(ExamQuestion, metadata).create(connection)
             _table_from(ExamQuestionOption, metadata).create(connection)
-            _table_from(ExamInvitationQuestion, metadata).create(connection)
             _table_from(AttemptQuestionOrder, metadata).create(connection)
             _table_from(
                 CandidateAnswer, metadata, extra_constraints=answer_constraints
@@ -280,10 +281,9 @@ def seed_world(
 ):
     """One candidate, exam, invitation, attempt, and its question snapshot.
 
-    ``question_count`` questions are copied onto the exam and selected for the
-    invitation. ``assigned_count`` of them (default: all) are then placed in the
-    attempt's persisted order, so a test can leave a question selected but
-    unassigned.
+    ``question_count`` questions are owned by the invitation. ``assigned_count``
+    of them (default: all) are then placed in the attempt's persisted order, so
+    a test can leave a snapshot question unassigned.
     """
 
     if assigned_count is None:
@@ -336,7 +336,7 @@ def seed_world(
 
     for question_index in range(question_count):
         question = ExamQuestion(
-            exam_id=exam.id,
+            exam_invitation_id=invitation.id,
             text=f"Question {question_index + 1}",
             score=10,
         )
@@ -347,6 +347,7 @@ def seed_world(
         options = []
         for option_index in range(options_per_question):
             option = ExamQuestionOption(
+                exam_invitation_id=invitation.id,
                 exam_question_id=question.id,
                 text=f"Question {question_index + 1} option {option_index + 1}",
                 is_correct=option_index == 0,
@@ -356,14 +357,6 @@ def seed_world(
             options.append(option)
         db.flush()
         world.options[question.id] = options
-
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     for order_index in range(assigned_count):
@@ -381,7 +374,7 @@ def seed_world(
 
 
 def add_foreign_exam_option(db, *, exam_name="Another exam"):
-    """An option belonging to a different exam's question."""
+    """An option belonging to another invitation's snapshot question."""
 
     exam = Exam(
         name=exam_name,
@@ -394,11 +387,28 @@ def add_foreign_exam_option(db, *, exam_name="Another exam"):
     db.add(exam)
     db.flush()
 
-    question = ExamQuestion(exam_id=exam.id, text="Foreign question", score=5)
+    candidate_id = db.scalar(select(Candidate.id).order_by(Candidate.id))
+    invitation = ExamInvitation(
+        candidate_id=candidate_id,
+        exam_id=exam.id,
+        token_hash=hash_invitation_token(generate_invitation_token()),
+        status=InvitationStatus.ACCEPTED,
+        created_at=BASE - timedelta(hours=2),
+        expires_at=BASE + timedelta(days=1),
+    )
+    db.add(invitation)
+    db.flush()
+
+    question = ExamQuestion(
+        exam_invitation_id=invitation.id,
+        text="Foreign question",
+        score=5,
+    )
     db.add(question)
     db.flush()
 
     option = ExamQuestionOption(
+        exam_invitation_id=invitation.id,
         exam_question_id=question.id,
         text="Foreign option",
         is_correct=True,
@@ -609,7 +619,7 @@ def test_an_option_from_another_question_is_rejected(db, clock):
     assert stored_answers(db) == []
 
 
-def test_an_option_from_another_exam_is_rejected(db, clock):
+def test_an_option_from_another_invitation_is_rejected(db, clock):
     world = seed_world(db)
     foreign = add_foreign_exam_option(db)
 

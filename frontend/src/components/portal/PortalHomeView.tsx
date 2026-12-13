@@ -6,6 +6,7 @@ import CanvasParticleAnimation from "./CanvasParticleAnimation";
 import { StaffHeader } from "../common/StaffHeader";
 import "@/styles/portal-management.css";
 import "@/styles/portal-exam.css";
+import "@/styles/portal-card-interactions.css";
 
 export const PortalHomeView: React.FC = () => {
   const {
@@ -117,8 +118,10 @@ export const PortalHomeView: React.FC = () => {
         subtitle="سامانه یکپارچه ارزیابی هوشمند"
         userName={displayName}
         userRole={displayRole}
+        userSystemRole={currentUser?.role ?? null}
         profileImage={currentUser?.profileImageReference}
         onLogout={logoutStaff}
+        onDashboard={() => navigate("portal-home")}
       />
 
       {/* Main Content Container */}
@@ -143,6 +146,15 @@ export const PortalHomeView: React.FC = () => {
           <section
             className="portal-management"
             aria-labelledby="portal-management-title"
+            role="group"
+            tabIndex={0}
+            onClick={() => navigate("hr-management")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.target === event.currentTarget) {
+                event.preventDefault();
+                navigate("hr-management");
+              }
+            }}
           >
             <header className="portal-management__heading">
               <span className="material-symbols-outlined" aria-hidden="true">
@@ -173,7 +185,10 @@ export const PortalHomeView: React.FC = () => {
               <button
                 type="button"
                 className="portal-management__action"
-                onClick={() => navigate("hr-management")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("hr-management");
+                }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   admin_panel_settings
@@ -190,7 +205,10 @@ export const PortalHomeView: React.FC = () => {
               <button
                 type="button"
                 className="portal-management__action"
-                onClick={() => navigate("hr-management")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("hr-management");
+                }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   person_add
@@ -206,7 +224,19 @@ export const PortalHomeView: React.FC = () => {
               </button>
             </div>
           </section>
-          <section className="portal-exam" aria-labelledby="portal-exam-title">
+          <section
+            className="portal-exam"
+            aria-labelledby="portal-exam-title"
+            role="group"
+            tabIndex={0}
+            onClick={() => navigate("hr-exam")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.target === event.currentTarget) {
+                event.preventDefault();
+                navigate("hr-exam");
+              }
+            }}
+          >
             <header className="portal-exam__heading">
               <span className="material-symbols-outlined" aria-hidden="true">
                 fact_check
@@ -238,9 +268,10 @@ export const PortalHomeView: React.FC = () => {
               <button
                 type="button"
                 className="portal-exam__action"
-                onClick={() =>
-                  navigate("hr-exam", { hrExamSection: "candidates" })
-                }
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("hr-exam", { hrExamSection: "candidates" });
+                }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   groups
@@ -251,9 +282,10 @@ export const PortalHomeView: React.FC = () => {
               <button
                 type="button"
                 className="portal-exam__action"
-                onClick={() =>
-                  navigate("hr-exam", { hrExamSection: "templates" })
-                }
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("hr-exam", { hrExamSection: "templates" });
+                }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   article
@@ -264,9 +296,10 @@ export const PortalHomeView: React.FC = () => {
               <button
                 type="button"
                 className="portal-exam__action"
-                onClick={() =>
-                  navigate("hr-exam", { hrExamSection: "results" })
-                }
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate("hr-exam", { hrExamSection: "results" });
+                }}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   analytics

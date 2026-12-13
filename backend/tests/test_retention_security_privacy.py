@@ -44,7 +44,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -268,7 +267,7 @@ def seed_exam(
     db.flush()
     question = ExamQuestion(
         id=exam_id,
-        exam_id=exam_id,
+        exam_invitation_id=invitation.id,
         text=question_text,
         score=10,
         image_reference=image_reference,
@@ -277,23 +276,13 @@ def seed_exam(
     db.flush()
     option = ExamQuestionOption(
         id=exam_id,
+        exam_invitation_id=invitation.id,
         exam_question_id=question.id,
         text="Secret answer option",
         is_correct=True,
         position=1,
     )
     db.add(option)
-    db.flush()
-    db.add(
-        ExamInvitationQuestion(
-            id=exam_id,
-            exam_invitation_id=invitation.id,
-            exam_question_id=question.id,
-            exam_id=exam_id,
-        )
-    )
-    # Composite foreign keys need an explicit flush so the association row is
-    # inserted before the attempt question order that references it.
     db.flush()
     db.add(
         AttemptQuestionOrder(
@@ -912,6 +901,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts",
         "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
+        # Issue #245: authenticated technical-support account and profile-image
+        # management routes; these expose no assessment or retention data.
+        "/api/v1/hr/technical-support-accounts",
+        "/api/v1/hr/profile-images",
+        "/api/v1/hr/profile-images/{image_reference}",
         # Issue #64: authenticated HR exam creation only. It accepts a name,
         # duration, and availability window and returns the persisted exam
         # configuration; it exposes no candidate, question, answer, or key data.
@@ -926,6 +920,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # statuses; it exposes no candidate database ID, token, answers, keys,
         # question content, scores, or recording data.
         "/api/v1/exams/{exam_id}/candidates",
+        # Issue #159: authenticated HR exam attempt listing, scoped to one exam.
+        "/api/v1/exams/{exam_id}/attempts",
         # Issue #77: authenticated HR exam publication. It accepts no request
         # body, takes the exam id in the path, and returns the persisted exam
         # configuration with status Published. Eligibility, the FR-08 validation,
@@ -933,6 +929,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # exposes no question text, option text, answer key, candidate, or
         # attempt data, and it creates no invitation.
         "/api/v1/exams/{exam_id}/publication",
+        # Issue #155: authenticated HR exam cancellation. It accepts no request
+        # body, takes the exam id in the path, and returns the persisted exam
+        # configuration with status Cancelled. Which exam states are cancellable,
+        # which attempt states move, and the recording finalization are decided by
+        # the Issue #154 service. It exposes no question text, option text, answer
+        # key, candidate identity, attempt identifier, or recording data, and it
+        # deletes nothing: cancellation closes recording sources, it does not
+        # change retention.
+        "/api/v1/exams/{exam_id}/cancellation",
         # Issue #84: authenticated HR candidate registration. It accepts candidate
         # contact details and an explicit ExamQuestion selection and returns the
         # created invitation with the raw invitation token once. The token is a
@@ -979,11 +984,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert [path for path in paths if "recording" in path.lower()] == [
         "/api/v1/candidates/recording-session"
     ]
-    # Issue #37 adds exactly one attempt surface. A second one is a regression, so
-    # pin the set rather than dropping "attempts" from the banned fragments.
-    assert [path for path in paths if "attempts" in path.lower()] == [
-        "/api/v1/hr/attempts/{attempt_id}/event-summary"
-    ]
+    # Only the two explicitly approved HR attempt routes are permitted.
+    assert {path for path in paths if "attempts" in path.lower()} == {
+        "/api/v1/exams/{exam_id}/attempts",
+        "/api/v1/hr/attempts/{attempt_id}/event-summary",
+    }
 
 
 # --- 5. Logs, diagnostics, and error responses -----------------------------

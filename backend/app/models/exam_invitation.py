@@ -12,9 +12,9 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.candidate_consent import CandidateConsent
     from app.models.assessment_attempt import AssessmentAttempt
-    from app.models.exam_invitation_question import ExamInvitationQuestion
     from app.models.candidate import Candidate
     from app.models.exam import Exam
+    from app.models.exam_question import ExamQuestion
 
 
 class InvitationStatus(str, Enum):
@@ -90,9 +90,9 @@ class ExamInvitation(Base):
         uselist=False,
         overlaps="attempts,exam,candidate",
     )
-    selected_questions: Mapped[list["ExamInvitationQuestion"]] = relationship(
+    questions: Mapped[list["ExamQuestion"]] = relationship(
         back_populates="invitation",
-        overlaps="exam_question,invitation_selections",
+        cascade="all, delete-orphan",
     )
     consent: Mapped["CandidateConsent | None"] = relationship(
         back_populates="exam_invitation",

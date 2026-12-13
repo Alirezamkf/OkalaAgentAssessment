@@ -89,7 +89,6 @@ from app.models import (  # noqa: E402
     CandidateAnswer,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -329,32 +328,6 @@ def seed(
     db.add(exam)
     db.flush()
 
-    questions = []
-    for index in range(question_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Snapshot question {index + 1}",
-            score=10 + index,
-            image_reference=(
-                f"images/question-{index + 1}.png" if index % 2 == 0 else None
-            ),
-        )
-        db.add(question)
-        db.flush()
-        # Non-contiguous option positions (10, 20, 30) so an ordering assertion
-        # cannot pass by falling back to insertion order or id order.
-        for option_position in (10, 20, 30):
-            db.add(
-                ExamQuestionOption(
-                    exam_question_id=question.id,
-                    text=f"Option {option_position} of question {index + 1}",
-                    position=option_position,
-                    is_correct=option_position == 10,
-                )
-            )
-        questions.append(question)
-    db.flush()
-
     candidate = Candidate(
         first_name="Sara",
         last_name="Ahmadi",
@@ -377,6 +350,33 @@ def seed(
     db.add(invitation)
     db.flush()
 
+    questions = []
+    for index in range(question_count):
+        question = ExamQuestion(
+            exam_invitation_id=invitation.id,
+            text=f"Snapshot question {index + 1}",
+            score=10 + index,
+            image_reference=(
+                f"images/question-{index + 1}.png" if index % 2 == 0 else None
+            ),
+        )
+        db.add(question)
+        db.flush()
+        # Non-contiguous option positions (10, 20, 30) so an ordering assertion
+        # cannot pass by falling back to insertion order or id order.
+        for option_position in (10, 20, 30):
+            db.add(
+                ExamQuestionOption(
+                    exam_invitation_id=invitation.id,
+                    exam_question_id=question.id,
+                    text=f"Option {option_position} of question {index + 1}",
+                    position=option_position,
+                    is_correct=option_position == 10,
+                )
+            )
+        questions.append(question)
+    db.flush()
+
     resolved_started_at = (
         NOW - timedelta(minutes=5) if started_at == "default" else started_at
     )
@@ -392,16 +392,6 @@ def seed(
         current_question_position=position,
     )
     db.add(attempt)
-    db.flush()
-
-    for question in questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     # The real Issue #123 service builds the order, so the positions under test
@@ -1169,6 +1159,7 @@ def test_response_carries_only_the_approved_envelope(client, db):
         "question_text",
         "image_reference",
         "position",
+        "selected_option_id",
         "options",
     }
     assert all(

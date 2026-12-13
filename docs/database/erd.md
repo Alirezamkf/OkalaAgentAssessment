@@ -1,6 +1,8 @@
 ﻿# OkalaAgentAssessment Database ERD
 
-This ERD reflects the SQLAlchemy ORM metadata and the verified Alembic schema.
+This ERD reflects the SQLAlchemy ORM metadata and Alembic schema after
+`20261212_0000_per_invitation_candidate_snapshots`. Template questions are the
+reusable source; snapshot questions and options are private to each invitation.
 
 ## Mermaid Entity Relationship Diagram
 
@@ -69,7 +71,7 @@ erDiagram
 
     EXAM_QUESTIONS {
         BIGINT id PK "NOT NULL"
-        BIGINT exam_id FK "NOT NULL"
+        BIGINT exam_invitation_id FK "NOT NULL"
         TEXT text "NOT NULL"
         INTEGER score "NOT NULL"
         VARCHAR500 image_reference "NULL"
@@ -78,6 +80,7 @@ erDiagram
     EXAM_QUESTION_OPTIONS {
         BIGINT id PK "NOT NULL"
         BIGINT exam_question_id FK "NOT NULL"
+        BIGINT exam_invitation_id FK "NOT NULL"
         TEXT text "NOT NULL"
         BOOLEAN is_correct "NOT NULL; false"
         INTEGER position "NOT NULL"
@@ -101,13 +104,6 @@ erDiagram
         TIMESTAMPTZ expires_at "NOT NULL"
         INTEGER failed_identity_attempts "NOT NULL; 0"
         TIMESTAMPTZ identity_locked_until "NULL"
-    }
-
-    EXAM_INVITATION_QUESTIONS {
-        BIGINT id PK "NOT NULL"
-        BIGINT exam_invitation_id FK "NOT NULL"
-        BIGINT exam_question_id FK "NOT NULL"
-        BIGINT exam_id FK "NOT NULL"
     }
 
     ASSESSMENT_ATTEMPTS {
@@ -199,7 +195,7 @@ erDiagram
     EXAM_TEMPLATE_QUESTIONS ||--o{ EXAM_TEMPLATE_QUESTION_OPTIONS : provides
     EXAM_TEMPLATES ||--o{ EXAMS : source_for
 
-    EXAMS ||--o{ EXAM_QUESTIONS : owns_snapshot
+    EXAM_INVITATIONS ||--o{ EXAM_QUESTIONS : owns_private_snapshot
     EXAM_QUESTIONS ||--o{ EXAM_QUESTION_OPTIONS : provides
     EXAMS ||--o{ EXAM_INVITATIONS : assigned_to
     EXAMS ||--o{ ASSESSMENT_ATTEMPTS : attempted
@@ -210,9 +206,6 @@ erDiagram
 
     EXAM_INVITATIONS ||--o| CANDIDATE_CONSENTS : records
     EXAM_INVITATIONS ||--o| ASSESSMENT_ATTEMPTS : has_attempt
-    EXAM_INVITATIONS ||--o{ EXAM_INVITATION_QUESTIONS : selects
-    EXAM_INVITATION_QUESTIONS }o--|| EXAM_QUESTIONS : selects_snapshot
-
     ASSESSMENT_ATTEMPTS ||--o{ ATTEMPT_QUESTION_ORDERS : has_question_order
     ASSESSMENT_ATTEMPTS ||--o{ CANDIDATE_ANSWERS : contains
     ASSESSMENT_ATTEMPTS ||--o{ ATTEMPT_EVENTS : logs
@@ -226,7 +219,7 @@ erDiagram
 
 ## A. Database Overview
 
-The database is organized around reusable Exam Templates, actual Exam snapshot questions, Candidate identities, Exam Invitations, Assessment Attempts, candidate answers, recording data, events, and retention processing. `alembic_version` is migration metadata, not an application entity.
+The database is organized around reusable Exam Templates, invitation-owned Candidate Snapshot questions, Candidate identities, Exam Invitations, Assessment Attempts, candidate answers, recording data, events, and retention processing. `alembic_version` is migration metadata, not an application entity.
 
 ## B. Table Descriptions
 
@@ -234,10 +227,10 @@ The database is organized around reusable Exam Templates, actual Exam snapshot q
 Stores staff accounts and the existing HR decision user relationship. The model exposes `id`, `username`, `password_hash`, `first_name`, `last_name`, `position` (the real job title), `role` (system access role), and `profile_image_reference`. `role` is nullable with no default so unassigned accounts fail closed; when present it is constrained to `HR`, `HRAdmin`, `HRManagement`, or `TechnicalSupport`. Candidate records and authentication remain separate. The approved relationship to Exam and ExamTemplate creators is one-way; this table does not expose reverse template/exam collections.
 
 ### `exam_templates`
-Stores reusable Exam definitions. It belongs to one HR owner and contains ordered template questions.
+Stores reusable Exam definitions. It belongs to one HR owner and contains ordered template questions. Questions and options remain the source content for future invitation snapshots.
 
 ### `exam_template_questions`
-Stores ordered questions inside a template. The unique `(exam_template_id, position)` prevents duplicate positions. Questions are copied into actual Exam snapshots rather than shared directly.
+Stores ordered reusable questions inside a template. The unique `(exam_template_id, position)` prevents duplicate positions. Template questions are selected when an invitation is created.
 
 ### `exam_template_question_options`
 Stores template question options with position and correctness. The partial unique index permits only one correct option; option count validation remains Backend responsibility.
@@ -246,10 +239,10 @@ Stores template question options with position and correctness. The partial uniq
 Stores actual scheduled exams, independent of template records after creation. `exam_template_id` is nullable for migration compatibility. `name` is required, non-empty, and globally unique in the ORM/migration design. `duration_minutes` is constrained to 20–25.
 
 ### `exam_questions`
-Stores the independent Exam-specific snapshot copy of question text, score, and image reference. It has no FK to template questions.
+Stores the immutable, invitation-specific copy of selected question text, effective score, and image reference. Every row belongs to exactly one `exam_invitations` row through `exam_invitation_id`; the `(id, exam_invitation_id)` key supports same-invitation composite references. Two invitations selecting the same template question receive different snapshot rows.
 
 ### `exam_question_options`
-Stores the independent snapshot options for an ExamQuestion. It has no FK to template options.
+Stores the immutable options copied with one invitation snapshot question. Its composite FK `(exam_question_id, exam_invitation_id)` ensures the option and question have the same owner.
 
 ### `candidates`
 Stores a reusable global Candidate identity. Email and phone are nullable to support anonymization; historical Attempt rows retain the Candidate FK.
@@ -257,17 +250,14 @@ Stores a reusable global Candidate identity. Email and phone are nullable to sup
 ### `exam_invitations`
 Links one Candidate to one Exam and stores secure token hash, invitation status, expiration, and identity lockout state. Multiple invitations may exist for the same Candidate and Exam.
 
-### `exam_invitation_questions`
-Join table linking one invitation to selected Exam snapshot questions. The composite FK ensures the Invitation and ExamQuestion belong to the same Exam.
-
 ### `assessment_attempts`
 Stores one attempt for an invitation, its lifecycle, timing, current position, scores, and latest HR decision. `exam_invitation_id` is unique, so one invitation supports at most one Attempt.
 
 ### `attempt_question_orders`
-Stores the persisted presentation order for snapshot questions assigned to an Attempt. Composite FKs ensure the attempt and selected question belong to their invitation and Exam snapshot.
+Stores the persisted presentation order for snapshot questions assigned to an Attempt. Composite FKs ensure both the attempt and question belong to the same invitation.
 
 ### `candidate_answers`
-Stores one answer per Attempt and ExamQuestion. It links the selected option to the matching ExamQuestion snapshot and the AttemptQuestionOrder.
+Stores one answer per Attempt and snapshot question. It retains `attempt_id`; its composite references require the question to be in that attempt's order and the selected option to belong to that same question.
 
 ### `candidate_consents`
 Stores only positive consent acceptance timestamp for an Invitation. Existence means consent was accepted. `exam_invitation_id` is unique.
@@ -292,14 +282,12 @@ Migration metadata table maintained by Alembic. It is not an application entity.
 - `exam_templates (1) ---- (N) exam_template_questions`
 - `exam_template_questions (1) ---- (N) exam_template_question_options`
 - `exam_templates (1) ---- (N) exams`
-- `exams (1) ---- (N) exam_questions`
+- `exam_invitations (1) ---- (N) exam_questions`
 - `exam_questions (1) ---- (N) exam_question_options`
 - `exams (1) ---- (N) exam_invitations`
 - `candidates (1) ---- (N) exam_invitations`
 - `exam_invitations (1) ---- (1) candidate_consents`
 - `exam_invitations (1) ---- (1) assessment_attempts`
-- `exam_invitations (1) ---- (N) exam_invitation_questions`
-- `exam_invitation_questions (N) ---- (1) exam_questions`
 - `exams (1) ---- (N) assessment_attempts`
 - `candidates (1) ---- (N) assessment_attempts`
 - `exams (1) ---- (1) assessment_retention_processing`
@@ -322,9 +310,9 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 - `exams.name` is unique and NOT NULL.
 - `exam_template_questions` has unique `(exam_template_id, position)`.
 - `exam_template_question_options` has unique `(exam_template_question_id, position)`.
+- `exam_questions` has unique `(exam_invitation_id, id)` for composite ownership references.
 - `exam_question_options` has unique `(exam_question_id, position)` and `(id, exam_question_id)`.
 - `exam_invitations.token_hash` is unique.
-- `exam_invitation_questions` has unique `(exam_invitation_id, exam_question_id)`.
 - `assessment_attempts.exam_invitation_id` is unique.
 - `attempt_question_orders` has unique `(attempt_id, position)` and `(attempt_id, exam_question_id)`.
 - `candidate_answers` has unique `(attempt_id, exam_question_id)`.
@@ -353,7 +341,7 @@ CandidateConsent has no direct foreign key to AssessmentAttempt; it is reached t
 ### Partial indexes
 
 - One correct template option per template question.
-- One correct exam snapshot option per ExamQuestion.
+- One correct invitation snapshot option per question.
 
 ### Ordinary indexes
 
@@ -370,6 +358,8 @@ The system role is stored directly in `users.role`; `users.position` remains the
 The backend startup procedure reads `INITIAL_HR_MANAGEMENT_USERNAME` and `INITIAL_HR_MANAGEMENT_PASSWORD` from the environment, applies all Alembic migrations, and then creates the initial `HRManagement` row using `app.core.password.hash_password`. It never logs or persists the raw password. Bootstrap is idempotent and refuses to take over a username owned by a non-system account. `users.username` is globally unique across every role; account-creation services trim surrounding whitespace and the database compares the stored username exactly, including case.
 
 The baseline migration `20261120_0710` creates `users.role`, optional `users.display_name`, the initial allowed-value check, and a unique constraint on `users.username`; there is no role default. Migration `20261207_0000` narrows the check to the four supported staff roles without rewriting user rows. If legacy rows still use `role='candidate'`, the migration fails until those rows are explicitly resolved; it never deletes or rewrites them. Migration `20261208_0000` adds `users.is_system_account`, ensures only one system account and that it has the `HRManagement` role, and installs database triggers preventing system-account deletion or role/demotion changes. The protected account can still update its password through the authenticated password-change endpoint. The former role-table, technical-account/session, and username-reservation revisions are absent.
+
+Migration `20261212_0000` moves selected legacy ExamQuestion rows into invitation-owned snapshots and duplicates shared rows/options per invitation while preserving attempt order and answer references. Legacy exam-wide copies that were never selected for an invitation are discarded; reusable template questions remain the authoritative source for future invitations. The migration removes `exam_invitation_questions` and provides a reverse migration that reconstructs the previous join-table layout.
 
 ## E2. HR Login Sessions (Issue #82)
 
@@ -412,8 +402,9 @@ Username uniqueness is enforced directly by the unique constraint on `users.user
 
 ## F. Design Notes
 
-- Template questions and options are copied into independent Exam snapshot tables.
+- Selected template questions and options are copied into independent snapshot rows for each invitation.
 - Invitation selections and Attempt presentation order are separate concepts.
+- Services that currently read `exam_invitation_questions` or create Exam-owned questions must be migrated to the invitation-owned snapshot contract before deploying this schema change.
 - Candidate and HR identity rows are preserved for historical references.
 - The Candidate contact CheckConstraint is omitted to allow anonymized Candidate rows.
 - Network event types do not themselves create recording pause state.
@@ -424,9 +415,10 @@ Username uniqueness is enforced directly by the unique constraint on `users.user
 ## G. Schema Verification
 
 - PostgreSQL database name: `okala_assessment` as configured for Docker/local setup.
-- Latest Alembic revision in this branch: `20261203_0000`. The development database's applied revision is environment-dependent.
-- Application tables: 19 (excluding `alembic_version`).
+- Latest Alembic revision in this branch: `20261212_0000`. The development database's applied revision is environment-dependent.
+- Application tables: 17 (excluding `alembic_version`).
 - PostgreSQL migration verification: Alembic upgrade to head from an empty database, downgrade to base, and re-upgrade to head were verified against a temporary PostgreSQL 17 cluster with no persistent volumes (tmpfs storage). The final schema has a unique constraint on `users.username` and no username-reservation table. SQLite migration upgrade/downgrade tests and real concurrent cross-role username-uniqueness tests also passed. The configured development and production databases were not accessed or modified.
+- Candidate Snapshot migration validation for `20261212_0000`: SQLite upgrade and downgrade were exercised against a fixture with two invitations sharing one legacy ExamQuestion; question, option, attempt-order, and answer references were remapped independently. A PostgreSQL migration run for this revision has not yet been performed.
 - Issue #18 PostgreSQL verification: against a separate temporary PostgreSQL 17 cluster (tmpfs, no persistent volumes), `alembic upgrade head` applied `20261201_0000` and the native `attempt_event_type` enum contained all 12 approved values including `TabVisible`; a `TabVisible` row was persisted and an arbitrary event string was rejected by the native type. Downgrade to `20261129_0800` left the enum value and existing row intact, and re-upgrade succeeded idempotently. No configured development or production database was accessed.
 - `alembic_version` is a migration metadata table outside the application-table count.
 - The ERD reflects the ORM metadata and migration structure represented in this branch.

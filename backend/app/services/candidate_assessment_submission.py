@@ -13,9 +13,11 @@ recording rows are finalized in the same caller-owned transaction. Existing
 terminal source states and missing source rows are preserved by the dedicated
 recording-finalization service.
 
-It exposes no endpoint (Issue #134), computes no score (Issue #135), does not
-process a timeout (its own issue), and never touches an answer, the answer key, or
-the question order. It adds no column, no table, no constraint, and no migration.
+It exposes no endpoint (Issue #134), computes no score (Issue #135), and does not
+process a timeout (its own issue). It reads saved answer references to validate
+their invitation-snapshot ownership and count unanswered questions, but never
+changes answers or reads correctness data. It adds no column, no table, no
+constraint, and no migration.
 
 Authority
 ---------
@@ -121,13 +123,15 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_question_order import AttemptQuestionOrder
 from app.models.candidate_answer import CandidateAnswer
 from app.models.exam_invitation import ExamInvitation
+from app.models.exam_question import ExamQuestion
+from app.models.exam_question_option import ExamQuestionOption
 from app.schemas.candidate_assessment_submission import (
     CandidateAssessmentSubmissionResponse,
 )
@@ -173,10 +177,10 @@ class AttemptExpiredError(CandidateAssessmentSubmissionError):
 class InconsistentSubmissionStateError(CandidateAssessmentSubmissionError):
     """The stored rows contradict each other, so no safe answer exists.
 
-    Raised when the attempt does not belong to the resolved invitation, and when
-    an attempt is already ``Submitted`` but carries no ``completed_at``. Both are
-    corrupt states rather than ordinary refusals: submitting would invent a fact,
-    and reporting a timestamp would invent one too.
+    Raised when the attempt does not belong to the resolved invitation, an answer
+    references a question or option outside that invitation's snapshot, or an
+    attempt is already ``Submitted`` but carries no ``completed_at``. These are
+    corrupt states rather than ordinary refusals.
     """
 
 
@@ -299,7 +303,57 @@ def _assert_association(
         )
 
 
-def _count_unanswered(db: Session, attempt_id: int) -> int:
+def _assert_answers_belong_to_snapshot(
+    db: Session,
+    attempt: AssessmentAttempt,
+) -> None:
+    """Reject stored answers outside this attempt's invitation snapshot."""
+
+    assigned_question = exists(
+        select(AttemptQuestionOrder.id)
+        .join(
+            ExamQuestion,
+            ExamQuestion.id == AttemptQuestionOrder.exam_question_id,
+        )
+        .where(
+            AttemptQuestionOrder.attempt_id == attempt.id,
+            AttemptQuestionOrder.exam_invitation_id == attempt.exam_invitation_id,
+            AttemptQuestionOrder.exam_question_id == CandidateAnswer.exam_question_id,
+            ExamQuestion.exam_invitation_id == attempt.exam_invitation_id,
+        )
+    )
+    selected_option_is_valid = exists(
+        select(ExamQuestionOption.id).where(
+            ExamQuestionOption.id == CandidateAnswer.selected_option_id,
+            ExamQuestionOption.exam_question_id == CandidateAnswer.exam_question_id,
+            ExamQuestionOption.exam_invitation_id == attempt.exam_invitation_id,
+        )
+    )
+    invalid_answer = db.scalar(
+        select(CandidateAnswer.id)
+        .where(
+            CandidateAnswer.attempt_id == attempt.id,
+            or_(
+                not_(assigned_question),
+                and_(
+                    CandidateAnswer.selected_option_id.is_not(None),
+                    not_(selected_option_is_valid),
+                ),
+            ),
+        )
+        .limit(1)
+    )
+    if invalid_answer is not None:
+        raise InconsistentSubmissionStateError(
+            f"Assessment attempt {attempt.id} has an answer outside its invitation snapshot"
+        )
+
+
+def _count_unanswered(
+    db: Session,
+    attempt_id: int,
+    invitation_id: int,
+) -> int:
     """How many snapshot questions have no answer or a cleared answer.
 
     The count is taken over every ``AttemptQuestionOrder`` row for this attempt,
@@ -325,6 +379,7 @@ def _count_unanswered(db: Session, attempt_id: int) -> int:
         )
         .where(
             AttemptQuestionOrder.attempt_id == attempt_id,
+            AttemptQuestionOrder.exam_invitation_id == invitation_id,
             or_(
                 CandidateAnswer.id.is_(None),
                 CandidateAnswer.selected_option_id.is_(None),
@@ -364,7 +419,8 @@ def submit_candidate_assessment(
             other than ``Submitted``.
         AttemptExpiredError: The attempt is ``In Progress`` but past its deadline.
         InconsistentSubmissionStateError: The attempt does not belong to the
-            invitation, or it is ``Submitted`` without a completion instant.
+            invitation, an answer is outside its snapshot, or it is ``Submitted``
+            without a completion instant.
     """
 
     clock = now_fn or _utc_now
@@ -385,7 +441,8 @@ def submit_candidate_assessment(
             raise InconsistentSubmissionStateError(
                 f"Assessment attempt {attempt.id} is Submitted without a completion instant"
             )
-        unanswered = _count_unanswered(db, attempt.id)
+        _assert_answers_belong_to_snapshot(db, attempt)
+        unanswered = _count_unanswered(db, attempt.id, invitation.id)
         logger.info(
             "candidate_assessment_submission_repeated attempt_id=%s unanswered=%s",
             attempt.id,
@@ -409,7 +466,8 @@ def submit_candidate_assessment(
     # Step 5: count first, then transition. The count reads answers, which this
     # service never writes, so the order does not affect the result and the count
     # is taken against the state the candidate actually left behind.
-    unanswered = _count_unanswered(db, attempt.id)
+    _assert_answers_belong_to_snapshot(db, attempt)
+    unanswered = _count_unanswered(db, attempt.id, invitation.id)
 
     submitted_at = _as_utc(clock())
     attempt.status = AttemptStatus.SUBMITTED

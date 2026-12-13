@@ -13,7 +13,20 @@ def test_role_storage_is_in_baseline_and_revision_chain_is_linear():
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261210_0000"]
+    heads = scripts.get_heads()
+    revisions = list(scripts.walk_revisions())
+    version_files = list((BACKEND_ROOT / "alembic" / "versions").glob("*.py"))
+
+    assert len(heads) == 1
+    assert heads == [scripts.get_current_head()]
+    assert all(not rev.is_branch_point and not rev.is_merge_point for rev in revisions)
+    assert len(revisions) == len(version_files)
+    assert {
+        "20261208_0000",
+        "20261207_0000",
+        "20261129_0800",
+        "20261210_0000",
+    } <= {rev.revision for rev in revisions}
     assert scripts.get_revision("20261208_0000").down_revision == "20261207_0000"
     assert scripts.get_revision("20261129_0800").down_revision == "20261120_0710"
     assert not list((BACKEND_ROOT / "alembic" / "versions").glob("*hr_user_roles*"))

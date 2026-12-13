@@ -53,9 +53,11 @@ from app.main import app  # noqa: E402
 from app.models.candidate import Candidate  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
+from app.models.exam_template import ExamTemplate  # noqa: E402
+from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
+from app.models.exam_template_question_option import ExamTemplateQuestionOption  # noqa: E402
 from app.models.hr_user import HRUser  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
 from app.services.invitation_token import InvitationTokenUnavailableError  # noqa: E402
@@ -80,6 +82,26 @@ DDL = [
     "id INTEGER PRIMARY KEY AUTOINCREMENT, first_name VARCHAR(100) NOT NULL, "
     "last_name VARCHAR(100) NOT NULL, email VARCHAR(320), phone VARCHAR(50), "
     "CHECK(length(trim(first_name)) >= 1), CHECK(length(trim(last_name)) >= 1))",
+    "CREATE TABLE exam_templates ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
+    "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
+    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
+    "CREATE TABLE exam_template_questions ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_id INTEGER NOT NULL, "
+    "question_text TEXT NOT NULL, position INTEGER NOT NULL, score INTEGER NOT NULL, "
+    "image_reference VARCHAR(500), created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id) ON DELETE CASCADE, "
+    "UNIQUE(exam_template_id, position))",
+    "CREATE TABLE exam_template_question_options ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_question_id INTEGER NOT NULL, "
+    "option_text TEXT NOT NULL, position INTEGER NOT NULL, is_correct BOOLEAN NOT NULL, "
+    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "FOREIGN KEY(exam_template_question_id) REFERENCES exam_template_questions(id) ON DELETE CASCADE, "
+    "UNIQUE(exam_template_question_id, position))",
     "CREATE TABLE exams ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "name VARCHAR(200) NOT NULL UNIQUE, "
@@ -89,18 +111,22 @@ DDL = [
     "available_from DATETIME NOT NULL, "
     "available_until DATETIME NOT NULL, "
     "created_by_hr_user_id INTEGER NOT NULL, "
+    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
     "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
     "CHECK(length(trim(name)) >= 1), "
     "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
     "CHECK(available_until > available_from))",
     "CREATE TABLE exam_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), UNIQUE(id, exam_id))",
+    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
+    "UNIQUE(exam_invitation_id, id))",
     "CREATE TABLE exam_question_options ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
+    "exam_invitation_id INTEGER NOT NULL, "
     "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
+    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
+    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
     "UNIQUE(exam_question_id, position))",
     "CREATE TABLE exam_invitations ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
@@ -114,14 +140,6 @@ DDL = [
     "FOREIGN KEY(exam_id) REFERENCES exams(id), "
     "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
     "CHECK(failed_identity_attempts >= 0))",
-    "CREATE TABLE exam_invitation_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_invitation_id INTEGER NOT NULL, "
-    "exam_question_id INTEGER NOT NULL, exam_id INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_invitation_id, exam_id) "
-    "REFERENCES exam_invitations(id, exam_id), "
-    "FOREIGN KEY(exam_question_id, exam_id) "
-    "REFERENCES exam_questions(id, exam_id), "
-    "UNIQUE(exam_invitation_id, exam_question_id))",
 ]
 
 
@@ -229,8 +247,15 @@ def make_exam(
     created_by_hr_user_id: int = 1,
     status: ExamStatus = ExamStatus.CREATED,
 ) -> Exam:
+    template = ExamTemplate(
+        name=f"Template for {name}",
+        created_by_hr_user_id=created_by_hr_user_id,
+    )
+    db.add(template)
+    db.flush()
     exam = Exam(
         name=name,
+        exam_template_id=template.id,
         duration_minutes=25,
         available_from=available_from,
         available_until=available_until,
@@ -249,19 +274,27 @@ def make_question(
     text_value: str = "What is 2 + 2?",
     score: int = 1,
     options: list[tuple[str, bool]] | None = None,
-) -> ExamQuestion:
+) -> ExamTemplateQuestion:
     if options is None:
         options = [("4", True), ("5", False)]
 
-    question = ExamQuestion(exam_id=exam.id, text=text_value, score=score)
+    position = db.query(ExamTemplateQuestion).filter_by(
+        exam_template_id=exam.exam_template_id
+    ).count() + 1
+    question = ExamTemplateQuestion(
+        exam_template_id=exam.exam_template_id,
+        question_text=text_value,
+        position=position,
+        score=score,
+    )
     db.add(question)
     db.flush()
 
     for position, (option_text, is_correct) in enumerate(options, start=1):
         db.add(
-            ExamQuestionOption(
-                exam_question_id=question.id,
-                text=option_text,
+            ExamTemplateQuestionOption(
+                exam_template_question_id=question.id,
+                option_text=option_text,
                 is_correct=is_correct,
                 position=position,
             )
@@ -287,7 +320,7 @@ def payload(
         "exam_id": exam_id,
         "first_name": first_name,
         "last_name": last_name,
-        "exam_question_ids": question_ids,
+        "exam_template_question_ids": question_ids,
     }
     if email is not None:
         body["email"] = email
@@ -301,7 +334,7 @@ def seed_actor_and_exam(
     *,
     role: HRRole = HRRole.HR,
     question_count: int = 1,
-) -> tuple[dict[str, str], Exam, list[ExamQuestion]]:
+) -> tuple[dict[str, str], Exam, list[ExamTemplateQuestion]]:
     actor, headers = hr_actor(db, role)
     exam = make_exam(db, created_by_hr_user_id=actor.id)
     questions = [
@@ -488,7 +521,7 @@ def test_nonexistent_question_id_is_rejected(client, db) -> None:
     assert db.scalar(select(ExamInvitation)) is None
 
 
-def test_cross_exam_question_id_is_rejected(client, db) -> None:
+def test_question_from_another_template_is_rejected(client, db) -> None:
     headers, exam, _ = seed_actor_and_exam(db)
     other = make_exam(db, name="20261202", created_by_hr_user_id=1)
     other_question = make_question(db, other, text_value="Other exam question")
@@ -647,11 +680,17 @@ def test_successful_registration_persists_selection_and_candidate(client, db) ->
     )
 
     assert response.status_code == 201
-    selections = db.scalars(select(ExamInvitationQuestion)).all()
-    assert {row.exam_question_id for row in selections} == {
-        questions[0].id,
-        questions[1].id,
+    invitation_id = response.json()["invitation_id"]
+    snapshots = db.scalars(
+        select(ExamQuestion).where(
+            ExamQuestion.exam_invitation_id == invitation_id
+        )
+    ).all()
+    assert {row.text for row in snapshots} == {
+        questions[0].question_text,
+        questions[1].question_text,
     }
+    assert len({row.id for row in snapshots}) == 2
     assert db.scalar(select(Candidate).where(Candidate.email == "sara@example.com"))
 
 
@@ -874,7 +913,7 @@ def test_failed_registration_leaves_no_partial_records(client, db) -> None:
 
     assert response.status_code == 422
     assert db.scalar(select(ExamInvitation)) is None
-    assert db.scalar(select(ExamInvitationQuestion)) is None
+    assert db.scalar(select(ExamQuestion)) is None
     assert db.scalar(select(Candidate)) is None
 
 

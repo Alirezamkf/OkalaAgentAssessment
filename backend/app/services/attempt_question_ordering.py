@@ -1,17 +1,16 @@
 """Issue #123: attempt question ordering service.
 
 This module owns the one operation that assigns a randomized presentation
-order to an assessment attempt: it reads the questions the invitation selected,
-shuffles them once, and persists a one-based position for every assigned
-question on ``attempt_question_orders``. After that, every repeated call
-returns the persisted order unchanged.
+order to an assessment attempt: it reads the question snapshots owned by the
+attempt's invitation, shuffles them once, and persists a one-based position
+for every question on ``attempt_question_orders``. After that, every repeated
+call returns the persisted order unchanged.
 
 What this service does
 ----------------------
-* It reads only the invitation's selected questions, through
-  ``ExamInvitationQuestion``, and only the exam-owned snapshots, through
-  ``ExamQuestion``. It never reads the template tables or any bank-derived
-  table: the candidate's content is the exam's own snapshot, and nothing else.
+* It reads only ``ExamQuestion`` snapshots whose ``exam_invitation_id`` is the
+  attempt's invitation. It never reads the template tables or any bank-derived
+  table.
 * It never reads ``ExamQuestionOption`` at all. Option order is stored on the
   snapshot rows and this service does not touch them, so the stored option
   order is preserved by construction, not by a rule that could be broken.
@@ -42,10 +41,9 @@ Lock order
 The approved order is ``exam -> invitation -> attempt`` (Issue #120) and it is
 mandatory here too, with no lock-order inversion: this service locks the exam
 row, then the invitation row, then the attempt row, in that order, and nothing
-else. It takes no lock on ``exam_questions``, ``exam_invitation_questions``,
-or ``exam_question_options``: those rows are immutable snapshots (the exam's
-content does not change after creation), and locking them would add a lock
-class the approved order does not define.
+else. It takes no lock on ``exam_questions`` or ``exam_question_options``:
+those rows are immutable invitation snapshots, and locking them would add a
+lock class the approved order does not define.
 
 The attempt lock is what makes the once-only guarantee hold under concurrency.
 Two callers racing for the same attempt serialize on the attempt row: the
@@ -79,8 +77,6 @@ been built yet). It decides only how an order is created, never replaced.
 import logging
 import random
 from dataclasses import dataclass
-from typing import Sequence
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -88,7 +84,6 @@ from app.models.assessment_attempt import AssessmentAttempt
 from app.models.attempt_question_order import AttemptQuestionOrder
 from app.models.exam import Exam
 from app.models.exam_invitation import ExamInvitation
-from app.models.exam_invitation_question import ExamInvitationQuestion
 from app.models.exam_question import ExamQuestion
 
 logger = logging.getLogger(__name__)
@@ -122,18 +117,16 @@ class InconsistentAttemptRelationshipError(QuestionOrderingError):
 
 
 class InconsistentQuestionSnapshotError(QuestionOrderingError):
-    """A selected question is missing, or belongs to a different exam.
+    """A snapshot question is invalid or belongs to a different invitation.
 
-    ``ExamInvitationQuestion`` rows carry composite foreign keys that bind the
-    selection to both the invitation's exam and the question's exam, so under
-    a correctly migrated schema this cannot happen. It fails closed anyway:
-    a selection that does not point at the exam's own snapshot is not a
-    question this service may order.
+    The composite foreign key on ``AttemptQuestionOrder`` binds each question
+    to the attempt's invitation, and this service also queries only snapshot
+    rows owned by that invitation.
     """
 
 
 class EmptySelectionError(QuestionOrderingError):
-    """The invitation selected no questions.
+    """The invitation has no snapshot questions.
 
     An attempt with nothing selected has no order to generate. This is a
     domain refusal, not a silent success: returning an empty order would tell
@@ -309,76 +302,55 @@ def _persisted_order(db: Session, attempt_id: int) -> list[QuestionOrderEntry]:
     ]
 
 
-def _selected_question_ids(db: Session, invitation_id: int) -> list[int]:
-    """The ids of the questions this invitation selected, in selection order.
+def _invitation_question_ids(db: Session, invitation_id: int) -> list[int]:
+    """Return this invitation's snapshot question ids in stable ID order."""
 
-    Read directly from ``ExamInvitationQuestion``, which is the only source of
-    an invitation's question subset. No template table and no bank table is
-    consulted anywhere in this module.
-    """
-
-    rows = db.execute(
-        select(ExamInvitationQuestion.exam_question_id)
-        .where(ExamInvitationQuestion.exam_invitation_id == invitation_id)
-        .order_by(ExamInvitationQuestion.id)
-    ).all()
-    return [row.exam_question_id for row in rows]
+    return list(
+        db.scalars(
+            select(ExamQuestion.id)
+            .where(ExamQuestion.exam_invitation_id == invitation_id)
+            .order_by(ExamQuestion.id)
+        ).all()
+    )
 
 
 def _validated_selection(
     db: Session,
     *,
-    exam: Exam,
     invitation: ExamInvitation,
-    selected_ids: list[int],
+    question_ids: list[int],
 ) -> list[int]:
-    """Every selected id must name an existing snapshot of the exam, once.
+    """Every ID must name a snapshot owned by this invitation, exactly once."""
 
-    This is the fail-closed guard on the snapshot invariant. Under the real
-    schema the composite foreign keys already bind a selection to the exam's
-    own question rows, so this check exists for the case where the constraint
-    chain is bypassed or the schema is not yet migrated: a selection pointing
-    anywhere else is refused rather than ordered.
-
-    A selection that selects the same question twice would be a corrupt
-    selection row, which the unique constraint forbids; it is refused too,
-    because "each selected question exactly once" cannot be honored for a
-    duplicate.
-
-    The exam-ownership check is folded into the existence query: a selected id
-    that does not name a question of *this* exam is exactly an id missing from
-    the exam-scoped result, so one query proves both.
-    """
-
-    if not selected_ids:
+    if not question_ids:
         raise EmptySelectionError(
-            f"Invitation {invitation.id} has selected no questions"
+            f"Invitation {invitation.id} has no snapshot questions"
         )
 
-    if len(set(selected_ids)) != len(selected_ids):
+    if len(set(question_ids)) != len(question_ids):
         raise InconsistentQuestionSnapshotError(
-            f"Invitation {invitation.id} selects a question more than once"
+            f"Invitation {invitation.id} contains a duplicate question"
         )
 
     existing = set(
         db.execute(
             select(ExamQuestion.id).where(
-                ExamQuestion.id.in_(selected_ids),
-                ExamQuestion.exam_id == exam.id,
+                ExamQuestion.id.in_(question_ids),
+                ExamQuestion.exam_invitation_id == invitation.id,
             )
         )
         .scalars()
         .all()
     )
 
-    missing = [question_id for question_id in selected_ids if question_id not in existing]
+    missing = [question_id for question_id in question_ids if question_id not in existing]
     if missing:
         raise InconsistentQuestionSnapshotError(
-            "A selected question does not name an existing snapshot of the "
-            f"attempt's exam (missing ids: {missing})"
+            "A question does not name an existing snapshot of the "
+            f"attempt's invitation (missing ids: {missing})"
         )
 
-    return selected_ids
+    return question_ids
 
 
 def _generate_positions(count: int) -> list[int]:
@@ -461,9 +433,9 @@ def ensure_question_order(db: Session, attempt_id: int) -> list[QuestionOrderEnt
         AttemptNotFoundError: No attempt has that id.
         InconsistentAttemptRelationshipError: The attempt, invitation, and
             exam do not describe one another.
-        EmptySelectionError: The invitation selected no questions.
-        InconsistentQuestionSnapshotError: A selected question does not name
-            an existing snapshot of the attempt's exam.
+        EmptySelectionError: The invitation has no snapshot questions.
+        InconsistentQuestionSnapshotError: A question does not name an
+            existing snapshot of the attempt's invitation.
         SQLAlchemyError: A database failure, propagated unchanged. The session
             is left in its failed state and the caller must roll it back; this
             service does not, because the transaction is not its to discard.
@@ -474,7 +446,7 @@ def ensure_question_order(db: Session, attempt_id: int) -> list[QuestionOrderEnt
     location = _locate_attempt(db, attempt_id)
 
     # Steps 2-4: the approved lock order, exam then invitation then attempt.
-    # No other lock class is taken; the snapshot tables are immutable and the
+    # No other lock class is taken; the snapshot rows are immutable and the
     # attempt lock is what serializes generation.
     exam = _lock_exam(db, location.exam_id)
     invitation = _lock_invitation(db, location.exam_invitation_id)
@@ -500,11 +472,14 @@ def ensure_question_order(db: Session, attempt_id: int) -> list[QuestionOrderEnt
         )
         return existing
 
-    # Step 7: the invitation's selected questions, validated against the
-    # exam's own snapshots. An empty selection is a refusal, not an empty
-    # success: an attempt with nothing selected has no order to return.
-    selected_ids = _selected_question_ids(db, invitation.id)
-    validated = _validated_selection(db, exam=exam, invitation=invitation, selected_ids=selected_ids)
+    # Step 7: order only the snapshots owned by this invitation. An invitation
+    # with no snapshot questions is a refusal, not an empty success.
+    question_ids = _invitation_question_ids(db, invitation.id)
+    validated = _validated_selection(
+        db,
+        invitation=invitation,
+        question_ids=question_ids,
+    )
 
     # Step 8: generate once and persist. The caller commits.
     entries = _generate_order(

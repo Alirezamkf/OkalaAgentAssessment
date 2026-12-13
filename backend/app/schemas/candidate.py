@@ -128,16 +128,16 @@ class CandidateRegistrationRequest(StrictModel):
 class CandidateInvitationRequest(CandidateRegistrationRequest):
     """HR registration details plus explicit question selection for an exam."""
 
-    exam_question_ids: list[PositiveInt] = Field(min_length=1)
+    exam_template_question_ids: list[PositiveInt] = Field(min_length=1)
 
-    @field_validator("exam_question_ids")
+    @field_validator("exam_template_question_ids")
     @classmethod
     def validate_unique_question_ids(
         cls,
         value: list[PositiveInt],
     ) -> list[PositiveInt]:
         if len(value) != len(set(value)):
-            raise ValueError("Exam question IDs must be unique")
+            raise ValueError("Exam template question IDs must be unique")
         return value
 
 

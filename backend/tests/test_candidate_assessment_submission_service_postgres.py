@@ -56,7 +56,6 @@ from app.models.candidate import Candidate
 from app.models.candidate_answer import CandidateAnswer
 from app.models.exam import Exam, ExamStatus
 from app.models.exam_invitation import ExamInvitation, InvitationStatus
-from app.models.exam_invitation_question import ExamInvitationQuestion
 from app.models.exam_question import ExamQuestion
 from app.models.exam_question_option import ExamQuestionOption
 from app.models.hr_user import HRUser
@@ -248,8 +247,9 @@ def delete_issue133_rows(connection) -> None:
     )
     connection.execute(
         text(
-            "DELETE FROM exam_invitation_questions WHERE exam_invitation_id IN ("
-            "  SELECT i.id FROM exam_invitations i"
+            "DELETE FROM exam_question_options WHERE exam_question_id IN ("
+            "  SELECT q.id FROM exam_questions q"
+            "  JOIN exam_invitations i ON i.id = q.exam_invitation_id"
             "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
             ")"
@@ -258,18 +258,10 @@ def delete_issue133_rows(connection) -> None:
     )
     connection.execute(
         text(
-            "DELETE FROM exam_question_options WHERE exam_question_id IN ("
-            "  SELECT q.id FROM exam_questions q"
-            "  JOIN exams e ON e.id = q.exam_id"
+            "DELETE FROM exam_questions WHERE exam_invitation_id IN ("
+            "  SELECT i.id FROM exam_invitations i"
+            "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
-            ")"
-        ),
-        {"pattern": PREFIX_PATTERN},
-    )
-    connection.execute(
-        text(
-            "DELETE FROM exam_questions WHERE exam_id IN ("
-            "  SELECT id FROM exams WHERE name LIKE :pattern ESCAPE '!'"
             ")"
         ),
         {"pattern": PREFIX_PATTERN},
@@ -380,7 +372,7 @@ def seed(engine, *, question_count=3, answered=1, cleared=0):
         options = {}
         for index in range(question_count):
             question = ExamQuestion(
-                exam_id=exam.id,
+                exam_invitation_id=invitation.id,
                 text=f"Snapshot question {index + 1}",
                 score=10,
             )
@@ -391,6 +383,7 @@ def seed(engine, *, question_count=3, answered=1, cleared=0):
             for position in (1, 2, 3):
                 option = ExamQuestionOption(
                     exam_question_id=question.id,
+                    exam_invitation_id=invitation.id,
                     text=f"Option {position} of question {index + 1}",
                     position=position,
                     is_correct=position == 1,
@@ -399,21 +392,6 @@ def seed(engine, *, question_count=3, answered=1, cleared=0):
                 created.append(option)
             session.flush()
             options[question.id] = created
-
-        for question in questions:
-            # The composite FK on attempt_question_orders requires the pair
-            # (exam_invitation_id, exam_question_id) to exist in the invitation's
-            # own question set, so the snapshot is recorded in both places, as
-            # production does. The invitation set is flushed first so the parent
-            # key is present before the order rows reference it.
-            session.add(
-                ExamInvitationQuestion(
-                    exam_invitation_id=invitation.id,
-                    exam_question_id=question.id,
-                    exam_id=exam.id,
-                )
-            )
-        session.flush()
 
         for index, question in enumerate(questions):
             session.add(

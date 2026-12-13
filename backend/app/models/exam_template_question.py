@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 class ExamTemplateQuestion(Base):
-    """A template-owned question that is copied only when an exam is created."""
+    """A template-owned source question copied when a candidate invitation is created."""
 
     __tablename__ = "exam_template_questions"
     __table_args__ = (

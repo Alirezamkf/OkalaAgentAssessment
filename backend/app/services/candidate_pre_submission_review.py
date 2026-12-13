@@ -51,31 +51,41 @@ class CandidatePreSubmissionReview:
 def get_candidate_pre_submission_review(
     db: Session,
     attempt_id: int,
+    invitation_id: int,
 ) -> CandidatePreSubmissionReview:
     """Return answer counts for an existing ``In Progress`` attempt.
 
+    The attempt must belong to the invitation resolved from the bearer token.
     Total questions are the distinct snapshot questions persisted in this
-    attempt's order. An answer counts only when the ordered question and answer
-    share both the attempt id and question id, and the answer has a selected
-    option. Missing, unvisited, and explicitly cleared answers are unanswered.
+    invitation's order. An answer counts only when the ordered question and
+    answer share both the attempt id and question id, and the answer has a
+    selected option. Missing, unvisited, and explicitly cleared answers are
+    unanswered.
     """
 
     # Keep caller-pending changes untouched: ORM queries normally autoflush.
     # Read only lifecycle state so score and HR-decision fields are never loaded.
     with db.no_autoflush:
-        attempt_status = db.scalar(
-            select(AssessmentAttempt.status).where(
+        attempt = db.execute(
+            select(
+                AssessmentAttempt.status,
+                AssessmentAttempt.exam_invitation_id,
+            ).where(
                 AssessmentAttempt.id == attempt_id
             )
-        )
-        if attempt_status is None:
+        ).one_or_none()
+        if attempt is None:
             raise AttemptNotFoundError("Assessment attempt does not exist")
+        attempt_status, attempt_invitation_id = attempt
+        if attempt_invitation_id != invitation_id:
+            raise AttemptNotFoundError("Assessment attempt does not belong to invitation")
         if attempt_status is not AttemptStatus.IN_PROGRESS:
             raise AttemptNotInProgressError("Assessment attempt is not In Progress")
 
         total_questions = db.scalar(
             select(func.count(distinct(AttemptQuestionOrder.exam_question_id))).where(
-                AttemptQuestionOrder.attempt_id == attempt_id
+                AttemptQuestionOrder.attempt_id == attempt_id,
+                AttemptQuestionOrder.exam_invitation_id == invitation_id,
             )
         )
         answered_questions = db.scalar(
@@ -91,6 +101,7 @@ def get_candidate_pre_submission_review(
             )
             .where(
                 AttemptQuestionOrder.attempt_id == attempt_id,
+                AttemptQuestionOrder.exam_invitation_id == invitation_id,
                 CandidateAnswer.attempt_id == attempt_id,
                 CandidateAnswer.selected_option_id.is_not(None),
             )

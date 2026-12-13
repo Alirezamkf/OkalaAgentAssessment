@@ -1,7 +1,8 @@
 """Issue #123 PostgreSQL integration tests: attempt question ordering service.
 
 These prove what SQLite cannot: row-lock serialization of concurrent
-generation, the composite foreign keys that forbid corrupt selections, the
+generation and the composite foreign keys that forbid cross-invitation
+question links,
 unique constraints as the backstop, and the caller-owned transaction under a
 real server. They run only against an operator-supplied disposable database
 (``ISSUE123_TEST_POSTGRES_URL``) and skip when it is absent.
@@ -34,7 +35,6 @@ from app.models import (
     Candidate,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -220,7 +220,7 @@ def delete_issue123_rows(connection) -> None:
     )
     connection.execute(
         text(
-            f"DELETE FROM exam_invitation_questions WHERE exam_invitation_id IN ("
+            f"DELETE FROM exam_question_options WHERE exam_invitation_id IN ("
             "  SELECT i.id FROM exam_invitations i"
             "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
@@ -230,18 +230,10 @@ def delete_issue123_rows(connection) -> None:
     )
     connection.execute(
         text(
-            f"DELETE FROM exam_question_options WHERE exam_question_id IN ("
-            "  SELECT q.id FROM exam_questions q"
-            "  JOIN exams e ON e.id = q.exam_id"
+            f"DELETE FROM exam_questions WHERE exam_invitation_id IN ("
+            "  SELECT i.id FROM exam_invitations i"
+            "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
-            ")"
-        ),
-        {"pattern": PREFIX_PATTERN},
-    )
-    connection.execute(
-        text(
-            f"DELETE FROM exam_questions WHERE exam_id IN ("
-            "  SELECT id FROM exams WHERE name LIKE :pattern ESCAPE '!'"
             ")"
         ),
         {"pattern": PREFIX_PATTERN},
@@ -355,37 +347,52 @@ def seed(
         session.add(attempt)
         session.flush()
 
-        questions = []
-        for index in range(question_count + unselected_count):
-            question = ExamQuestion(
-                exam_id=exam.id,
-                text=f"Question {index + 1}",
-                score=10,
-            )
-            session.add(question)
-            session.flush()
-            for position in (1, 2, 3):
-                session.add(
-                    ExamQuestionOption(
-                        exam_question_id=question.id,
-                        text=f"Option {position} of question {index + 1}",
-                        position=position,
-                        is_correct=position == 1,
+        def add_questions(snapshot_invitation, count, offset=0):
+            questions = []
+            for index in range(count):
+                number = offset + index + 1
+                question = ExamQuestion(
+                    exam_invitation_id=snapshot_invitation.id,
+                    text=f"Question {number}",
+                    score=10,
+                )
+                session.add(question)
+                session.flush()
+                for position in (1, 2, 3):
+                    session.add(
+                        ExamQuestionOption(
+                            exam_invitation_id=snapshot_invitation.id,
+                            exam_question_id=question.id,
+                            text=f"Option {position} of question {number}",
+                            position=position,
+                            is_correct=position == 1,
+                        )
                     )
-                )
-            questions.append(question)
-        session.flush()
+                questions.append(question)
+            session.flush()
+            return questions
 
-        selected_questions = questions[:question_count] if selected else []
-        for question in selected_questions:
-            session.add(
-                ExamInvitationQuestion(
-                    exam_invitation_id=invitation.id,
-                    exam_question_id=question.id,
-                    exam_id=exam.id,
-                )
+        selected_questions = (
+            add_questions(invitation, question_count) if selected else []
+        )
+        other_question_ids = []
+        if unselected_count:
+            other_invitation = ExamInvitation(
+                candidate_id=candidate.id,
+                exam_id=exam.id,
+                token_hash=hash_invitation_token(generate_invitation_token()),
+                status=InvitationStatus.PENDING,
+                created_at=NOW - DAY,
+                expires_at=NOW + DAY,
             )
-        session.flush()
+            session.add(other_invitation)
+            session.flush()
+            other_questions = add_questions(
+                other_invitation,
+                unselected_count,
+                offset=question_count,
+            )
+            other_question_ids = [question.id for question in other_questions]
 
         session.commit()
         return {
@@ -393,6 +400,7 @@ def seed(
             "exam_id": exam.id,
             "invitation_id": invitation.id,
             "selected_question_ids": [question.id for question in selected_questions],
+            "other_question_ids": other_question_ids,
         }
 
 
@@ -538,55 +546,26 @@ def test_the_service_locks_in_the_approved_order(engine, clean):
 
 
 # ---------------------------------------------------------------------------
-# 3. The composite foreign keys forbid corrupt selections
+# 3. The composite foreign keys forbid cross-invitation question links
 # ---------------------------------------------------------------------------
 
 
-def test_the_database_refuses_a_selection_from_another_exam(engine, clean):
-    """The composite FK is the first line of defense; the service guard is the second.
+def test_the_database_refuses_a_question_from_another_invitation(engine, clean):
+    """The composite FK forbids an attempt from linking a foreign snapshot."""
 
-    Inserting a selection that names another exam's question must fail at the
-    database, which is what makes the service's own guard a backstop rather
-    than the only protection.
-    """
-
-    seeded = seed(engine, question_count=2)
-
-    # Another exam with its own question.
+    seeded = seed(engine, question_count=2, unselected_count=1)
     with Session(engine) as session:
-        suffix = generate_invitation_token()[:12]
-        hr = HRUser(
-            username=f"{PREFIX}hr-other-{suffix}",
-            password_hash="hash",
-            first_name="Test",
-            last_name="HR",
-            position="Recruiter",
-        )
-        session.add(hr)
-        session.flush()
-        other_exam = Exam(
-            name=f"{PREFIX}Other Exam {suffix}",
-            status=ExamStatus.PUBLISHED,
-            duration_minutes=25,
-            available_from=NOW - DAY,
-            available_until=NOW + DAY,
-            created_by_hr_user_id=hr.id,
-        )
-        session.add(other_exam)
-        session.flush()
-        other_question = ExamQuestion(exam_id=other_exam.id, text="Other", score=5)
-        session.add(other_question)
-        session.flush()
-
         with pytest.raises(IntegrityError):
             session.add(
-                ExamInvitationQuestion(
+                AttemptQuestionOrder(
+                    attempt_id=seeded["attempt_id"],
                     exam_invitation_id=seeded["invitation_id"],
-                    exam_question_id=other_question.id,
-                    exam_id=other_exam.id,
+                    exam_question_id=seeded["other_question_ids"][0],
+                    position=1,
                 )
             )
-            session.commit()
+            session.flush()
+        session.rollback()
 
 
 # ---------------------------------------------------------------------------

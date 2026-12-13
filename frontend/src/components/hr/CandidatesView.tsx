@@ -22,11 +22,13 @@ export const CandidatesView: React.FC = () => {
   } = useApp();
 
   // Create form state
-  const [candidateName, setCandidateName] = useState('');
-  const [contact, setContact] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState(templates[0]?.id ?? 'backend');
   const [expiryHours, setExpiryHours] = useState<number>(48);
-  const [customDuration, setCustomDuration] = useState<number>(templates[0]?.durationMinutes ?? 60);
+  const [customDuration, setCustomDuration] = useState<number>(25);
   const [latestCreated, setLatestCreated] = useState<CandidateAssignment | null>(null);
 
   // Filters
@@ -41,28 +43,30 @@ export const CandidatesView: React.FC = () => {
 
   const handleTemplateChange = (tplId: string) => {
     setSelectedTemplateId(tplId);
-    const tpl = templates.find((t) => t.id === tplId);
-    if (tpl) {
-      setCustomDuration(tpl.durationMinutes);
-    }
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!candidateName.trim()) {
+    if (!firstName.trim() || !lastName.trim()) {
       showToast('لطفاً نام و نام خانوادگی داوطلب را وارد کنید.', 'warning');
       return;
     }
+    if (!phone.trim() && !email.trim()) {
+      showToast('وارد کردن شماره تماس یا ایمیل الزامی است.', 'warning');
+      return;
+    }
     const created = createAssignment({
-      candidateName,
-      contact,
+      candidateName: `${firstName.trim()} ${lastName.trim()}`,
+      contact: [phone.trim(), email.trim()].filter(Boolean).join(' / '),
       templateId: selectedTemplateId,
       expiryHours,
-      durationMinutes: Number(customDuration) || selectedTemplate?.durationMinutes || 45,
+      durationMinutes: customDuration,
     });
     setLatestCreated(created);
-    setCandidateName('');
-    setContact('');
+    setFirstName('');
+    setLastName('');
+    setPhone('');
+    setEmail('');
   };
 
   const handleCopyInvite = async (url: string, name: string) => {
@@ -179,29 +183,67 @@ export const CandidatesView: React.FC = () => {
         </div>
 
         <form onSubmit={handleCreateSubmit} className="hr-candidates__create-form">
-          <div className="hr-candidates__field hr-candidates__field--single">
-            <label className="hr-candidates__field-label">
-              نام و نام خانوادگی *
+          <div className="hr-candidates__field">
+            <label htmlFor="candidate-first-name" className="hr-candidates__field-label">
+              نام *
             </label>
             <input
               type="text"
-              value={candidateName}
-              onChange={(e) => setCandidateName(e.target.value)}
-              placeholder="مثال: نگار محمدی"
+              id="candidate-first-name"
+              autoComplete="given-name"
+              required
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              placeholder="نام"
               className="hr-candidates__field-control"
             />
           </div>
 
-          <div className="hr-candidates__field hr-candidates__field--single">
-            <label className="hr-candidates__field-label">
-              شماره موبایل یا ایمیل
+          <div className="hr-candidates__field">
+            <label htmlFor="candidate-last-name" className="hr-candidates__field-label">
+              نام خانوادگی *
             </label>
             <input
               type="text"
+              id="candidate-last-name"
+              autoComplete="family-name"
+              required
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              placeholder="نام خانوادگی"
+              className="hr-candidates__field-control"
+            />
+          </div>
+
+          <div className="hr-candidates__field">
+            <label htmlFor="candidate-phone" className="hr-candidates__field-label">
+              شماره تماس
+            </label>
+            <input
+              type="tel"
+              id="candidate-phone"
+              autoComplete="tel"
+              inputMode="tel"
               dir="ltr"
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              placeholder="0912... / email@..."
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="0912..."
+              className="hr-candidates__field-control hr-candidates__field-control--ltr"
+            />
+          </div>
+
+          <div className="hr-candidates__field">
+            <label htmlFor="candidate-email" className="hr-candidates__field-label">
+              ایمیل
+            </label>
+            <input
+              type="email"
+              id="candidate-email"
+              autoComplete="email"
+              dir="ltr"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="email@example.com"
               className="hr-candidates__field-control hr-candidates__field-control--ltr"
             />
           </div>
@@ -241,17 +283,21 @@ export const CandidatesView: React.FC = () => {
 
           <div className="hr-candidates__duration-fields">
             <div>
-              <label className="hr-candidates__field-label hr-candidates__field-label--compact">
+              <label htmlFor="candidate-duration" className="hr-candidates__field-label hr-candidates__field-label--compact">
                 مدت (دقیقه)
               </label>
-              <input
-                type="number"
-                min={10}
-                max={180}
+              <select
+                id="candidate-duration"
                 value={customDuration}
                 onChange={(e) => setCustomDuration(Number(e.target.value))}
                 className="hr-candidates__field-control hr-candidates__field-control--compact hr-candidates__field-control--center tabular-nums"
-              />
+              >
+                {[20, 21, 22, 23, 24, 25].map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {toFa(minutes)}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="hr-candidates__field-label hr-candidates__field-label--compact hr-candidates__field-label--muted">

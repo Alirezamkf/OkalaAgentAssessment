@@ -12,12 +12,10 @@ and the candidate-facing score display is explicitly out of scope.
 The two columns are computed from two different sources, which is the whole point
 of FR-25 and FR-28:
 
-* ``official_score`` — from the immutable question snapshot **assigned to this
-  attempt** (``AttemptQuestionOrder`` joined to ``ExamQuestion``), awarding a
-  question's weight only when the candidate selected that question's correct
-  option.
-* ``max_score`` — from **all exam-owned question snapshots** belonging to the
-  attempt's exam, regardless of which of them this attempt was assigned.
+* ``official_score`` — from the immutable question snapshot assigned to this
+  attempt, awarding a question's weight only when the candidate selected that
+  question's correct option.
+* ``max_score`` — from the exact same invitation-owned question assignment.
 
 Neither source is the reusable question/template bank.
 
@@ -27,9 +25,8 @@ Authority
   the sum of the weights of the questions whose correct option was selected. A
   wrong option and an unanswered question score zero. No negative score exists.
   ``Cancelled`` has no score.
-* FR-28 (page 9): the total score is empty for ``Not Started``, ``In Progress``,
-  and ``Cancelled``; the maximum score is the sum of the weights of the exam's
-  questions.
+* Issue #338: ``max_score`` is the sum of the weights of the questions assigned
+  to the attempt's invitation snapshot.
 * Section 6.2 (page 9) and the lifecycle constraints on page 14: only
   ``Submitted``, ``Timed Out``, and ``Interrupted`` are eligible.
 
@@ -48,14 +45,10 @@ transitioned, not activated, and not treated as a request to change any state.
 
 Why the snapshot, and never the question bank
 ---------------------------------------------
-The score is computed from ``AttemptQuestionOrder`` joined to ``ExamQuestion``:
-the exam-owned copies that were published and assigned to this attempt. The
-reusable ``ExamTemplate``/``ExamTemplateQuestion``/``ExamTemplateQuestionOption``
-tables are never read. The composite foreign keys on ``AttemptQuestionOrder``
-bind each order row to the attempt's own invitation and to that invitation's
-selected exam questions, so the assigned set is a closed snapshot by
-construction. A later edit to a template therefore cannot change a published
-result, which is what FR-25's "after a terminal status" rule requires.
+The score is computed from ``AttemptQuestionOrder`` joined to ``ExamQuestion``,
+and both records must name the attempt's invitation. The reusable template
+tables are never read. A later template edit therefore cannot change a
+candidate's score.
 
 The weight is ``ExamQuestion.score``. There is no HR override field on the
 snapshot and none is invented: the issue's "effective score stored in the
@@ -94,28 +87,9 @@ prevent one.
 
 Maximum score
 -------------
-``max_score`` is the sum of the weights of **every question belonging to the
-attempt's exam**, which is FR-28 read literally: «بیشینه نمره: جمع بارم سؤال‌های
-آزمون» — the sum of the exam's question weights. It is deliberately *not* the sum
-over the attempt's assigned subset.
-
-The distinction is real. ``CandidateInvitationRequest.exam_question_ids`` is a
-minimum-one list with no requirement that it cover the exam, and
-``candidate_registration`` calls it an "HR-selected question subset", so an
-invitation can legitimately carry fewer questions than the exam holds. For such
-an attempt the assigned-set sum would understate the exam's maximum, and an HR
-report comparing ``official_score`` against ``max_score`` would read as a lower
-percentage than the candidate actually achieved against the exam.
-
-So the two numbers answer two different questions, on purpose:
-
-* ``official_score`` — what this candidate earned, over the questions they were
-  actually given. Only ``AttemptQuestionOrder`` can award points.
-* ``max_score`` — what the exam is worth, over all of its questions.
-
-A question the candidate was never assigned therefore contributes to the
-denominator and never to the numerator, which is the only reading under which the
-ratio means something.
+``max_score`` is the sum of the weights of the exact snapshot questions assigned
+to the attempt. Questions outside this invitation contribute to neither the
+achieved score nor its maximum.
 
 Persistence and idempotency
 ---------------------------
@@ -208,10 +182,10 @@ class AttemptNotScorableError(OfficialScoreCalculationError):
 
 
 class InconsistentQuestionSnapshotError(OfficialScoreCalculationError):
-    """An assigned question is not part of the attempt's own exam snapshot.
+    """An assigned question is not part of the attempt's invitation snapshot.
 
     The composite foreign keys normally bind every order row to the attempt's
-    invitation and to that invitation's selected exam questions, so under a
+    invitation and to that invitation's question snapshots, so under a
     correctly migrated schema this cannot happen. It fails closed anyway:
     content that does not belong to the attempt's exam is not content this
     attempt may be scored against.
@@ -223,8 +197,7 @@ class EmptyQuestionAssignmentError(OfficialScoreCalculationError):
 
     An attempt with no ``AttemptQuestionOrder`` rows cannot be scored: there is no
     question it could have earned a weight from, so any official score would be a
-    fabricated zero rather than a measured one. The exam-wide maximum is
-    irrelevant here, because it describes the exam, not this attempt's assignment.
+    fabricated zero rather than a measured one.
 
     The state is inconsistent or corrupt rather than a legitimate result, so the
     service fails closed instead of persisting a score that would be
@@ -296,7 +269,8 @@ def _read_assigned_questions(
         select(
             AttemptQuestionOrder.exam_question_id,
             ExamQuestion.score,
-            ExamQuestion.exam_id,
+            ExamQuestion.exam_invitation_id,
+            AttemptQuestionOrder.exam_invitation_id,
         )
         .join(
             ExamQuestion,
@@ -312,11 +286,14 @@ def _read_assigned_questions(
         )
 
     assigned: list[tuple[int, int]] = []
-    for exam_question_id, score, exam_id in rows:
-        if exam_id != attempt.exam_id:
+    for exam_question_id, score, question_invitation_id, order_invitation_id in rows:
+        if (
+            question_invitation_id != attempt.exam_invitation_id
+            or order_invitation_id != attempt.exam_invitation_id
+        ):
             raise InconsistentQuestionSnapshotError(
-                f"Exam question {exam_question_id} belongs to exam {exam_id}, "
-                f"not to exam {attempt.exam_id} of attempt {attempt.id}"
+                f"Exam question {exam_question_id} does not belong to invitation "
+                f"{attempt.exam_invitation_id} of attempt {attempt.id}"
             )
         assigned.append((exam_question_id, score))
 
@@ -347,6 +324,7 @@ def _read_selected_options(
 def _read_correct_options(
     db: Session,
     question_ids: list[int],
+    invitation_id: int,
 ) -> dict[int, int]:
     """Return ``exam_question_id -> correct option id`` for the assigned questions.
 
@@ -362,35 +340,14 @@ def _read_correct_options(
             ExamQuestionOption.exam_question_id,
             ExamQuestionOption.id,
         )
-        .where(ExamQuestionOption.exam_question_id.in_(question_ids))
+        .where(
+            ExamQuestionOption.exam_question_id.in_(question_ids),
+            ExamQuestionOption.exam_invitation_id == invitation_id,
+        )
         .where(ExamQuestionOption.is_correct.is_(True))
     ).all()
 
     return {exam_question_id: option_id for exam_question_id, option_id in rows}
-
-
-def _read_exam_question_weights(
-    db: Session,
-    exam_id: int,
-) -> list[int]:
-    """Return the weight of every question belonging to the exam.
-
-    This is the FR-28 maximum-score denominator: the exam's own questions, not the
-    attempt's assigned subset. It reads ``ExamQuestion`` filtered by ``exam_id``,
-    so the reusable question/template bank is never involved.
-
-    The set is not required to be non-empty here. An attempt whose exam holds no
-    questions at all is refused earlier by ``EmptyQuestionAssignmentError``, which
-    fires on the assignment read; this read only supplies weights.
-    """
-
-    return list(
-        db.scalars(
-            select(ExamQuestion.score)
-            .where(ExamQuestion.exam_id == exam_id)
-            .order_by(ExamQuestion.id.asc())
-        ).all()
-    )
 
 
 def calculate_official_score(db: Session, attempt_id: int) -> OfficialScoreResult:
@@ -416,14 +373,14 @@ def calculate_official_score(db: Session, attempt_id: int) -> OfficialScoreResul
     question_ids = [exam_question_id for exam_question_id, _ in assigned]
 
     selected_by_question = _read_selected_options(db, attempt.id)
-    correct_by_question = _read_correct_options(db, question_ids)
+    correct_by_question = _read_correct_options(
+        db,
+        question_ids,
+        attempt.exam_invitation_id,
+    )
 
-    # FR-28's maximum is the exam's own total weight, independent of which
-    # questions this attempt was assigned. It is summed separately so the two
-    # numbers cannot be confused: ``official_score`` below is the only sum that
-    # iterates the assigned set.
     max_score = Decimal(0)
-    for weight in _read_exam_question_weights(db, attempt.exam_id):
+    for _, weight in assigned:
         max_score += Decimal(weight)
 
     official_score = Decimal(0)

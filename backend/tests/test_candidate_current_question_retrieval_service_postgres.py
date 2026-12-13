@@ -35,7 +35,6 @@ from app.models import (
     Candidate,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -224,7 +223,7 @@ def delete_issue124_rows(connection) -> None:
     )
     connection.execute(
         text(
-            f"DELETE FROM exam_invitation_questions WHERE exam_invitation_id IN ("
+            f"DELETE FROM exam_question_options WHERE exam_invitation_id IN ("
             "  SELECT i.id FROM exam_invitations i"
             "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
@@ -234,18 +233,10 @@ def delete_issue124_rows(connection) -> None:
     )
     connection.execute(
         text(
-            f"DELETE FROM exam_question_options WHERE exam_question_id IN ("
-            "  SELECT q.id FROM exam_questions q"
-            "  JOIN exams e ON e.id = q.exam_id"
+            f"DELETE FROM exam_questions WHERE exam_invitation_id IN ("
+            "  SELECT i.id FROM exam_invitations i"
+            "  JOIN exams e ON e.id = i.exam_id"
             "  WHERE e.name LIKE :pattern ESCAPE '!'"
-            ")"
-        ),
-        {"pattern": PREFIX_PATTERN},
-    )
-    connection.execute(
-        text(
-            f"DELETE FROM exam_questions WHERE exam_id IN ("
-            "  SELECT id FROM exams WHERE name LIKE :pattern ESCAPE '!'"
             ")"
         ),
         {"pattern": PREFIX_PATTERN},
@@ -350,7 +341,7 @@ def seed(
         questions = []
         for index in range(question_count):
             question = ExamQuestion(
-                exam_id=exam.id,
+                exam_invitation_id=invitation.id,
                 text=f"Snapshot question {index + 1}",
                 score=10 + index,
                 image_reference=(
@@ -362,6 +353,7 @@ def seed(
             for position in (10, 20, 30):
                 session.add(
                     ExamQuestionOption(
+                        exam_invitation_id=invitation.id,
                         exam_question_id=question.id,
                         text=f"Option {position} of question {index + 1}",
                         position=position,
@@ -369,16 +361,6 @@ def seed(
                     )
                 )
             questions.append(question)
-        session.flush()
-
-        for question in questions:
-            session.add(
-                ExamInvitationQuestion(
-                    exam_invitation_id=invitation.id,
-                    exam_question_id=question.id,
-                    exam_id=exam.id,
-                )
-            )
         session.flush()
 
         # The order is built by the Issue #123 service, so the rows under test
@@ -390,6 +372,7 @@ def seed(
             "attempt_id": attempt.id,
             "exam_id": exam.id,
             "invitation_id": invitation.id,
+            "candidate_id": candidate.id,
             "question_ids": [question.id for question in questions],
         }
 
@@ -525,7 +508,14 @@ def test_the_response_has_no_answer_metadata(engine, clean):
         result = get_candidate_current_question(session, attempt_id, 1)
 
     payload = result.model_dump()
-    assert set(payload) == {"id", "question_text", "image_reference", "position", "options"}
+    assert set(payload) == {
+        "id",
+        "question_text",
+        "image_reference",
+        "position",
+        "selected_option_id",
+        "options",
+    }
     for option in payload["options"]:
         assert set(option) == {"id", "option_text", "position"}
 
@@ -625,7 +615,7 @@ def test_the_database_refuses_an_attempt_pointing_at_a_missing_invitation(engine
             session.commit()
 
 
-def test_the_database_refuses_an_order_row_for_another_exams_question(engine, clean):
+def test_the_database_refuses_an_order_row_for_another_invitations_question(engine, clean):
     """An order row cannot name a question outside the attempt's exam."""
 
     seeded = seed(engine)
@@ -652,7 +642,21 @@ def test_the_database_refuses_an_order_row_for_another_exams_question(engine, cl
         )
         session.add(other_exam)
         session.flush()
-        other_question = ExamQuestion(exam_id=other_exam.id, text="Other", score=5)
+        other_invitation = ExamInvitation(
+            candidate_id=seeded["candidate_id"],
+            exam_id=other_exam.id,
+            token_hash=hash_invitation_token(generate_invitation_token()),
+            status=InvitationStatus.PENDING,
+            created_at=NOW - DAY,
+            expires_at=NOW + DAY,
+        )
+        session.add(other_invitation)
+        session.flush()
+        other_question = ExamQuestion(
+            exam_invitation_id=other_invitation.id,
+            text="Other invitation question",
+            score=5,
+        )
         session.add(other_question)
         session.flush()
 

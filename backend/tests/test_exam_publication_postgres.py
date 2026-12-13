@@ -63,29 +63,19 @@ def hr_user_id(engine):
 
     Cleanup deletes the exam's child rows before the exam itself: the migrated
     schema has no ``ON DELETE CASCADE`` from ``exam_questions`` to ``exams``, so
-    a bare ``DELETE FROM exams`` violates that foreign key.
+    exam templates are not deleted with their exams, so owned templates are
+    removed after their referencing exams.
     """
 
     username = f"issue76_hr_{os.getpid()}_{threading.get_ident()}"
 
     def cleanup(connection) -> None:
         connection.execute(
-            text(
-                "DELETE FROM exam_question_options WHERE exam_question_id IN ("
-                "SELECT id FROM exam_questions WHERE exam_id IN ("
-                "SELECT id FROM exams WHERE name LIKE :prefix))"
-            ),
-            {"prefix": "ISSUE76_%"},
-        )
-        connection.execute(
-            text(
-                "DELETE FROM exam_questions WHERE exam_id IN ("
-                "SELECT id FROM exams WHERE name LIKE :prefix)"
-            ),
-            {"prefix": "ISSUE76_%"},
-        )
-        connection.execute(
             text("DELETE FROM exams WHERE name LIKE :prefix"), {"prefix": "ISSUE76_%"}
+        )
+        connection.execute(
+            text("DELETE FROM exam_templates WHERE name LIKE :prefix"),
+            {"prefix": "ISSUE76_%"},
         )
         connection.execute(
             text("DELETE FROM users WHERE username = :u"), {"u": username}
@@ -110,41 +100,51 @@ def hr_user_id(engine):
 
 
 def make_exam(engine, hr_user_id: int, *, name: str, valid: bool = True) -> int:
-    """Insert one exam, with a valid or an invalid question snapshot."""
+    """Insert one exam linked to a valid or invalid source template."""
 
     with engine.begin() as connection:
-        exam_id = connection.execute(
+        template_id = connection.execute(
             text(
-                "INSERT INTO exams (name, status, duration_minutes, available_from, "
-                "available_until, created_by_hr_user_id) VALUES "
-                "(:name, 'Created', 25, :frm, :until, :hr) RETURNING id"
+                "INSERT INTO exam_templates (name, created_by_hr_user_id) "
+                "VALUES (:name, :hr) RETURNING id"
             ),
-            {
-                "name": name,
-                "frm": AVAILABLE_FROM,
-                "until": AVAILABLE_UNTIL,
-                "hr": hr_user_id,
-            },
+            {"name": f"ISSUE76_{name}_template", "hr": hr_user_id},
         ).scalar_one()
 
         question_id = connection.execute(
             text(
-                "INSERT INTO exam_questions (exam_id, text, score) "
-                "VALUES (:exam, 'What is 2 + 2?', 1) RETURNING id"
+                "INSERT INTO exam_template_questions "
+                "(exam_template_id, question_text, position, score) "
+                "VALUES (:template, 'What is 2 + 2?', 1, 1) RETURNING id"
             ),
-            {"exam": exam_id},
+            {"template": template_id},
         ).scalar_one()
 
         # A valid question has exactly one correct option; the invalid one has
         # none, which FR-08 rejects.
         connection.execute(
             text(
-                "INSERT INTO exam_question_options "
-                "(exam_question_id, text, is_correct, position) "
+                "INSERT INTO exam_template_question_options "
+                "(exam_template_question_id, option_text, is_correct, position) "
                 "VALUES (:q, '4', :correct, 1), (:q, '5', false, 2)"
             ),
             {"q": question_id, "correct": valid},
         )
+
+        exam_id = connection.execute(
+            text(
+                "INSERT INTO exams (name, status, duration_minutes, available_from, "
+                "available_until, created_by_hr_user_id, exam_template_id) VALUES "
+                "(:name, 'Created', 25, :frm, :until, :hr, :template) RETURNING id"
+            ),
+            {
+                "name": name,
+                "frm": AVAILABLE_FROM,
+                "until": AVAILABLE_UNTIL,
+                "hr": hr_user_id,
+                "template": template_id,
+            },
+        ).scalar_one()
 
     return exam_id
 

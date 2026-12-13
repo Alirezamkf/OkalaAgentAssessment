@@ -11,7 +11,6 @@ import {
   useApp,
   type AppRouteSnapshot,
 } from "@/context/AppContext";
-import { PortalQuickSwitcher } from "@/components/common/PortalQuickSwitcher";
 import { ToastContainer } from "@/components/common/ToastContainer";
 import type { HrExamSection, PortalRoute, TechOpsTab } from "@/types";
 
@@ -133,7 +132,9 @@ function deniedPath(pathname: string, route: PortalRoute, role: string | null): 
   }
 
   if (role === "HRManagement") return null;
-  if (pathname === "/hr/management") return landingForRole(role);
+  if (pathname === "/hr/management") {
+    return role === "HRAdmin" ? null : landingForRole(role);
+  }
   if (pathname === "/hr/dashboard") {
     return role === "HRAdmin" ? null : landingForRole(role);
   }
@@ -227,7 +228,6 @@ function AssessmentNavigation({ children }: { children: React.ReactNode }) {
       <RouteSync pathname={pathname} search={search} />
       {children}
       <ToastContainer />
-      <PortalQuickSwitcher />
     </AppProvider>
   );
 }

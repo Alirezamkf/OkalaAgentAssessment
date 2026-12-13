@@ -2,10 +2,10 @@
 
 A template question is reusable content. It belongs to exactly one
 ``ExamTemplate`` and never to an ``Exam``: the ``exam_template_questions`` table
-has no exam foreign key, and this service adds none. Copying template content
-into an actual exam is a separate operation (``create_exam_from_template``), so
-editing a template here can never mutate an exam that was already created from
-it.
+has no exam foreign key, and this service adds none. Exams retain their source
+template association; candidate-specific question copies are created later,
+when an invitation is registered. Editing a template here cannot mutate an
+existing invitation snapshot.
 
 There is no global question bank in this codebase and this service creates no
 such record. Every question it writes is owned by the template passed in.

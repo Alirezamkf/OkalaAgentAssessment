@@ -51,7 +51,6 @@ from app.models.candidate import Candidate  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.recording_metadata import (  # noqa: E402
@@ -199,7 +198,6 @@ def engine():
         _table_from(AssessmentAttempt, metadata).create(connection)
         _table_from(ExamQuestion, metadata).create(connection)
         _table_from(ExamQuestionOption, metadata).create(connection)
-        _table_from(ExamInvitationQuestion, metadata).create(connection)
         _table_from(AttemptQuestionOrder, metadata).create(connection)
         _table_from(
             CandidateAnswer, metadata, extra_constraints=answer_constraints
@@ -357,7 +355,7 @@ def seed_world(
 
     for question_index in range(question_count):
         question = ExamQuestion(
-            exam_id=exam.id,
+            exam_invitation_id=invitation.id,
             text=f"Question {question_index + 1}",
             score=10,
         )
@@ -369,6 +367,7 @@ def seed_world(
         for option_index in range(options_per_question):
             option = ExamQuestionOption(
                 exam_question_id=question.id,
+                exam_invitation_id=invitation.id,
                 text=f"Question {question_index + 1} option {option_index + 1}",
                 is_correct=option_index == 0,
                 position=option_index + 1,
@@ -378,13 +377,6 @@ def seed_world(
         db.flush()
         world.options[question.id] = options
 
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     for order_index in range(question_count if attempt is not None else 0):
@@ -619,6 +611,45 @@ def test_a_cleared_row_is_preserved_rather_than_deleted(db, clock):
     preserved = [row for row in rows if row.id == cleared.id]
     assert len(preserved) == 1
     assert preserved[0].selected_option_id is None
+
+
+@pytest.mark.parametrize("foreign_reference", ["question", "option"])
+def test_submission_rejects_answer_references_outside_its_snapshot(
+    db,
+    clock,
+    foreign_reference,
+):
+    world = seed_world(db, question_count=2, token="current-invitation-token")
+    other_world = seed_world(
+        db,
+        question_count=1,
+        token="other-invitation-token",
+        candidate_email="other-candidate@example.test",
+    )
+    question = world.questions[0]
+    if foreign_reference == "question":
+        question_id = other_world.questions[0].id
+        option_id = other_world.option(0, 0).id
+    else:
+        question_id = question.id
+        option_id = world.option(1, 0).id
+
+    db.commit()
+    connection = db.connection()
+    connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+    connection.execute(
+        CandidateAnswer.__table__.insert().values(
+            attempt_id=world.attempt.id,
+            exam_question_id=question_id,
+            selected_option_id=option_id,
+            submitted_at=BASE,
+        )
+    )
+    db.commit()
+    db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+
+    with pytest.raises(InconsistentSubmissionStateError):
+        submit(db, clock, token="current-invitation-token")
 
 
 # ---------------------------------------------------------------------------

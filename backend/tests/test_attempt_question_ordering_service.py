@@ -1,7 +1,7 @@
 """Issue #123 focused tests: attempt question ordering service.
 
 These run on SQLite and prove the service logic: generation from the
-invitation's selected subset, exact-once assignment, one-based positions,
+invitation-owned snapshot, exact-once assignment, one-based positions,
 the once-only rule across repeated calls and re-entry, option order
 preservation, empty and invalid selections, relationship validation, and
 transaction ownership. They do **not** prove PostgreSQL row-lock serialization
@@ -10,7 +10,7 @@ UPDATE`` and enforces only a subset of the constraints; that is what
 ``test_attempt_question_ordering_service_postgres.py`` is for.
 
 PRD rules under test: FR-05 (randomized question order), FR-13 (the candidate
-receives only the exam snapshot; no answer key, no template content), and the
+receives only their invitation snapshot; no answer key, no template content), and the
 once-per-attempt presentation rule the issue states. The service never
 activates an attempt, never touches ``current_question_position``, and never
 reads ``ExamQuestionOption``; several tests assert those absences directly.
@@ -24,7 +24,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.sqlite import INTEGER
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -38,7 +38,6 @@ from app.models import (
     Candidate,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -51,7 +50,6 @@ from app.services.attempt_question_ordering import (
     AttemptNotFoundError,
     EmptySelectionError,
     InconsistentAttemptRelationshipError,
-    InconsistentQuestionSnapshotError,
     QuestionOrderEntry,
     ensure_question_order,
 )
@@ -125,11 +123,21 @@ def db():
 class Seeded:
     """The rows one test owns, so an assertion can name them directly."""
 
-    def __init__(self, exam, invitation, attempt, selected_questions):
+    def __init__(
+        self,
+        exam,
+        invitation,
+        attempt,
+        selected_questions,
+        other_invitation=None,
+        other_questions=None,
+    ):
         self.exam = exam
         self.invitation = invitation
         self.attempt = attempt
         self.selected_questions = selected_questions
+        self.other_invitation = other_invitation
+        self.other_questions = other_questions or []
 
 
 def seed(
@@ -140,14 +148,10 @@ def seed(
     attempt_status=AttemptStatus.NOT_STARTED,
     selected=True,
 ):
-    """Create one exam with snapshot questions and one attempt for the invitation.
+    """Create invitation-owned snapshots and an attempt for the invitation.
 
-    ``question_count`` questions are created on the exam snapshot. With
-    ``selected=True`` (the default) the first ``question_count`` of them are
-    selected for the invitation; ``unselected_count`` extra questions are
-    created on the same exam and deliberately left unselected, which is what
-    the "no unselected question appears" test needs. With ``selected=False``
-    nothing is selected at all, which is the empty-selection case.
+    Extra questions are placed in a second invitation's snapshot so tests can
+    verify that ordering never crosses invitation boundaries.
     """
 
     suffix = generate_invitation_token()[:12]
@@ -171,30 +175,6 @@ def seed(
         created_by_hr_user_id=hr.id,
     )
     db.add(exam)
-    db.flush()
-
-    questions = []
-    for index in range(question_count + unselected_count):
-        question = ExamQuestion(
-            exam_id=exam.id,
-            text=f"Question {index + 1}",
-            score=10,
-        )
-        db.add(question)
-        db.flush()
-        # Options in a fixed, distinct order: the option-order test asserts
-        # the stored order is untouched, and a uniform position would not
-        # prove anything.
-        for position in (1, 2, 3):
-            db.add(
-                ExamQuestionOption(
-                    exam_question_id=question.id,
-                    text=f"Option {position} of question {index + 1}",
-                    position=position,
-                    is_correct=position == 1,
-                )
-            )
-        questions.append(question)
     db.flush()
 
     candidate = Candidate(
@@ -228,18 +208,61 @@ def seed(
     db.add(attempt)
     db.flush()
 
-    selected_questions = questions[:question_count] if selected else []
-    for question in selected_questions:
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
+    def add_snapshot_questions(owner_invitation, count, offset=0):
+        created = []
+        for index in range(count):
+            number = offset + index + 1
+            question = ExamQuestion(
+                exam_invitation_id=owner_invitation.id,
+                text=f"Question {number}",
+                score=10,
             )
-        )
-    db.flush()
+            db.add(question)
+            db.flush()
+            for position in (1, 2, 3):
+                db.add(
+                    ExamQuestionOption(
+                        exam_invitation_id=owner_invitation.id,
+                        exam_question_id=question.id,
+                        text=f"Option {position} of question {number}",
+                        position=position,
+                        is_correct=position == 1,
+                    )
+                )
+            created.append(question)
+        db.flush()
+        return created
 
-    return Seeded(exam, invitation, attempt, selected_questions)
+    selected_questions = (
+        add_snapshot_questions(invitation, question_count) if selected else []
+    )
+    other_invitation = None
+    other_questions = []
+    if unselected_count:
+        other_invitation = ExamInvitation(
+            candidate_id=candidate.id,
+            exam_id=exam.id,
+            token_hash=hash_invitation_token(generate_invitation_token()),
+            status=InvitationStatus.PENDING,
+            created_at=now - timedelta(days=1),
+            expires_at=now + timedelta(days=1),
+        )
+        db.add(other_invitation)
+        db.flush()
+        other_questions = add_snapshot_questions(
+            other_invitation,
+            unselected_count,
+            offset=question_count,
+        )
+
+    return Seeded(
+        exam,
+        invitation,
+        attempt,
+        selected_questions,
+        other_invitation,
+        other_questions,
+    )
 
 
 def order_rows(db, attempt_id):
@@ -258,8 +281,8 @@ def order_rows(db, attempt_id):
     )
 
 
-def option_order(db, exam):
-    """The stored option order of every question on the exam, keyed by question."""
+def option_order(db, invitation):
+    """The stored option order of one invitation's questions, keyed by question."""
 
     db.expire_all()
     rows = db.execute(
@@ -268,6 +291,7 @@ def option_order(db, exam):
             ExamQuestionOption.id,
             ExamQuestionOption.position,
         )
+        .where(ExamQuestionOption.exam_invitation_id == invitation.id)
         .order_by(ExamQuestionOption.exam_question_id, ExamQuestionOption.position)
     ).all()
     grouped: dict[int, list[tuple[int, int]]] = {}
@@ -287,12 +311,12 @@ def current_position_of(db, attempt_id):
 
 
 # ---------------------------------------------------------------------------
-# 1. Successful generation from the invitation's selected subset
+# 1. Successful generation from the invitation-owned snapshot
 # ---------------------------------------------------------------------------
 
 
 def test_generates_an_order_from_the_selected_subset(db):
-    """Every selected question is assigned exactly once, one-based."""
+    """Every snapshot question is assigned exactly once, one-based."""
 
     seeded = seed(db, question_count=4)
 
@@ -313,18 +337,18 @@ def test_generates_an_order_from_the_selected_subset(db):
 
 
 def test_no_unselected_question_appears_in_the_order(db):
-    """The order is built from the selection, never from the whole exam."""
+    """A second invitation's snapshot never joins this attempt's order."""
 
     seeded = seed(db, question_count=3, unselected_count=2)
 
     entries = ensure_question_order(db, seeded.attempt.id)
     db.commit()
 
-    selected_ids = {question.id for question in seeded.selected_questions}
-    assert {entry.exam_question_id for entry in entries} == selected_ids
+    snapshot_ids = {question.id for question in seeded.selected_questions}
+    assert {entry.exam_question_id for entry in entries} == snapshot_ids
     stored = order_rows(db, seeded.attempt.id)
     assert len(stored) == 3
-    assert {row.exam_question_id for row in stored} == selected_ids
+    assert {row.exam_question_id for row in stored} == snapshot_ids
 
 
 def test_positions_are_one_based_and_contiguous(db):
@@ -340,11 +364,11 @@ def test_positions_are_one_based_and_contiguous(db):
     assert all(position >= 1 for position in positions)
 
 
-def test_order_is_a_random_permutation_not_the_selection_order(db):
-    """The persisted order is a permutation of the selection.
+def test_order_is_a_random_permutation_not_snapshot_creation_order(db):
+    """The persisted order is a permutation of the invitation snapshot.
 
     No particular permutation is asserted: the requirement is that every
-    selected question appears exactly once and the positions are one-based.
+    snapshot question appears exactly once and the positions are one-based.
     That the order is not simply the insertion order is checked statistically
     across several attempts, because a single sample could coincidentally
     match.
@@ -354,11 +378,11 @@ def test_order_is_a_random_permutation_not_the_selection_order(db):
     trials = 12
     for _ in range(trials):
         seeded = seed(db, question_count=5)
-        selection_order = [question.id for question in seeded.selected_questions]
+        snapshot_order = [question.id for question in seeded.selected_questions]
         entries = ensure_question_order(db, seeded.attempt.id)
         db.commit()
         presented = [entry.exam_question_id for entry in sorted(entries, key=lambda e: e.position)]
-        if presented != selection_order:
+        if presented != snapshot_order:
             mismatches += 1
 
     # A fixed-order implementation would never mismatch; the probability that
@@ -478,27 +502,27 @@ def test_option_order_is_unchanged_by_ordering(db):
     """The service never reads or writes options; the stored order is untouched."""
 
     seeded = seed(db, question_count=3)
-    before = option_order(db, seeded.exam)
+    before = option_order(db, seeded.invitation)
 
     ensure_question_order(db, seeded.attempt.id)
     db.commit()
 
-    after = option_order(db, seeded.exam)
+    after = option_order(db, seeded.invitation)
     assert after == before
     # And the snapshot rows themselves are byte-identical in content.
     db.expire_all()
-    for question in seeded.exam.exam_questions:
+    for question in seeded.invitation.questions:
         stored = sorted(question.options, key=lambda option: option.position)
         assert [(option.id, option.position) for option in stored] == before[question.id]
 
 
 # ---------------------------------------------------------------------------
-# 4. Empty and invalid selections
+# 4. Empty and invalid snapshots
 # ---------------------------------------------------------------------------
 
 
-def test_empty_selection_is_refused(db):
-    """An invitation with no selected questions has no order to generate."""
+def test_empty_invitation_snapshot_is_refused(db):
+    """An invitation with no snapshot questions has no order to generate."""
 
     seeded = seed(db, question_count=3, selected=False)
 
@@ -544,90 +568,58 @@ def _corrupt_rows(db, statements):
         raw.close()
 
 
-def test_selected_question_from_another_exam_is_refused(db):
-    """A selection pointing outside the attempt's exam fails closed.
+def test_order_contains_only_snapshots_from_the_attempt_invitation(db):
+    """A second invitation for the same exam contributes no questions."""
 
-    The composite foreign keys normally prevent this. The guard is tested at
-    the selection level: a selection row that names a question of a different
-    exam is refused before any order row is written.
-    """
+    seeded = seed(db, question_count=2, unselected_count=1)
 
-    seeded = seed(db, question_count=2)
-
-    # A second exam with its own snapshot question.
-    suffix = generate_invitation_token()[:12]
-    now = datetime.now(timezone.utc)
-    hr = HRUser(
-        username=f"hr-other-{suffix}",
-        password_hash="hash",
-        first_name="Test",
-        last_name="HR",
-        position="Recruiter",
-    )
-    db.add(hr)
-    db.flush()
-    other_exam = Exam(
-        name=f"Other Exam {suffix}",
-        status=ExamStatus.PUBLISHED,
-        duration_minutes=25,
-        available_from=now - timedelta(days=1),
-        available_until=now + timedelta(days=1),
-        created_by_hr_user_id=hr.id,
-    )
-    db.add(other_exam)
-    db.flush()
-    other_question = ExamQuestion(exam_id=other_exam.id, text="Other", score=5)
-    db.add(other_question)
-    db.flush()
+    entries = ensure_question_order(db, seeded.attempt.id)
     db.commit()
 
-    selection_id = db.scalar(
-        select(ExamInvitationQuestion.id).where(
-            ExamInvitationQuestion.exam_invitation_id == seeded.invitation.id
+    assert {entry.exam_question_id for entry in entries} == {
+        question.id for question in seeded.selected_questions
+    }
+    assert not {
+        entry.exam_question_id for entry in entries
+    }.intersection(question.id for question in seeded.other_questions)
+
+
+def test_attempt_order_rejects_a_question_from_another_invitation(db):
+    """The composite FK prevents a valid ID from another snapshot being linked."""
+
+    seeded = seed(db, question_count=2, unselected_count=1)
+    foreign_question = seeded.other_questions[0]
+
+    db.add(
+        AttemptQuestionOrder(
+            attempt_id=seeded.attempt.id,
+            exam_invitation_id=seeded.invitation.id,
+            exam_question_id=foreign_question.id,
+            position=1,
         )
     )
-
-    _corrupt_rows(db, [
-        (
-            "UPDATE exam_invitation_questions "
-            "SET exam_question_id = :question_id, exam_id = :exam_id "
-            "WHERE id = :selection_id",
-            {
-                "question_id": other_question.id,
-                "exam_id": other_exam.id,
-                "selection_id": selection_id,
-            },
-        )
-    ])
-
-    with pytest.raises(InconsistentQuestionSnapshotError):
-        ensure_question_order(db, seeded.attempt.id)
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
 
     assert order_rows(db, seeded.attempt.id) == []
 
 
-def test_missing_selected_question_is_refused(db):
-    """A selection naming a question that does not exist fails closed."""
+def test_attempt_order_rejects_an_unknown_question_id(db):
+    """A nonexistent snapshot identifier cannot be assigned to an attempt."""
 
     seeded = seed(db, question_count=2)
-    db.commit()
-
-    selection_id = db.scalar(
-        select(ExamInvitationQuestion.id).where(
-            ExamInvitationQuestion.exam_invitation_id == seeded.invitation.id
+    db.add(
+        AttemptQuestionOrder(
+            attempt_id=seeded.attempt.id,
+            exam_invitation_id=seeded.invitation.id,
+            exam_question_id=999999,
+            position=1,
         )
     )
-
-    _corrupt_rows(db, [
-        (
-            "UPDATE exam_invitation_questions SET exam_question_id = 999999 "
-            "WHERE id = :selection_id",
-            {"selection_id": selection_id},
-        )
-    ])
-
-    with pytest.raises(InconsistentQuestionSnapshotError):
-        ensure_question_order(db, seeded.attempt.id)
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()
 
     assert order_rows(db, seeded.attempt.id) == []
 

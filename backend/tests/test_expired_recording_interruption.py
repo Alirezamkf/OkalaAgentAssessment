@@ -317,7 +317,7 @@ def seed_scorable_question(db, attempt, *, score=2):
     """
 
     question = ExamQuestion(
-        exam_id=attempt.exam_id,
+        exam_invitation_id=attempt.exam_invitation_id,
         text="q1",
         score=score,
     )
@@ -325,12 +325,14 @@ def seed_scorable_question(db, attempt, *, score=2):
     db.flush()
 
     correct = ExamQuestionOption(
+        exam_invitation_id=attempt.exam_invitation_id,
         exam_question_id=question.id,
         text="correct",
         is_correct=True,
         position=1,
     )
     wrong = ExamQuestionOption(
+        exam_invitation_id=attempt.exam_invitation_id,
         exam_question_id=question.id,
         text="wrong",
         is_correct=False,

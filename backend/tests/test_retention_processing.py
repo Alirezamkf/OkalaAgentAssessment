@@ -33,7 +33,6 @@ from app.models import (
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -199,14 +198,11 @@ def make_purgeable_exam(db, *, exam_id=1, storage_ref="clip"):
         deadline_at=NOW - 189 * DAY,
     ))
     db.flush()
-    db.add(ExamQuestion(id=1, exam_id=exam_id, text="Question 1", score=1,
+    db.add(ExamQuestion(id=1, exam_invitation_id=1, text="Question 1", score=1,
                         image_reference="images/1.png"))
     db.flush()
-    db.add(ExamQuestionOption(id=1, exam_question_id=1, text="A",
-                              is_correct=True, position=1))
-    db.flush()
-    db.add(ExamInvitationQuestion(id=1, exam_invitation_id=1,
-                                  exam_question_id=1, exam_id=exam_id))
+    db.add(ExamQuestionOption(id=1, exam_invitation_id=1, exam_question_id=1,
+                              text="A", is_correct=True, position=1))
     db.flush()
     db.add(AttemptQuestionOrder(id=1, attempt_id=1, exam_invitation_id=1,
                                 exam_question_id=1, position=1))

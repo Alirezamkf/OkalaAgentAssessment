@@ -39,8 +39,11 @@ def staff_login(
     """
 
     try:
-        return authenticate_staff(db, request)
+        response = authenticate_staff(db, request)
+        db.commit()
+        return response
     except HRAuthenticationError:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",

@@ -676,10 +676,12 @@ def get_current_question(
 
     Everything after that is Issue #124's read: it re-checks the attempt status,
     resolves the invitation and exam from the attempt, requires the persisted
-    order row at that position, and maps the exam's own snapshot onto
-    ``CandidateQuestion`` through an explicit allowlist. No score, correctness
-    flag, answer key, template metadata, or identifier of the invitation,
-    candidate, exam, or attempt is representable in that schema.
+    order row at that position, and maps the invitation's own snapshot onto
+    ``CandidateQuestion`` through an explicit allowlist. The response includes
+    only the saved selected-option id for this same attempt and question so the
+    candidate can resume; no score, correctness flag, answer key, template
+    metadata, or identifier of the invitation, candidate, exam, or attempt is
+    representable in that schema.
 
     Read-only. The service takes no lock, writes nothing, and flushes nothing, so
     this route does not commit: there is no state to persist, and a re-entry while
@@ -728,7 +730,7 @@ def get_current_question(
     except CandidateQuestionRetrievalError:
         # Every refusal from Issue #124 (a status that changed under us, an
         # inconsistent attempt/invitation/exam triple, a position with no
-        # persisted order row, an order row naming another exam's question) is
+        # persisted order row, an order row naming another invitation's question) is
         # mapped to the same generic 409. The specific reason stays in the
         # service's own log line and never reaches the candidate.
         db.rollback()
@@ -786,7 +788,7 @@ def save_answer(
       own ``AttemptQuestionOrder`` row at that position, so the question is the
       one the server assigned and never one the caller named (FR-06);
     * it refuses an option that is not an option of that exact question, which
-      makes a foreign question's option, another exam's option, and a reusable
+      makes a foreign question's option, another invitation's option, and a reusable
       bank identifier indistinguishable from a missing row;
     * it writes exactly one ``CandidateAnswer`` row, stamped from the server
       clock (FR-26), and never advances the position.
@@ -882,10 +884,15 @@ def get_pre_submission_review(
         if (
             validation.outcome is not InvitationValidationOutcome.IN_PROGRESS
             or validation.attempt is None
+            or validation.invitation is None
         ):
             raise _pre_submission_review_not_available()
 
-        review = get_candidate_pre_submission_review(db, validation.attempt.id)
+        review = get_candidate_pre_submission_review(
+            db,
+            validation.attempt.id,
+            validation.invitation.id,
+        )
     except HTTPException:
         raise
     except CandidatePreSubmissionReviewError:
@@ -948,7 +955,7 @@ def navigate_to_next_question_endpoint(
     * it writes no ``CandidateAnswer`` row, so an existing answer is preserved
       exactly as it was (FR-19);
     * the retrieval then reads the question at the *newly persisted* position
-      through the persisted order, and maps the exam's own snapshot onto
+      through the persisted order, and maps the invitation's own snapshot onto
       ``CandidateQuestion`` through an explicit allowlist.
 
     Nothing about the current question, the interruption budget, the attempt

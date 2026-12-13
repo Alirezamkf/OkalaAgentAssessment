@@ -20,6 +20,9 @@ services:
       AGENT_SERVICE_SHARED_SECRET: ${AGENT_SERVICE_SHARED_SECRET:-}
       INITIAL_HR_MANAGEMENT_USERNAME: ${INITIAL_HR_MANAGEMENT_USERNAME:?Set INITIAL_HR_MANAGEMENT_USERNAME in the root .env file}
       INITIAL_HR_MANAGEMENT_PASSWORD: ${INITIAL_HR_MANAGEMENT_PASSWORD:?Set INITIAL_HR_MANAGEMENT_PASSWORD in the root .env file}
+      PROFILE_IMAGE_STORAGE_DIRECTORY: /var/lib/okala/profile-images
+    volumes:
+      - profile_images:/var/lib/okala/profile-images
     ports:
       - "8000:8000"
     depends_on:
@@ -117,3 +120,4 @@ networks:
 
 volumes:
   postgres_data:
+  profile_images:
