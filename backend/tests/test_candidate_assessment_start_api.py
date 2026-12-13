@@ -30,7 +30,6 @@ from app.models import (  # noqa: E402
     CandidateConsent,
     Exam,
     ExamInvitation,
-    ExamInvitationQuestion,
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
@@ -169,26 +168,24 @@ def seed(
         ))
 
     question = ExamQuestion(
-        exam_id=exam.id, text="PrivateQuestionText", score=73,
+        exam_invitation_id=invitation.id, text="PrivateQuestionText", score=73,
         image_reference="private-image-reference",
     )
     db.add(question)
     db.flush()
     db.add_all([
         ExamQuestionOption(
+            exam_invitation_id=invitation.id,
             exam_question_id=question.id, text="PrivateAnswerOption",
             position=1, is_correct=True,
         ),
         ExamQuestionOption(
+            exam_invitation_id=invitation.id,
             exam_question_id=question.id, text="OtherOption",
             position=2, is_correct=False,
         ),
-        ExamInvitationQuestion(
-            exam_invitation_id=invitation.id,
-            exam_question_id=question.id,
-            exam_id=exam.id,
-        ),
     ])
+    db.flush()
 
     attempt = None
     if attempt_status is not None:

@@ -67,7 +67,6 @@ from app.models.candidate import Candidate  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
 from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
-from app.models.exam_invitation_question import ExamInvitationQuestion  # noqa: E402
 from app.models.exam_question import ExamQuestion  # noqa: E402
 from app.models.exam_question_option import ExamQuestionOption  # noqa: E402
 from app.models.recording_metadata import RecordingMetadata  # noqa: E402
@@ -158,7 +157,6 @@ def _create_schema(eng):
             _table_from(AssessmentAttempt, metadata).create(connection)
             _table_from(ExamQuestion, metadata).create(connection)
             _table_from(ExamQuestionOption, metadata).create(connection)
-            _table_from(ExamInvitationQuestion, metadata).create(connection)
             _table_from(AttemptQuestionOrder, metadata).create(connection)
             _table_from(CandidateAnswer, metadata).create(connection)
             # Issue #140's interruption read joins the recording metadata row, so
@@ -282,10 +280,9 @@ def seed_world(
 ):
     """One candidate, exam, invitation, attempt, and its question snapshot.
 
-    ``question_count`` questions are copied onto the exam and selected for the
-    invitation. ``assigned_count`` of them (default: all) are then placed in the
-    attempt's persisted order, so a test can leave a question selected but
-    unassigned.
+    ``question_count`` snapshot questions are created for the invitation.
+    ``assigned_count`` of them (default: all) are then placed in the attempt's
+    persisted order, so a test can leave a snapshot question unassigned.
 
     The order rows are written in reverse question order on purpose. A service
     that ignored the persisted order and used insertion order, id order, or a
@@ -345,7 +342,7 @@ def seed_world(
 
     for question_index in range(question_count):
         question = ExamQuestion(
-            exam_id=exam.id,
+            exam_invitation_id=invitation.id,
             text=f"Question {question_index + 1}",
             score=10,
         )
@@ -356,6 +353,7 @@ def seed_world(
         options = []
         for option_index in range(options_per_question):
             option = ExamQuestionOption(
+                exam_invitation_id=invitation.id,
                 exam_question_id=question.id,
                 text=f"Question {question_index + 1} option {option_index + 1}",
                 is_correct=option_index == 0,
@@ -365,14 +363,6 @@ def seed_world(
             options.append(option)
         db.flush()
         world.options[question.id] = options
-
-        db.add(
-            ExamInvitationQuestion(
-                exam_invitation_id=invitation.id,
-                exam_question_id=question.id,
-                exam_id=exam.id,
-            )
-        )
     db.flush()
 
     # Reverse order: position 1 gets the last question, so persisted order and
