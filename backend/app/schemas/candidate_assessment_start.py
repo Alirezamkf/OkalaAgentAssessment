@@ -288,6 +288,13 @@ class CandidateAssessmentStartResponse(StrictModel):
         return self
 
 
+class CandidateAssessmentPrepareResponse(StrictModel):
+    """Minimal confirmation that an attempt is prepared but not started."""
+
+    attempt_id: StrictPositiveInt
+    status: Literal[AttemptStatus.NOT_STARTED]
+
+
 def validate_assessment_start_request(
     request: CandidateAssessmentStartRequest,
 ) -> str:

@@ -19,6 +19,111 @@ export class CandidateApiError extends Error {
   }
 }
 
+export interface CandidateSession {
+  session_id: string;
+  session_generation: number;
+}
+
+const SESSION_STORAGE_KEY = "okala:candidate-session";
+
+function newUuid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.random() * 16 | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function getCandidateSession(token: string): CandidateSession {
+  const key = `${SESSION_STORAGE_KEY}:${token}`;
+  if (typeof window !== "undefined") {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as CandidateSession | null;
+      if (saved?.session_id && Number.isInteger(saved.session_generation) && saved.session_generation >= 1) return saved;
+    } catch { /* start a fresh browser session */ }
+  }
+  const session = { session_id: newUuid(), session_generation: 1 };
+  if (typeof window !== "undefined") window.sessionStorage.setItem(key, JSON.stringify(session));
+  return session;
+}
+
+async function postCandidate<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal });
+  } catch { throw new CandidateApiError("Ø§Ø±ØªØ¨Ø§Ø· Ø¨Ø§ Ø³Ø±ÙˆÛŒØ³ Ø¢Ø²Ù…ÙˆÙ† Ø¨Ø±Ù‚Ø±Ø§Ø± Ù†Ø´Ø¯.", 0); }
+  if (!response.ok) throw new CandidateApiError("Ø¹Ù…Ù„ÛŒØ§Øª Ø¢Ø²Ù…ÙˆÙ† Ù‚Ø§Ø¨Ù„ Ø§Ù†Ø¬Ø§Ù… Ù†ÛŒØ³Øª.", response.status);
+  return response.json() as Promise<T>;
+}
+
+export interface CandidatePrepareResponse { attempt_id: number; status: "Not Started"; }
+export interface CandidateStartResponse { outcome: "Started" | "Resumed"; attempt_id: number; status: "In Progress"; started_at: string; deadline_at: string; }
+
+export function prepareCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<CandidatePrepareResponse>("/api/v1/candidates/assessment/prepare", { token, ...session }, signal);
+}
+
+export function startCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<CandidateStartResponse>("/api/v1/candidates/assessment/start", { token, ...session }, signal);
+}
+
+export async function initializeCandidateRecording(
+  token: string, session: CandidateSession, source: "webcam" | "screen",
+) {
+  return postCandidate(`/api/v1/candidates/recording-session`, { token, ...session, source }, undefined);
+}
+
+export async function startCandidateRecordingSource(
+  token: string, session: CandidateSession, source: "webcam" | "screen",
+) {
+  return postCandidate(`/api/v1/candidates/recording-session`, { token, ...session, source, status: "Starting" }, undefined);
+}
+
+export async function uploadCandidateRecordingChunk(
+  token: string, session: CandidateSession, source: "webcam" | "screen", chunkIndex: number, blob: Blob,
+) {
+  const form = new FormData();
+  form.append("token", token); form.append("session_id", session.session_id);
+  form.append("session_generation", String(session.session_generation));
+  form.append("source", source); form.append("chunk_index", String(chunkIndex));
+  form.append("media", blob, `${source}-${chunkIndex}.webm`);
+  const response = await fetch("/api/v1/candidates/recording-chunk", { method: "POST", body: form, cache: "no-store" });
+  if (!response.ok) throw new CandidateApiError("Ù…Ø´Ú©Ù„ Ø¯Ø± Ø°Ø®ÛŒØ±Ù‡ Ø±Ú©ÙˆØ±Ø¯", response.status);
+  return response.json() as Promise<{ accepted: boolean; status: string }>;
+}
+
+export async function finalizeCandidateRecording(
+  token: string, session: CandidateSession, source: "webcam" | "screen",
+) {
+  const form = new FormData();
+  form.append("token", token); form.append("session_id", session.session_id);
+  form.append("session_generation", String(session.session_generation)); form.append("source", source);
+  const response = await fetch("/api/v1/candidates/recording-finalize", { method: "POST", body: form, cache: "no-store" });
+  if (!response.ok) throw new CandidateApiError("Ø±Ú©ÙˆØ±Ø¯ Ø°Ø®ÛŒØ±Ù‡ Ù†Ø´Ø¯", response.status);
+  return response.json() as Promise<{ completed: boolean; status: string }>;
+}
+
+export interface CandidateSavedAnswer { selected_option_id: number | null; saved_at: string; }
+export interface CandidateReview { total_questions: number; answered_questions: number; unanswered_questions: number; }
+export interface CandidateSubmission { status: "Submitted"; submitted_at: string; unanswered_question_count: number; }
+
+export function saveCandidateAnswer(token: string, session: CandidateSession, answer: { selected_option_id: number } | { clear: true }, signal?: AbortSignal) {
+  return postCandidate<CandidateSavedAnswer>("/api/v1/candidates/answer", { token, ...session, answer }, signal);
+}
+
+export function nextCandidateQuestion(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<{ position: number; is_final: boolean; question: unknown }>("/api/v1/candidates/next-question", { token, ...session }, signal);
+}
+
+export function getCandidateReview(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<CandidateReview>("/api/v1/candidates/pre-submission-review", { token, ...session }, signal);
+}
+
+export function submitCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<CandidateSubmission>("/api/v1/candidates/submission", { token, ...session }, signal);
+}
+
 /**
  * Outcomes the Backend may report for an invitation token.
  *

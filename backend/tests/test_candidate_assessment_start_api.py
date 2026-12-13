@@ -41,6 +41,7 @@ from app.services.attempt_question_ordering import ensure_question_order  # noqa
 from app.services import assessment_startup_orchestration as startup_service  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
 from app.services.invitation_token import generate_invitation_token, hash_invitation_token  # noqa: E402
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 
 if _original_database_url is None:
     os.environ.pop("DATABASE_URL", None)
@@ -50,6 +51,8 @@ else:
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 ENDPOINT = "/api/v1/candidates/assessment/start"
+PREPARE_ENDPOINT = "/api/v1/candidates/assessment/prepare"
+SESSION_ID = "00000000-0000-0000-0000-000000000001"
 ALLOWED_FIELDS = {"outcome", "attempt_id", "status", "started_at", "deadline_at"}
 NOT_AVAILABLE = "Assessment cannot be started for this invitation"
 
@@ -196,6 +199,8 @@ def seed(
             started_at=NOW - timedelta(minutes=3) if in_progress else None,
             deadline_at=deadline_at if deadline_at is not None else (NOW + timedelta(minutes=20) if in_progress else None),
             current_question_position=1 if in_progress else None,
+            active_session_id_hash=hash_session_id(SESSION_ID),
+            session_generation=1,
         )
         db.add(attempt)
         db.flush()
@@ -228,7 +233,68 @@ def seed(
 
 
 def start(client, token):
-    return client.post(ENDPOINT, json={"token": token})
+    return client.post(
+        ENDPOINT,
+        json={"token": token, "session_id": SESSION_ID, "session_generation": 1},
+    )
+
+
+def prepare(client, token, *, session_id=SESSION_ID, session_generation=1):
+    return client.post(
+        PREPARE_ENDPOINT,
+        json={
+            "token": token,
+            "session_id": session_id,
+            "session_generation": session_generation,
+        },
+    )
+
+
+def test_prepare_creates_not_started_attempt_without_recording(client, db):
+    world = seed(db, attempt_status=None, webcam=None, screen=None)
+    response = prepare(client, world["token"])
+    assert response.status_code == 200
+    assert set(response.json()) == {"attempt_id", "status"}
+    assert response.json()["status"] == "Not Started"
+    attempt = db.get(AssessmentAttempt, response.json()["attempt_id"])
+    assert attempt.status is AttemptStatus.NOT_STARTED
+    assert attempt.started_at is None
+    assert attempt.deadline_at is None
+    assert db.scalar(select(RecordingMetadata.id).where(RecordingMetadata.attempt_id == attempt.id)) is None
+
+
+def test_prepare_is_idempotent_for_the_active_session(client, db):
+    world = seed(db, attempt_status=None, webcam=None, screen=None)
+    first = prepare(client, world["token"])
+    second = prepare(client, world["token"])
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert db.scalar(select(func.count(AssessmentAttempt.id)).where(
+        AssessmentAttempt.exam_invitation_id == world["invitation"].id
+    )) == 1
+
+
+def test_prepare_does_not_implicitly_take_over(client, db):
+    world = seed(db, attempt_status=None, webcam=None, screen=None)
+    assert prepare(client, world["token"]).status_code == 200
+    response = prepare(
+        client,
+        world["token"],
+        session_id="00000000-0000-0000-0000-000000000002",
+    )
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize("kwargs", [{"verified": False}, {"consent": False}])
+def test_prepare_requires_identity_and_consent(client, db, kwargs):
+    world = seed(db, attempt_status=None, webcam=None, screen=None, **kwargs)
+    assert prepare(client, world["token"]).status_code == 409
+
+
+def test_prepare_rejects_missing_session_metadata(client, db):
+    world = seed(db, attempt_status=None, webcam=None, screen=None)
+    response = client.post(PREPARE_ENDPOINT, json={"token": world["token"]})
+    assert response.status_code == 422
 
 
 def test_valid_candidate_starts_and_response_contains_only_approved_fields(client, db):
@@ -384,7 +450,15 @@ def test_malformed_token_gets_fixed_error_without_echo(client, db):
 
 def test_extra_fields_are_rejected_without_echoing_bearer_token(client, db):
     world = seed(db)
-    response = client.post(ENDPOINT, json={"token": world["token"], "attempt_id": 7})
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": world["token"],
+            "session_id": SESSION_ID,
+            "session_generation": 1,
+            "attempt_id": 7,
+        },
+    )
     assert response.status_code == 422
     assert world["token"] not in response.text
     assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0

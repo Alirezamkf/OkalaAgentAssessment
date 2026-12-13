@@ -42,6 +42,7 @@ export class CandidateQuestionImageError extends Error {
 export async function fetchCandidateQuestionImage(
   invitationToken: string,
   imageReference: string,
+  session: { session_id: string; session_generation: number },
   signal?: AbortSignal,
 ): Promise<Blob> {
   if (!invitationToken.trim()) {
@@ -55,7 +56,7 @@ export async function fetchCandidateQuestionImage(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: invitationToken }),
+        body: JSON.stringify({ token: invitationToken, ...session }),
         cache: "no-store",
         signal,
       },

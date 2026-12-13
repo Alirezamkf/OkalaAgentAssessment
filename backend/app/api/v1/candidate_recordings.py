@@ -8,7 +8,7 @@ Issue #120 remains the sole owner of assessment startup.
 
 from datetime import timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -59,8 +59,94 @@ from app.services.recording_session import (
     retry_failed_source,
     transition_source,
 )
+from app.services.candidate_recording_media import persist_chunk
+from app.models.recording_metadata import RecordingMetadata
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
+
+
+def _candidate_attempt_for_media(db: Session, token: str, session_id, session_generation: int):
+    result = validate_invitation_token(db, token, for_update=True)
+    invitation, attempt = result.invitation, result.attempt
+    if invitation is None or attempt is None or invitation.identity_verified_at is None:
+        raise _unavailable()
+    consent = db.scalar(select(CandidateConsent).where(CandidateConsent.exam_invitation_id == invitation.id))
+    if consent is None or attempt.status not in {AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS}:
+        raise _unavailable()
+    require_active_session(db, attempt.id, session_id, session_generation)
+    return attempt
+
+
+@router.post("/recording-chunk", status_code=status.HTTP_200_OK)
+def upload_candidate_recording_chunk(
+    token: str = Form(...),
+    session_id: str = Form(...),
+    session_generation: int = Form(...),
+    source: RecordingSource = Form(...),
+    chunk_index: int = Form(...),
+    media: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Store one real MediaRecorder chunk and acknowledge its source state."""
+    from uuid import UUID
+    try:
+        attempt = _candidate_attempt_for_media(
+            db, token, UUID(session_id), session_generation
+        )
+        if chunk_index < 0:
+            raise ValueError("invalid chunk")
+        recording = db.scalar(
+            select(RecordingMetadata)
+            .where(RecordingMetadata.attempt_id == attempt.id,
+                   RecordingMetadata.source == source.value)
+            .with_for_update()
+        )
+        if recording is None or recording.status not in {
+            RecordingStatus.STARTING, RecordingStatus.RECORDING
+        }:
+            raise _invalid_transition()
+        _, size, duplicate = persist_chunk(
+            attempt_id=attempt.id, source=source.value,
+            chunk_index=chunk_index, upload=media.file
+        )
+        if recording.status is RecordingStatus.STARTING:
+            transition_source(db, attempt.id, source, RecordingStatus.RECORDING,
+                               media_type=media.content_type, file_size_bytes=size)
+        db.commit()
+        return {"accepted": True, "duplicate": duplicate, "status": RecordingStatus.RECORDING.value}
+    except HTTPException:
+        db.rollback()
+        raise
+    except (ValueError, AttemptNotEligibleForSessionError, SessionIdRejectedError):
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid recording chunk") from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Recording chunk could not be stored") from None
+
+
+@router.post("/recording-finalize", status_code=status.HTTP_200_OK)
+def finalize_candidate_recording(
+    token: str = Form(...), session_id: str = Form(...),
+    session_generation: int = Form(...), source: RecordingSource = Form(...),
+    db: Session = Depends(get_db),
+):
+    from uuid import UUID
+    try:
+        attempt = _candidate_attempt_for_media(db, token, UUID(session_id), session_generation)
+        recording = db.scalar(select(RecordingMetadata).where(
+            RecordingMetadata.attempt_id == attempt.id,
+            RecordingMetadata.source == source.value).with_for_update())
+        if recording is None or recording.status is not RecordingStatus.RECORDING:
+            raise _invalid_transition()
+        transition_source(db, attempt.id, source, RecordingStatus.COMPLETED)
+        db.commit()
+        return {"completed": True, "status": RecordingStatus.COMPLETED.value}
+    except HTTPException:
+        db.rollback(); raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Recording finalization is not available") from None
 
 
 @router.post("/session-takeover", status_code=status.HTTP_200_OK)

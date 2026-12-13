@@ -7,12 +7,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.models.assessment_attempt import AttemptStatus
 from app.schemas.assessment_startup_orchestration import StartupOutcome
 from app.schemas.candidate_assessment_start import (
     CandidateAssessmentStartInputError,
     CandidateAssessmentStartOutcome,
     CandidateAssessmentStartRequest,
     CandidateAssessmentStartResponse,
+    CandidateAssessmentPrepareResponse,
 )
 from app.services.assessment_startup_orchestration import (
     StartupOrchestrationError,
@@ -22,7 +24,11 @@ from app.services.candidate_assessment_attempt_preparation import (
     AttemptPreparationStatus,
     prepare_candidate_assessment_attempt,
 )
-from app.services.candidate_reentry import require_active_session, SessionClaimedError
+from app.services.candidate_reentry import (
+    require_active_session,
+    establish_session,
+    SessionClaimedError,
+)
 from app.services.invitation_validation import validate_invitation_token
 from app.schemas.candidate_assessment_start import validate_assessment_start_request
 
@@ -34,6 +40,59 @@ _PREPARED_STATUSES = {
     AttemptPreparationStatus.ALREADY_PREPARED,
     AttemptPreparationStatus.RESUMED,
 }
+
+
+@router.post(
+    "/assessment/prepare",
+    response_model=CandidateAssessmentPrepareResponse,
+    status_code=status.HTTP_200_OK,
+)
+def prepare_candidate_assessment(
+    request: CandidateAssessmentStartRequest,
+    db: Session = Depends(get_db),
+) -> CandidateAssessmentPrepareResponse:
+    """Prepare/reuse the invitation Attempt without activating the assessment."""
+    try:
+        prepared = prepare_candidate_assessment_attempt(db, request)
+        if (
+            prepared.status not in _PREPARED_STATUSES
+            or prepared.attempt is None
+            or prepared.attempt.status is not AttemptStatus.NOT_STARTED
+        ):
+            db.rollback()
+            raise _not_available()
+
+        attempt = prepared.attempt
+        if attempt.active_session_id_hash is None:
+            claim = establish_session(db, attempt.id, request.session_id)
+            if request.session_generation != 1:
+                db.rollback()
+                raise _not_available()
+        else:
+            require_active_session(
+                db, attempt.id, request.session_id, request.session_generation
+            )
+        response = CandidateAssessmentPrepareResponse(
+            attempt_id=attempt.id,
+            status=AttemptStatus.NOT_STARTED,
+        )
+        db.commit()
+        return response
+    except CandidateAssessmentStartInputError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid assessment preparation request",
+        ) from None
+    except HTTPException:
+        db.rollback()
+        raise
+    except SessionClaimedError:
+        db.rollback()
+        raise _not_available() from None
+    except (SQLAlchemyError,):
+        db.rollback()
+        raise _start_failed() from None
 
 
 def _not_available() -> HTTPException:
