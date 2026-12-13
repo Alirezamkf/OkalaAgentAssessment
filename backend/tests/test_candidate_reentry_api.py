@@ -59,7 +59,7 @@ from app.models import (  # noqa: E402
     ExamQuestion,
     ExamQuestionOption,
     ExamStatus,
-    HRUser,
+    User,
     InvitationStatus,
     RecordingMetadata,
 )  # noqa: E402
@@ -256,7 +256,7 @@ def seed(
 
     suffix = secrets.token_hex(6)
 
-    hr = HRUser(
+    hr = User(
         username=f"hr-{suffix}",
         password_hash="hash",
         first_name="Test",
