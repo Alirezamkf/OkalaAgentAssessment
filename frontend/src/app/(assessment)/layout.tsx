@@ -35,11 +35,6 @@ export default function AssessmentLayout({ children }: { children: ReactNode }) 
         href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Vazirmatn:wght@300;400;500;600;700;800&display=swap"
         precedence="default"
       />
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
-        precedence="default"
-      />
       <div className="assessment-root" lang="fa" dir="rtl">
         <AssessmentProviders>{children}</AssessmentProviders>
       </div>
