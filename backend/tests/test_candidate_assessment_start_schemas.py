@@ -237,7 +237,7 @@ def test_token_is_absent_from_the_model_repr() -> None:
 
     assert TOKEN not in repr(request)
     assert TOKEN not in str(request)
-    assert repr(request) == "CandidateAssessmentStartRequest()"
+    assert repr(request) == "CandidateAssessmentStartRequest(session_id=UUID('00000000-0000-0000-0000-000000000001'), session_generation=1)"
 
 
 def test_token_is_absent_from_validation_errors() -> None:
@@ -264,9 +264,14 @@ def test_token_is_absent_from_the_http_422_body() -> None:
     def start(request: CandidateAssessmentStartRequest) -> dict:
         return {"ok": True}
 
+    from fastapi.exceptions import RequestValidationError
+    from app.core.exceptions import request_validation_exception_handler
+    app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
     client = TestClient(app)
 
-    response = client.post("/start", json={"token": TOKEN, "candidate_id": 42})
+    payload = request_data(candidate_id=42)
+    payload["session_id"] = str(payload["session_id"])
+    response = client.post("/start", json=payload)
 
     assert response.status_code == 422
     assert TOKEN not in response.text
@@ -288,7 +293,9 @@ def test_token_is_absent_from_the_http_400_body() -> None:
     client = TestClient(app)
     malformed = "not a valid token value"
 
-    response = client.post("/start", json={"token": malformed})
+    payload = request_data(token=malformed)
+    payload["session_id"] = str(payload["session_id"])
+    response = client.post("/start", json=payload)
 
     assert response.status_code == 400
     assert response.json() == {"detail": "Invalid start request"}

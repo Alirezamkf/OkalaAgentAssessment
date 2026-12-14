@@ -80,7 +80,7 @@ DDL = (
     "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
     "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
     "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
+    "active_session_id_hash VARCHAR(64), previous_session_id_hash VARCHAR(64), session_generation INTEGER NOT NULL DEFAULT 0, "
     "CHECK ((hr_decision = 'Unset' AND hr_decided_by_id IS NULL "
     "AND hr_decision_updated_at IS NULL) "
     "OR (hr_decision <> 'Unset' AND hr_decided_by_id IS NOT NULL "

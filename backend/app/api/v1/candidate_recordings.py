@@ -23,7 +23,6 @@ from app.schemas.candidate_recording_session import (
     CandidateRecordingSessionInputError,
     CandidateRecordingSessionRequest,
     CandidateRecordingSessionResponse,
-    CandidateSessionTakeoverRequest,
     validate_candidate_recording_session_request,
 )
 from app.schemas.invitation_validation import InvitationValidationOutcome
@@ -45,7 +44,6 @@ from app.services.candidate_reentry import (
     SessionClaimedError,
     SessionIdRejectedError,
     establish_session,
-    takeover_session,
     require_active_session,
 )
 from app.services.invitation_validation import validate_invitation_token
@@ -147,43 +145,6 @@ def finalize_candidate_recording(
     except Exception:
         db.rollback()
         raise HTTPException(status_code=409, detail="Recording finalization is not available") from None
-
-
-@router.post("/session-takeover", status_code=status.HTTP_200_OK)
-def takeover_candidate_session(
-    request: CandidateSessionTakeoverRequest,
-    db: Session = Depends(get_db),
-):
-    """Explicitly take ownership; ordinary recording calls never do so."""
-    try:
-        token = request.token
-        if not isinstance(token, str) or not (16 <= len(token) <= 512):
-            raise CandidateRecordingSessionInputError("Invalid session takeover request")
-        invitation_result = validate_invitation_token(db, token, for_update=True)
-        invitation = invitation_result.invitation
-        attempt = invitation_result.attempt
-        if (
-            invitation is None or attempt is None
-            or attempt.status not in {AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS}
-            or invitation.identity_verified_at is None
-        ):
-            db.rollback()
-            raise _unavailable()
-        consent = db.scalar(select(CandidateConsent).where(CandidateConsent.exam_invitation_id == invitation.id))
-        if consent is None:
-            db.rollback()
-            raise _unavailable()
-        claim = takeover_session(db, attempt.id, request.session_id)
-        db.commit()
-        return {"session_id": request.session_id, "generation": attempt.session_generation}
-    except HTTPException:
-        raise
-    except (CandidateRecordingSessionInputError, SessionClaimedError, AttemptNotEligibleForSessionError):
-        db.rollback()
-        raise _unavailable() from None
-    except Exception:
-        db.rollback()
-        raise HTTPException(status_code=500, detail="Session takeover could not be completed") from None
 
 
 def _unavailable() -> HTTPException:

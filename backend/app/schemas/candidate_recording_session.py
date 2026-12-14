@@ -61,21 +61,6 @@ class CandidateRecordingSessionRequest(StrictModel):
     file_size_bytes: StrictNonNegativeInt | None = None
 
 
-class CandidateSessionTakeoverRequest(StrictModel):
-    token: Annotated[str, SkipValidation]
-    session_id: UUID
-
-    def __repr_args__(self):
-        for name, value in super().__repr_args__():
-            if name != "token":
-                yield name, value
-
-    def __repr_args__(self):
-        for name, value in super().__repr_args__():
-            if name != "token":
-                yield name, value
-
-
 def validate_candidate_recording_session_request(
     request: CandidateRecordingSessionRequest,
 ) -> str:

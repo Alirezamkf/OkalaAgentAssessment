@@ -43,7 +43,7 @@ DDL = (
     "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
     "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', hr_decided_by_id INTEGER, "
     "hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64))",
+    "active_session_id_hash VARCHAR(64), previous_session_id_hash VARCHAR(64), session_generation INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE attempt_events ("
     "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
     "event_type VARCHAR(50) NOT NULL, occurred_at DATETIME NOT NULL, "

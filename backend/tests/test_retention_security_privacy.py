@@ -829,6 +829,14 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
+        # Candidate preparation creates/reuses a Not Started attempt only; it
+        # does not activate the timer or expose assessment content.
+        "/api/v1/candidates/assessment/prepare",
+        # Issue #116: session-protected recording media lifecycle endpoints.
+        # Chunk upload and finalization return acknowledgements only; neither
+        # exposes media bytes, storage locations, or credentials.
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
@@ -914,6 +922,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
         # Issue #245: authenticated technical-support account and profile-image
         # management routes; these expose no assessment or retention data.
+        # Issue #162: authenticated HR attempt decision.
+        "/api/v1/hr/attempts/{attempt_id}/decision",
         "/api/v1/hr/technical-support-accounts",
         "/api/v1/hr/profile-images",
         "/api/v1/hr/profile-images/{image_reference}",
@@ -1020,11 +1030,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
-    # The one permitted recording-named route is metadata-only (Issue #117).
-    # Any additional recording route could expose media or storage details.
-    assert [path for path in paths if "recording" in path.lower()] == [
-        "/api/v1/candidates/recording-session"
-    ]
+    # Explicitly approved candidate recording routes:
+    # - recording-session exposes metadata only (Issue #117).
+    # - recording-chunk accepts an authenticated, active-session upload and returns
+    #   only an acknowledgement; it never returns media bytes or storage locations.
+    # - recording-finalize changes source state and returns only completion status.
+    assert {path for path in paths if "recording" in path.lower()} == {
+        "/api/v1/candidates/recording-session",
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+    }
     # Only the two explicitly approved HR attempt routes are permitted.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",

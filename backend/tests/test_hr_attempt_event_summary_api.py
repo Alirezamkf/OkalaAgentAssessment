@@ -86,7 +86,7 @@ DDL = [
     "completed_at DATETIME, deadline_at DATETIME, current_question_position INTEGER, "
     "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
     "hr_decision VARCHAR(32) NOT NULL DEFAULT 'Unset', hr_decided_by_id INTEGER, "
-    "hr_decision_updated_at DATETIME, active_session_id_hash VARCHAR(64))",
+    "hr_decision_updated_at DATETIME, active_session_id_hash VARCHAR(64), previous_session_id_hash VARCHAR(64), session_generation INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE attempt_events ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
     "event_type VARCHAR(64) NOT NULL, occurred_at DATETIME NOT NULL, "
