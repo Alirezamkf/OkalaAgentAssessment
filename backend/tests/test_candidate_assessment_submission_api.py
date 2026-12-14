@@ -844,7 +844,7 @@ def test_a_repeated_submission_reports_the_same_unanswered_count(client, db):
 def test_a_smuggled_field_is_a_validation_error(client, db, field, value):
     world = seed_world(db)
 
-        response = client.post(ENDPOINT, json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1, field: value})
+    response = client.post(ENDPOINT, json={"token": world.token, "session_id": TEST_SESSION_ID, "session_generation": 1, field: value})
 
     assert response.status_code == 422
     assert stored_status(db, world.attempt.id) is AttemptStatus.IN_PROGRESS
