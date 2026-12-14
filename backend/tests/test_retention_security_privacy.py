@@ -829,12 +829,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
-        # Assessment preparation and recording media lifecycle endpoints. They expose
-        # only readiness/recording acknowledgements and are not retention/export APIs.
-        "/api/v1/candidates/assessment/prepare",
+        # Issue #116: session-protected recording media lifecycle endpoints.
+        # Chunk upload and finalization return acknowledgements only; neither
+        # exposes media bytes, storage locations, or credentials.
         "/api/v1/candidates/recording-chunk",
         "/api/v1/candidates/recording-finalize",
-        "/api/v1/candidates/session-takeover",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
