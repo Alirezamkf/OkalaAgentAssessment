@@ -98,8 +98,10 @@ from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
 )
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 
 ENDPOINT = "/api/v1/candidates/answer"
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
 NOW = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 BASE = NOW - timedelta(minutes=10)
 DAY = timedelta(days=1)
@@ -406,6 +408,8 @@ def seed_world(
         started_at=started_at,
         deadline_at=deadline_at,
         current_question_position=position,
+        active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+        session_generation=1,
     )
     db.add(attempt)
     db.flush()
@@ -526,9 +530,17 @@ def close_outage(db, attempt, source, *, ended_at):
 
 
 def post_save(client, token, answer):
-    """POST one save with the token and the nested #127 submission."""
+    """POST one save with the token, owning browser session, and nested #127 submission."""
 
-    return client.post(ENDPOINT, json={"token": token, "answer": answer})
+    return client.post(
+        ENDPOINT,
+        json={
+            "token": token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": 1,
+            "answer": answer,
+        },
+    )
 
 
 def selection(option):
