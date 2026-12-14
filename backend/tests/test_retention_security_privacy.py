@@ -829,6 +829,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
+        # Assessment preparation and recording media lifecycle endpoints. They expose
+        # only readiness/recording acknowledgements and are not retention/export APIs.
+        "/api/v1/candidates/assessment/prepare",
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+        "/api/v1/candidates/session-takeover",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
@@ -914,6 +920,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/accounts/{target_hr_user_id}/revoke-hr-admin",
         # Issue #245: authenticated technical-support account and profile-image
         # management routes; these expose no assessment or retention data.
+        # Issue #162: authenticated HR attempt decision.
+        "/api/v1/hr/attempts/{attempt_id}/decision",
         "/api/v1/hr/technical-support-accounts",
         "/api/v1/hr/profile-images",
         "/api/v1/hr/profile-images/{image_reference}",
