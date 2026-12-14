@@ -269,7 +269,9 @@ def test_token_is_absent_from_the_http_422_body() -> None:
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
     client = TestClient(app)
 
-    response = client.post("/start", json=request_data(candidate_id=42))
+    payload = request_data(candidate_id=42)
+    payload["session_id"] = str(payload["session_id"])
+    response = client.post("/start", json=payload)
 
     assert response.status_code == 422
     assert TOKEN not in response.text
@@ -291,7 +293,9 @@ def test_token_is_absent_from_the_http_400_body() -> None:
     client = TestClient(app)
     malformed = "not a valid token value"
 
-    response = client.post("/start", json=request_data(token=malformed))
+    payload = request_data(token=malformed)
+    payload["session_id"] = str(payload["session_id"])
+    response = client.post("/start", json=payload)
 
     assert response.status_code == 400
     assert response.json() == {"detail": "Invalid start request"}
