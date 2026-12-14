@@ -829,6 +829,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
+        # Candidate preparation creates/reuses a Not Started attempt only; it
+        # does not activate the timer or expose assessment content.
+        "/api/v1/candidates/assessment/prepare",
         # Issue #116: session-protected recording media lifecycle endpoints.
         # Chunk upload and finalization return acknowledgements only; neither
         # exposes media bytes, storage locations, or credentials.
