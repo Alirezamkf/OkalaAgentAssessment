@@ -1028,11 +1028,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
-    # The one permitted recording-named route is metadata-only (Issue #117).
-    # Any additional recording route could expose media or storage details.
-    assert [path for path in paths if "recording" in path.lower()] == [
-        "/api/v1/candidates/recording-session"
-    ]
+    # Explicitly approved candidate recording routes:
+    # - recording-session exposes metadata only (Issue #117).
+    # - recording-chunk accepts an authenticated, active-session upload and returns
+    #   only an acknowledgement; it never returns media bytes or storage locations.
+    # - recording-finalize changes source state and returns only completion status.
+    assert {path for path in paths if "recording" in path.lower()} == {
+        "/api/v1/candidates/recording-session",
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+    }
     # Only the two explicitly approved HR attempt routes are permitted.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
