@@ -280,7 +280,7 @@ def test_the_first_request_takes_the_row_lock_before_deciding(api):
 
     post(client)
 
-    assert db.locked == [True]
+    assert db.locked == [True, True]
 
 
 def test_the_owner_hash_is_never_returned_in_the_response(api):
@@ -363,7 +363,7 @@ def test_the_webcam_and_screen_requests_share_one_session_id(api):
 
     assert webcam.status_code == 200
     assert screen.status_code == 200
-    assert db.locked == [True, True]
+    assert db.locked == [True, True, True, True]
     assert attempt.active_session_id_hash == hash_session_id(SESSION_ID)
 
 
@@ -373,7 +373,8 @@ def test_a_retry_claims_an_attempt_whose_hash_was_never_persisted(api):
     attempt = FakeAttempt()
     client, _ = api(attempt)
     post(client)
-    attempt.active_session_id_hash = None  # the write never landed
+    attempt.active_session_id_hash = None  # the transaction rolled back
+    attempt.session_generation = 0  # owner hash and generation are one atomic write
 
     retry = post(client)
 
