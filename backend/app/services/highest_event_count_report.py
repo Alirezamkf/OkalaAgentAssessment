@@ -242,43 +242,44 @@ def _coerce_event_type(value: object) -> AttemptEventType:
         raise UnknownReportedEventTypeError() from None
 
 
-def build_highest_event_count_query(exam_id: int) -> Select:
-    """Build the read-only per-attempt event tally for one exam.
+def build_highest_event_count_query(exam_id: int | None = None) -> Select:
+    """Build a read-only event tally for the supplied reporting scope.
 
     Only ``attempt_id``, ``event_type``, and a row count are selected, so no
-    attempt entity is loaded and no other column can reach the result through a
-    mapping mistake. ``event_type`` is selected deliberately: it is what makes
-    SQLAlchemy validate every stored value against the approved enum, so an
-    unapproved type fails loudly instead of being counted.
-
-    The join to ``assessment_attempts`` is what scopes the report to one exam;
-    there is no other filter, and an attempt with no events produces no row.
+    attempt entity or candidate details are loaded. Selecting ``event_type``
+    deliberately makes SQLAlchemy validate stored values against the approved
+    enum. When ``exam_id`` is supplied, the query restricts the tally to that
+    exam; when omitted, it covers the caller-authorized reporting scope.
+    Attempts with no events produce no rows.
     """
 
-    return (
+    query = (
         select(
             AttemptEvent.attempt_id,
             AttemptEvent.event_type,
             func.count(),
         )
         .join(AssessmentAttempt, AssessmentAttempt.id == AttemptEvent.attempt_id)
-        .where(AssessmentAttempt.exam_id == exam_id)
-        .group_by(AttemptEvent.attempt_id, AttemptEvent.event_type)
     )
+    if exam_id is not None:
+        if isinstance(exam_id, bool) or not isinstance(exam_id, int) or exam_id <= 0:
+            raise ValueError("exam_id must be a positive integer when supplied")
+        query = query.where(AssessmentAttempt.exam_id == exam_id)
+    return query.group_by(AttemptEvent.attempt_id, AttemptEvent.event_type)
 
 
 def load_highest_event_count_report(
     db: Session,
     *,
-    exam_id: int,
+    exam_id: int | None = None,
 ) -> HighestEventCountReport:
-    """Return the AI-FR-04 highest-event-count report for one exam.
+    """Return the highest-event-count report for the supplied reporting scope.
 
-    Counts every persisted event per attempt, finds the positive maximum, and
-    returns every attempt tied at it in ascending attempt-ID order. When the exam
-    has no recorded events — because it has no attempts, or because none of its
-    attempts recorded one — the result is ``empty``: no maximum is fabricated and
-    no attempt is reported as tied at zero.
+    The PRD does not attach an exam qualifier to this category. When ``exam_id``
+    is omitted, count events across the authorized reporting scope; when supplied
+    by the caller, restrict the calculation to that exam. In either case, return
+    every attempt tied at the positive maximum. An empty scope or a scope with no
+    recorded events returns ``empty`` rather than fabricating a zero-event tie.
     """
 
     try:
