@@ -35,6 +35,8 @@ def dispatch_hr_report(
         raise ReportingDispatchError("Unsupported reporting category")
 
     if category is ReportingCategory.ATTEMPT_COUNTS_BY_STATUS:
+        if exam_id is not None:
+            raise ReportingDispatchError("This report does not accept an exam reference")
         report = load_attempt_status_counts(db)
         payload = {"state": report.state, "data": report.as_payload()}
         return DispatchedReport(category, payload)
@@ -46,6 +48,12 @@ def dispatch_hr_report(
         return DispatchedReport(category, report.as_payload())
 
     if category is ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT:
+        if exam_id is not None and (
+            isinstance(exam_id, bool)
+            or not isinstance(exam_id, int)
+            or exam_id <= 0
+        ):
+            raise ReportingDispatchError("Invalid exam reference")
         report = load_highest_event_count_report(db, exam_id=exam_id)
         return DispatchedReport(
             category,
@@ -54,6 +62,8 @@ def dispatch_hr_report(
         )
 
     if category is ReportingCategory.RECORDING_COMPLETENESS:
+        if exam_id is not None:
+            raise ReportingDispatchError("This report does not accept an exam reference")
         report = load_recording_completeness_report(db)
         return DispatchedReport(
             category,
