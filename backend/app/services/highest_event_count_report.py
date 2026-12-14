@@ -273,15 +273,15 @@ def build_highest_event_count_query(exam_id: int | None = None) -> Select:
 def load_highest_event_count_report(
     db: Session,
     *,
-    exam_id: int,
+    exam_id: int | None = None,
 ) -> HighestEventCountReport:
-    """Return the AI-FR-04 highest-event-count report for one exam.
+    """Return the highest-event-count report for the supplied reporting scope.
 
-    Counts every persisted event per attempt, finds the positive maximum, and
-    returns every attempt tied at it in ascending attempt-ID order. When the exam
-    has no recorded events — because it has no attempts, or because none of its
-    attempts recorded one — the result is ``empty``: no maximum is fabricated and
-    no attempt is reported as tied at zero.
+    The PRD does not attach an exam qualifier to this category. When ``exam_id``
+    is omitted, count events across the authorized reporting scope; when supplied
+    by the caller, restrict the calculation to that exam. In either case, return
+    every attempt tied at the positive maximum. An empty scope or a scope with no
+    recorded events returns ``empty`` rather than fabricating a zero-event tie.
     """
 
     try:
