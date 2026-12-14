@@ -242,7 +242,7 @@ def _coerce_event_type(value: object) -> AttemptEventType:
         raise UnknownReportedEventTypeError() from None
 
 
-def build_highest_event_count_query(exam_id: int) -> Select:
+def build_highest_event_count_query(exam_id: int | None = None) -> Select:
     """Build the read-only per-attempt event tally for one exam.
 
     Only ``attempt_id``, ``event_type``, and a row count are selected, so no
@@ -255,16 +255,19 @@ def build_highest_event_count_query(exam_id: int) -> Select:
     there is no other filter, and an attempt with no events produces no row.
     """
 
-    return (
+    query = (
         select(
             AttemptEvent.attempt_id,
             AttemptEvent.event_type,
             func.count(),
         )
         .join(AssessmentAttempt, AssessmentAttempt.id == AttemptEvent.attempt_id)
-        .where(AssessmentAttempt.exam_id == exam_id)
-        .group_by(AttemptEvent.attempt_id, AttemptEvent.event_type)
     )
+    if exam_id is not None:
+        if isinstance(exam_id, bool) or not isinstance(exam_id, int) or exam_id <= 0:
+            raise ValueError("exam_id must be a positive integer when supplied")
+        query = query.where(AssessmentAttempt.exam_id == exam_id)
+    return query.group_by(AttemptEvent.attempt_id, AttemptEvent.event_type)
 
 
 def load_highest_event_count_report(
