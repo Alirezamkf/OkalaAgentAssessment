@@ -87,7 +87,7 @@ DDL = [
     "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
     "hr_decided_by_id INTEGER, "
     "hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
+    "active_session_id_hash VARCHAR(64), previous_session_id_hash VARCHAR(64), session_generation INTEGER NOT NULL DEFAULT 0, "
     "FOREIGN KEY(exam_id) REFERENCES exams(id), "
     "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
     "UNIQUE(exam_invitation_id))",
