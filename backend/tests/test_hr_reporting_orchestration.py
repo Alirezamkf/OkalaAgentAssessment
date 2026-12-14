@@ -124,3 +124,79 @@ def test_supported_query_dispatches_once_and_agent_receives_only_category_and_re
     assert "متن محرمانه پرسش HR" not in repr(client.calls)
     assert result.explanation == client.explanation
     assert result.result["data"]["status_counts"][0]["count"] == 1
+
+
+def test_agent_failure_returns_controlled_error_without_replacing_backend_result(monkeypatch):
+    monkeypatch.setattr(
+        workflow,
+        "classify_hr_query",
+        lambda query: ClassificationResult(
+            ClassificationOutcome.SUPPORTED,
+            ReportingCategory.ATTEMPT_COUNTS_BY_STATUS,
+        ),
+    )
+    payload = {
+        "state": "available",
+        "data": {
+            "status_counts": [
+                {"status": status, "count": 0}
+                for status in (
+                    "Not Started", "In Progress", "Submitted",
+                    "Timed Out", "Interrupted", "Cancelled",
+                )
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        workflow,
+        "dispatch_hr_report",
+        lambda *args, **kwargs: workflow.DispatchedReport(
+            ReportingCategory.ATTEMPT_COUNTS_BY_STATUS, payload
+        ),
+    )
+
+    class BrokenClient:
+        async def explain_hr_report(self, _payload):
+            raise RuntimeError("provider details must not escape")
+
+    from app.services.hr_reporting_orchestration import HRReportingAgentError
+    try:
+        asyncio.run(
+            orchestrate_hr_reporting(
+                object(), "تعداد تلاش‌ها به تفکیک وضعیت", client=BrokenClient()
+            )
+        )
+    except HRReportingAgentError as exc:
+        assert str(exc) == "A Persian explanation is currently unavailable"
+    else:
+        raise AssertionError("Agent failure must be controlled")
+
+
+def test_calculation_failure_is_controlled_and_agent_is_not_called(monkeypatch):
+    monkeypatch.setattr(
+        workflow,
+        "classify_hr_query",
+        lambda query: ClassificationResult(
+            ClassificationOutcome.SUPPORTED,
+            ReportingCategory.ATTEMPT_COUNTS_BY_STATUS,
+        ),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "dispatch_hr_report",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("database detail")),
+    )
+    client = FakeClient()
+
+    from app.services.hr_reporting_orchestration import HRReportingCalculationError
+    try:
+        asyncio.run(
+            orchestrate_hr_reporting(
+                object(), "تعداد تلاش‌ها به تفکیک وضعیت", client=client
+            )
+        )
+    except HRReportingCalculationError as exc:
+        assert str(exc) == "The requested report could not be calculated"
+    else:
+        raise AssertionError("calculation failure must be controlled")
+    assert client.calls == []
