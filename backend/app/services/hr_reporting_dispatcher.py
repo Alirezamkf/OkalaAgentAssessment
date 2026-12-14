@@ -36,7 +36,7 @@ def dispatch_hr_report(
 
     if category is ReportingCategory.ATTEMPT_COUNTS_BY_STATUS:
         report = load_attempt_status_counts(db)
-        payload = {"state": report.state, "data": report.as_payload()}
+        payload = report.as_payload()
         return DispatchedReport(category, payload)
 
     if category is ReportingCategory.EXAM_SCORE_STATISTICS:
@@ -46,8 +46,6 @@ def dispatch_hr_report(
         return DispatchedReport(category, report.as_payload())
 
     if category is ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT:
-        if isinstance(exam_id, bool) or not isinstance(exam_id, int) or exam_id <= 0:
-            raise ReportingDispatchError("An exam reference is required")
         report = load_highest_event_count_report(db, exam_id=exam_id)
         return DispatchedReport(
             category,
