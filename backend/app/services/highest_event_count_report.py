@@ -243,16 +243,14 @@ def _coerce_event_type(value: object) -> AttemptEventType:
 
 
 def build_highest_event_count_query(exam_id: int | None = None) -> Select:
-    """Build the read-only per-attempt event tally for one exam.
+    """Build a read-only event tally for the supplied reporting scope.
 
     Only ``attempt_id``, ``event_type``, and a row count are selected, so no
-    attempt entity is loaded and no other column can reach the result through a
-    mapping mistake. ``event_type`` is selected deliberately: it is what makes
-    SQLAlchemy validate every stored value against the approved enum, so an
-    unapproved type fails loudly instead of being counted.
-
-    The join to ``assessment_attempts`` is what scopes the report to one exam;
-    there is no other filter, and an attempt with no events produces no row.
+    attempt entity or candidate details are loaded. Selecting ``event_type``
+    deliberately makes SQLAlchemy validate stored values against the approved
+    enum. When ``exam_id`` is supplied, the query restricts the tally to that
+    exam; when omitted, it covers the caller-authorized reporting scope.
+    Attempts with no events produce no rows.
     """
 
     query = (
