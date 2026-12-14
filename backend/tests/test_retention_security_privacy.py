@@ -828,6 +828,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #111: candidate assessment start accepts an invitation token
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
+        "/api/v1/candidates/assessment/prepare",
         "/api/v1/candidates/assessment/start",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
@@ -845,6 +846,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # or return media content, public URLs, or storage references, and it
         # does not start the assessment attempt.
         "/api/v1/candidates/recording-session",
+        # Candidate recording media transport (Issues #140/#142): chunk upload
+        # and finalization require the invitation token plus active browser
+        # session ownership. They accept media bytes but never return them,
+        # storage references, or assessment content.
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+        # Issue #144: explicit session takeover is a separate authenticated-by-
+        # invitation action; ordinary recording calls cannot silently take over.
+        "/api/v1/candidates/session-takeover",
         # Issue #145: candidate assessment re-entry. It accepts the invitation
         # token and the browser session id only, resolves the attempt on the
         # Backend, and returns the existing attempt's status, its
@@ -1007,6 +1017,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
+        # Issue #162: authenticated HR attempt decision. The service enforces
+        # decision authorization and eligible attempt states; the route accepts
+        # only the decision enum and returns decision metadata, not candidate
+        # answers, questions, recording content, or score details.
+        "/api/v1/hr/attempts/{attempt_id}/decision",
+        # Issue #55: natural-language HR reporting is registered but remains
+        # fail-closed until the role capability is explicitly approved.
+        # Requests are rejected before classification, database queries, or
+        # Agent Service calls; no reporting data is exposed by this route.
+        "/api/v1/hr/reports/natural-language",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
@@ -1022,13 +1042,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         assert not any(forbidden in path.lower() for path in paths)
     # The one permitted recording-named route is metadata-only (Issue #117).
     # Any additional recording route could expose media or storage details.
-    assert [path for path in paths if "recording" in path.lower()] == [
-        "/api/v1/candidates/recording-session"
-    ]
+    assert {path for path in paths if "recording" in path.lower()} == {
+        "/api/v1/candidates/recording-session",
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+    }
     # Only the two explicitly approved HR attempt routes are permitted.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        "/api/v1/hr/attempts/{attempt_id}/decision",
     }
 
 
