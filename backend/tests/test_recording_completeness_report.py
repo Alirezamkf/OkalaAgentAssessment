@@ -151,3 +151,48 @@ def test_report_is_read_only_and_executes_one_query():
     db = FakeDB([])
     load_recording_completeness_report(db)
     assert db.calls == 1
+
+
+def test_recording_completeness_reads_existing_rows_with_sqlite_integration():
+    """Exercise the real SQLAlchemy query against isolated, test-only SQLite tables."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE assessment_attempts (id INTEGER PRIMARY KEY, status VARCHAR(32) NOT NULL)"
+            )
+            connection.exec_driver_sql(
+                "CREATE TABLE recording_metadata ("
+                "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
+                "source VARCHAR(16) NOT NULL, status VARCHAR(16) NOT NULL)"
+            )
+            connection.execute(
+                text("INSERT INTO assessment_attempts (id, status) VALUES "
+                     "(1, 'Submitted'), (2, 'Timed Out'), (3, 'Interrupted'), "
+                     "(4, 'Cancelled'), (5, 'In Progress')")
+            )
+            connection.execute(
+                text("INSERT INTO recording_metadata (id, attempt_id, source, status) VALUES "
+                     "(1, 1, 'webcam', 'Completed'), (2, 1, 'screen', 'Completed'), "
+                     "(3, 2, 'webcam', 'Completed'), "
+                     "(4, 3, 'webcam', 'Failed'), (5, 3, 'screen', 'Completed'), "
+                     "(6, 5, 'webcam', 'Recording')")
+            )
+
+        with Session(engine) as session:
+            result = load_recording_completeness_report(session)
+
+        assert result.complete_count == 1
+        assert result.no_recording_count == 1
+        assert result.incomplete_count == 2
+        assert result.incomplete_attempt_ids == (2, 3)
+        assert result.as_payload()["data"]["recording_counts"] == [
+            {"status": "Complete", "count": 1},
+            {"status": "No Recording", "count": 1},
+            {"status": "Incomplete", "count": 2},
+        ]
+    finally:
+        engine.dispose()
