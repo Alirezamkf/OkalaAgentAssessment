@@ -90,3 +90,35 @@ def test_recording_completeness_dispatch_keeps_incomplete_ids_out_of_agent_paylo
 def test_unknown_category_is_rejected_before_any_calculator():
     with pytest.raises(dispatcher.ReportingDispatchError):
         dispatcher.dispatch_hr_report(object(), "not-an-approved-category")
+
+
+def test_dispatcher_rejects_exam_id_for_non_score_categories(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        dispatcher, "load_attempt_status_counts",
+        lambda db: called.append("status") or SimpleNamespace(
+            state="available", as_payload=lambda: {"status_counts": []}
+        ),
+    )
+    with pytest.raises(dispatcher.ReportingDispatchError):
+        dispatcher.dispatch_hr_report(
+            object(), ReportingCategory.ATTEMPT_COUNTS_BY_STATUS, exam_id=9
+        )
+    assert called == []
+
+
+def test_highest_event_count_can_still_be_scoped_when_caller_supplies_exam(monkeypatch):
+    calls = []
+    report = SimpleNamespace(
+        as_payload=lambda: {"state": "empty"},
+        tied_attempt_ids=(),
+    )
+    monkeypatch.setattr(
+        dispatcher,
+        "load_highest_event_count_report",
+        lambda db, *, exam_id=None: calls.append(exam_id) or report,
+    )
+    dispatcher.dispatch_hr_report(
+        object(), ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT, exam_id=44
+    )
+    assert calls == [44]
