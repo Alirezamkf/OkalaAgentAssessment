@@ -36,7 +36,7 @@ def dispatch_hr_report(
 
     if category is ReportingCategory.ATTEMPT_COUNTS_BY_STATUS:
         report = load_attempt_status_counts(db)
-        payload = {"state": report.state, "data": report.as_payload()}
+        payload = {"state": report.state, "data": report.as_payload()["status_counts"] if "status_counts" in report.as_payload() else report.as_payload()}
         return DispatchedReport(category, payload)
 
     if category is ReportingCategory.EXAM_SCORE_STATISTICS:
