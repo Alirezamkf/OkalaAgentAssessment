@@ -96,7 +96,7 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
-from app.schemas.invitation_validation import InvitationValidationRequest  # noqa: E402
+from app.schemas.invitation_validation import CandidateSessionRequest  # noqa: E402
 from app.services import (
     candidate_next_question_navigation as navigation_service,  # noqa: E402
 )
@@ -925,7 +925,11 @@ def test_a_supplied_position_cannot_reach_the_navigation_service(client, db, mon
 
     monkeypatch.setattr(candidates_module, "navigate_to_next_question", spy)
 
-    request = InvitationValidationRequest(token=world.token)
+    request = CandidateSessionRequest(
+        token=world.token,
+        session_id=TEST_SESSION_ID,
+        session_generation=1,
+    )
     # Smuggle a position onto the request object the schema would have rejected.
     object.__setattr__(request, "position", 3)
 
