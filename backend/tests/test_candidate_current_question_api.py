@@ -102,7 +102,7 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
-from app.schemas.invitation_validation import InvitationValidationRequest  # noqa: E402
+from app.schemas.invitation_validation import CandidateSessionRequest  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
 from app.services.attempt_question_ordering import ensure_question_order  # noqa: E402
 from app.services.invitation_token import (  # noqa: E402
@@ -1162,7 +1162,11 @@ def test_a_supplied_position_cannot_reach_the_retrieval_service(client, db, monk
 
     monkeypatch.setattr(candidates_module, "get_candidate_current_question", spy)
 
-    request = InvitationValidationRequest(token=seeded.token)
+    request = CandidateSessionRequest(
+        token=seeded.token,
+        session_id=TEST_SESSION_ID,
+        session_generation=1,
+    )
     # Smuggle the field the schema forbids, as a hostile caller would if the
     # contract ever loosened.
     object.__setattr__(request, "position", 4)
