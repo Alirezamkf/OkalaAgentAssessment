@@ -112,13 +112,13 @@ def _resolve_source(
             try:
                 available = storage.has_live_resource(reference)
             except RecordingResourceStorageError:
-                available = False
+                available = None
             availability = (
                 RecordingAvailability.AVAILABLE
-                if available
+                if available is True
                 else RecordingAvailability.UNAVAILABLE
             )
-            mode = RecordingAccessMode.LIVE if available else None
+            mode = RecordingAccessMode.LIVE if available is True else None
     elif status is RecordingStatus.COMPLETED:
         if not isinstance(reference, str) or not reference.strip():
             availability = RecordingAvailability.INCOMPLETE
@@ -127,13 +127,17 @@ def _resolve_source(
             try:
                 finalized = storage.has_finalized_resource(reference)
             except RecordingResourceStorageError:
-                finalized = False
+                finalized = None
             availability = (
                 RecordingAvailability.AVAILABLE
-                if finalized
-                else RecordingAvailability.INCOMPLETE
+                if finalized is True
+                else (
+                    RecordingAvailability.UNAVAILABLE
+                    if finalized is None
+                    else RecordingAvailability.INCOMPLETE
+                )
             )
-            mode = RecordingAccessMode.PLAYBACK if finalized else None
+            mode = RecordingAccessMode.PLAYBACK if finalized is True else None
     else:
         # Unknown persisted values must never become playable.
         availability = RecordingAvailability.UNAVAILABLE
