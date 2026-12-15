@@ -10,7 +10,6 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.domain.hr_roles import HRRole  # noqa: E402
-from app.models.recording_metadata import RecordingStatus  # noqa: E402
 from app.services.user_session import AuthenticatedHR  # noqa: E402
 from app.services.hr_recording_access import (  # noqa: E402
     RecordingAccessAttemptNotFoundError,
