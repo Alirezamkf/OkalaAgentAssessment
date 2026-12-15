@@ -1,6 +1,6 @@
 """Authenticated HR recording availability endpoint (Issue #177)."""
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -35,13 +35,13 @@ def get_hr_attempt_recording_access(
     actor: AuthenticatedHR = Depends(get_authenticated_hr),
     db: Session = Depends(get_db),
     storage: RecordingResourceStorage = Depends(get_recording_resource_storage),
+    response: Response = None,
 ) -> HRAttemptRecordingAccessResponse:
     """Return safe source-level availability without granting media delivery."""
 
     try:
         item = get_attempt_recording_access(
             db,
-            exam_id=exam_id,
             attempt_id=attempt_id,
             exam_id=exam_id,
             actor=actor,
@@ -63,6 +63,9 @@ def get_hr_attempt_recording_access(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Recording availability could not be retrieved",
         ) from None
+
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
 
     return HRAttemptRecordingAccessResponse(
         exam_id=exam_id,
