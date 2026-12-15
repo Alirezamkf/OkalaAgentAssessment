@@ -1058,8 +1058,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/redoc",
     }
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
-    # management routes above. Retention, purge, and export surfaces remain banned.
-    for forbidden in ("retention", "purge", "export"):
+    # management routes above. Retention and purge surfaces remain banned;
+    # Issue #185 adds one explicit HR-only workbook export route below.
+    for forbidden in ("retention", "purge"):
         assert not any(forbidden in path.lower() for path in paths)
     # Recording routes are limited to the candidate metadata/chunk/finalize
     # lifecycle and the authenticated HR metadata-only availability endpoint.
@@ -1079,6 +1080,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
+        "/api/v1/hr/exams/{exam_id}/attempts/export",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }
