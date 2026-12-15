@@ -7,10 +7,20 @@ test doubles. The Agent is a real ``AgentServiceClient`` over
 rather than from hand-written stubs. No test contacts a real Agent Service or an
 LLM.
 
-The SQLite schema mirrors the tables these tests touch. ``attempt_events`` and
-``assessment_attempts`` use PostgreSQL-only types (``JSONB``, native enums), so
-they are created with SQLite-compatible DDL, the same approach the Issue #35 and
-#36 suites use.
+The SQLite schema is created from the real ORM metadata, not from hand-written
+DDL. A hand-written copy drifts the moment a model gains a column: this suite
+carried one that ended at ``active_session_id_hash``, and Issue #144's follow-up
+added ``previous_session_id_hash`` and ``session_generation``. The ORM selects
+every mapped column, so the endpoint's own read failed with ``no such column``.
+Building from ``Base.metadata`` means a new column arrives here without anyone
+remembering to edit a DDL string.
+
+Two dialect accommodations are made for the duration of ``create_all`` and
+restored afterwards, following
+``test_assessment_startup_orchestration_service._create_schema``: the JSONB
+server default on ``attempt_events.event_metadata`` and the partial unique index
+on ``exam_question_options`` are not expressible on SQLite. The model metadata
+is left exactly as declared.
 """
 
 import asyncio
@@ -24,8 +34,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.sql.sqltypes import BigInteger
 
 # Backend settings require DATABASE_URL at import time. These tests never use the
 # configured database, so provide an inert placeholder when the environment has
@@ -38,6 +52,7 @@ from app.api.dependencies.agent_client import (  # noqa: E402
 )
 from app.api.v1.hr_attempt_event_summary import router  # noqa: E402
 from app.core.password import hash_password  # noqa: E402
+from app.database.base import Base  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.integrations.agents.agent_client import AgentServiceClient  # noqa: E402
@@ -45,6 +60,7 @@ from app.integrations.agents.contracts import (  # noqa: E402
     EMPTY_EVENT_SUMMARY,
     AttemptEventType as WireAttemptEventType,
 )
+from app.models import AttemptEvent, ExamQuestionOption  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
 
@@ -69,38 +85,43 @@ APPROVED_EVENT_VALUES = [
     "TabVisible",
 ]
 
-DDL = [
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), is_system_account BOOLEAN NOT NULL DEFAULT 0, role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE user_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
-    "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
-    "expires_at DATETIME NOT NULL, revoked_at DATETIME)",
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, candidate_id INTEGER NOT NULL, "
-    "exam_invitation_id INTEGER NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'Submitted', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
-    "completed_at DATETIME, deadline_at DATETIME, current_question_position INTEGER, "
-    "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
-    "hr_decision VARCHAR(32) NOT NULL DEFAULT 'Unset', hr_decided_by_id INTEGER, "
-    "hr_decision_updated_at DATETIME, active_session_id_hash VARCHAR(64))",
-    "CREATE TABLE attempt_events ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "event_type VARCHAR(64) NOT NULL, occurred_at DATETIME NOT NULL, "
-    "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
-]
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
 
 
-@pytest.fixture
-def db():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
+
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine, *, relax_duration_check=False):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared.
+
+    ``relax_duration_check`` drops ``ck_attempt_events_duration_seconds_non_negative``
+    for one test. The real schema forbids a negative duration, which is the
+    point of the constraint, so a test that needs a corrupt stored row cannot
+    insert one while it is in place. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes for the attempt
+    position check: every other constraint on the table still applies, and the
+    constraint itself is proven by ``test_attempt_event_duration``.
+    """
 
     @event.listens_for(engine, "connect")
     def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
@@ -108,9 +129,54 @@ def db():
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-    with engine.begin() as connection:
-        for statement in DDL:
-            connection.exec_driver_sql(statement)
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    partial_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    duration_check = next(
+        (
+            constraint
+            for constraint in AttemptEvent.__table__.constraints
+            if constraint.name == "ck_attempt_events_duration_seconds_non_negative"
+        ),
+        None,
+    )
+    metadata_column.server_default = None
+    if partial_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(partial_index)
+    if relax_duration_check and duration_check is not None:
+        AttemptEvent.__table__.constraints.discard(duration_check)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        if partial_index is not None:
+            ExamQuestionOption.__table__.indexes.add(partial_index)
+        if relax_duration_check and duration_check is not None:
+            AttemptEvent.__table__.constraints.add(duration_check)
+
+
+@pytest.fixture
+def db(request):
+    """Yield a session over the real ORM schema.
+
+    ``db`` can be parametrized indirectly to relax one check constraint for a
+    test that needs a deliberately corrupt row; see ``_create_schema``.
+    """
+
+    relax_duration_check = bool(getattr(request, "param", False))
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    _create_schema(engine, relax_duration_check=relax_duration_check)
     session = Session(engine)
     try:
         yield session
@@ -157,6 +223,52 @@ def technical_token(db: Session) -> str:
 
 
 def make_attempt(db: Session, attempt_id: int = 1) -> int:
+    """Seed the full chain an attempt row requires.
+
+    The real schema enforces more than the hand-written DDL this file used to
+    carry: ``exams`` needs a creator, and ``assessment_attempts`` carries the
+    composite ``(exam_invitation_id, candidate_id, exam_id)`` foreign key into
+    ``exam_invitations``. The parent rows are inserted once and reused, so the
+    attempt count stays one per call and the "nothing was persisted" assertions
+    below still measure what they claim.
+    """
+
+    creator_id = db.execute(
+        text("SELECT id FROM users ORDER BY id LIMIT 1")
+    ).scalar()
+    if creator_id is None:
+        creator_id = db.execute(
+            text(
+                "INSERT INTO users (username, password_hash, first_name, "
+                "last_name, position, role) "
+                "VALUES ('seed.owner', 'hash', 'Seed', 'Owner', "
+                "'Recruiter', 'HR') RETURNING id"
+            )
+        ).scalar()
+
+    db.execute(
+        text(
+            "INSERT OR IGNORE INTO exams (id, name, status, duration_minutes, "
+            "available_from, available_until, created_by_hr_user_id) "
+            "VALUES (1, 'Event Summary Exam', 'Published', 25, "
+            "'2026-11-30 09:00:00', '2026-12-01 09:00:00', :creator_id)"
+        ),
+        {"creator_id": creator_id},
+    )
+    db.execute(
+        text(
+            "INSERT OR IGNORE INTO candidates (id, first_name, last_name, email, phone) "
+            "VALUES (1, 'Sara', 'Ahmadi', 'sara@example.test', '+10000000001')"
+        )
+    )
+    db.execute(
+        text(
+            "INSERT OR IGNORE INTO exam_invitations "
+            "(id, candidate_id, exam_id, token_hash, status, created_at, expires_at) "
+            "VALUES (1, 1, 1, 'token-hash-1', 'Accepted', "
+            "'2026-11-30 09:00:00', '2026-12-01 09:00:00')"
+        )
+    )
     db.execute(
         text(
             "INSERT INTO assessment_attempts "
@@ -335,13 +447,22 @@ def test_technical_support_token_is_rejected(db, client_factory):
 
 
 def test_candidate_session_is_rejected_before_agent_service_call(db, client_factory):
+    """A staff session with no HR role is refused before the Agent is contacted.
+
+    ``candidate`` is not a ``users.role`` value -- candidates are rows in
+    ``candidates``, and the real ``ck_users_role_allowed`` constraint refuses
+    that string at insert. The role-less staff account is the real persisted
+    state that reaches the same refusal: ``users.role`` is nullable, and the
+    dependency treats a missing role as unauthenticated rather than as an
+    implicit HR identity.
+    """
+
     candidate = User(
         username="candidate.user",
         password_hash=hash_password(PASSWORD),
         first_name="Candidate",
         last_name="User",
         position="Candidate",
-        role="candidate",
     )
     db.add(candidate)
     db.flush()
@@ -592,7 +713,17 @@ def test_corrupt_stored_event_type_is_a_safe_500(db, client_factory):
     assert response.json() == {"detail": "Event data could not be read"}
 
 
+@pytest.mark.parametrize("db", [True], indirect=True, ids=["relaxed-duration-check"])
 def test_negative_duration_is_a_safe_500(db, client_factory):
+    """A stored negative duration is a server-side data defect, not a 200.
+
+    The real schema forbids this row with
+    ``ck_attempt_events_duration_seconds_non_negative``, so the constraint is
+    relaxed for this one test to reach the read path that must refuse it. The
+    endpoint's behaviour is what is under test here; the constraint itself is
+    proven by ``test_attempt_event_duration``.
+    """
+
     token = hr_token(db)
     attempt_id = make_attempt(db, 1)
     add_event(db, attempt_id, "RecordingGap", BASE, -5)

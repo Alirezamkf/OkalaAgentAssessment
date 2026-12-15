@@ -231,13 +231,23 @@ def test_non_string_token_error_does_not_contain_the_value() -> None:
 
 
 def test_token_is_absent_from_the_model_repr() -> None:
-    """NFR-08: a logged model must not carry the bearer credential."""
+    """NFR-08: a logged model must not carry the bearer credential.
+
+    The repr now renders the two session-ownership fields, because they are part
+    of the request contract. The credential is still the one field dropped, so
+    the exact repr is asserted rather than a substring check: it proves the token
+    is absent *and* that nothing else went missing with it.
+    """
 
     request = build()
 
     assert TOKEN not in repr(request)
     assert TOKEN not in str(request)
-    assert repr(request) == "CandidateAssessmentStartRequest()"
+    assert repr(request) == (
+        "CandidateAssessmentStartRequest("
+        "session_id=UUID('00000000-0000-0000-0000-000000000001'), "
+        "session_generation=1)"
+    )
 
 
 def test_token_is_absent_from_validation_errors() -> None:
@@ -256,6 +266,13 @@ def test_token_is_absent_from_the_http_422_body() -> None:
     This is the reason the token uses ``SkipValidation`` with a separate guard
     instead of a model-level validator: a model validator's echoed input is the
     whole request body.
+
+    The body here carries the session fields as well as the smuggled
+    ``candidate_id``. That matters: a body missing a *required* field makes
+    Pydantic report ``input`` as the whole submitted object, which would echo the
+    token for a reason that has nothing to do with the token field. Supplying the
+    session fields reaches the extra-field path this test is about, where the
+    only echoed input is the smuggled value itself.
     """
 
     app = FastAPI()
@@ -266,9 +283,22 @@ def test_token_is_absent_from_the_http_422_body() -> None:
 
     client = TestClient(app)
 
-    response = client.post("/start", json={"token": TOKEN, "candidate_id": 42})
+    response = client.post(
+        "/start",
+        json={
+            "token": TOKEN,
+            "session_id": "00000000-0000-0000-0000-000000000001",
+            "session_generation": 1,
+            "candidate_id": 42,
+        },
+    )
 
     assert response.status_code == 422
+    # The refusal is the smuggled field, not a missing one: this is the path
+    # under test, and the one whose error body must stay token-free.
+    assert [error["loc"] for error in response.json()["detail"]] == [
+        ["body", "candidate_id"]
+    ]
     assert TOKEN not in response.text
 
 
@@ -288,7 +318,14 @@ def test_token_is_absent_from_the_http_400_body() -> None:
     client = TestClient(app)
     malformed = "not a valid token value"
 
-    response = client.post("/start", json={"token": malformed})
+    response = client.post(
+        "/start",
+        json={
+            "token": malformed,
+            "session_id": "00000000-0000-0000-0000-000000000001",
+            "session_generation": 1,
+        },
+    )
 
     assert response.status_code == 400
     assert response.json() == {"detail": "Invalid start request"}

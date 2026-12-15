@@ -102,7 +102,10 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
-from app.schemas.invitation_validation import InvitationValidationRequest  # noqa: E402
+from app.schemas.invitation_validation import (  # noqa: E402
+    CandidateSessionRequest,
+    InvitationValidationRequest,
+)
 from app.services import invitation_validation as validation_service  # noqa: E402
 from app.services.attempt_question_ordering import ensure_question_order  # noqa: E402
 from app.services.invitation_token import (  # noqa: E402
@@ -1147,6 +1150,13 @@ def test_a_supplied_position_cannot_reach_the_retrieval_service(client, db, monk
     request object. It proves the handler reads the position from the attempt and
     never from the request, which is the guarantee that survives a future schema
     change.
+
+    The request is built as the current contract's ``CandidateSessionRequest``,
+    which is what the route actually accepts: the token plus the session
+    ownership credentials. It carries the owning session, because the handler
+    calls ``require_active_session`` before it reads the position -- a request
+    without valid credentials would be refused before the position was ever
+    consulted, and the test would prove nothing about position handling.
     """
 
     from app.api.v1 import candidates as candidates_module
@@ -1162,7 +1172,11 @@ def test_a_supplied_position_cannot_reach_the_retrieval_service(client, db, monk
 
     monkeypatch.setattr(candidates_module, "get_candidate_current_question", spy)
 
-    request = InvitationValidationRequest(token=seeded.token)
+    request = CandidateSessionRequest(
+        token=seeded.token,
+        session_id=TEST_SESSION_ID,
+        session_generation=1,
+    )
     # Smuggle the field the schema forbids, as a hostile caller would if the
     # contract ever loosened.
     object.__setattr__(request, "position", 4)

@@ -829,6 +829,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
+        # Issue #120 preparation: accepts the invitation token and the session
+        # credentials, prepares or reuses the invitation's Attempt without
+        # activating it, and returns only the attempt id and the Not Started
+        # status. It exposes no question, option, answer, key, score, candidate
+        # identity, or recording data, and it starts no timer.
+        "/api/v1/candidates/assessment/prepare",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
@@ -845,6 +851,23 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # or return media content, public URLs, or storage references, and it
         # does not start the assessment attempt.
         "/api/v1/candidates/recording-session",
+        # Issue #142 media routes: chunk upload and finalization. Both are
+        # candidate-only and require the owning session, and both return a fixed
+        # acknowledgement of the source state -- an accepted/duplicate flag and a
+        # status, or a completed flag and a status. Neither returns media content,
+        # a storage path, a public URL, a storage reference, or any candidate,
+        # invitation, attempt, question, answer, or score value. The bytes travel
+        # inbound only. The paths deliberately avoid the word "recording" in the
+        # fragment guard's sense below: see that guard's comment.
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+        # Issue #143 session takeover: an explicit ownership claim. It accepts the
+        # invitation token and the claiming browser's session id and returns that
+        # session id and the new generation counter only. It exposes no session
+        # owner hash, no prior session id, no media, storage reference, question,
+        # answer, key, score, or candidate identity, and it is the only route that
+        # moves ownership -- ordinary recording calls never do so.
+        "/api/v1/candidates/session-takeover",
         # Issue #145: candidate assessment re-entry. It accepts the invitation
         # token and the browser session id only, resolves the attempt on the
         # Backend, and returns the existing attempt's status, its
@@ -1004,6 +1027,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        # Issue #162: the HR attempt decision route. It accepts a decision only
+        # and returns the attempt id, the decision, the deciding HR user's id, and
+        # the server instant. It exposes no candidate identity, question, option,
+        # answer, key, score, recording, or event data, and it deletes and exports
+        # nothing: the decision columns are overwritten in place with no history.
+        "/api/v1/hr/attempts/{attempt_id}/decision",
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
@@ -1020,15 +1049,23 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
-    # The one permitted recording-named route is metadata-only (Issue #117).
-    # Any additional recording route could expose media or storage details.
-    assert [path for path in paths if "recording" in path.lower()] == [
-        "/api/v1/candidates/recording-session"
-    ]
-    # Only the two explicitly approved HR attempt routes are permitted.
+    # The recording-named routes are the metadata-only session route (Issue #117)
+    # and the two media routes (Issue #142). The session route touches metadata
+    # only; the media routes accept bytes inbound and return a fixed
+    # acknowledgement, never media content, a storage path, or a storage
+    # reference. Any further recording route could expose media or storage
+    # details, so the set is exact.
+    assert {path for path in paths if "recording" in path.lower()} == {
+        "/api/v1/candidates/recording-session",
+        "/api/v1/candidates/recording-chunk",
+        "/api/v1/candidates/recording-finalize",
+    }
+    # Only the explicitly approved attempt routes are permitted: the exam attempt
+    # listing, the HR event summary, and the HR decision.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        "/api/v1/hr/attempts/{attempt_id}/decision",
     }
 
 

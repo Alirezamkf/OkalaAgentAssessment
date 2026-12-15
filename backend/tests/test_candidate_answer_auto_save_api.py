@@ -94,6 +94,7 @@ from app.services import candidate_answer_auto_save as auto_save_service  # noqa
 from app.services import invitation_validation as validation_service  # noqa: E402
 from app.services import recording_interruption as interruption_service  # noqa: E402
 from app.services.attempt_question_ordering import ensure_question_order  # noqa: E402
+from app.services.candidate_reentry import hash_session_id  # noqa: E402
 from app.services.invitation_token import (  # noqa: E402
     generate_invitation_token,
     hash_invitation_token,
@@ -103,6 +104,14 @@ ENDPOINT = "/api/v1/candidates/answer"
 NOW = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 BASE = NOW - timedelta(minutes=10)
 DAY = timedelta(days=1)
+
+# The browser session that owns the seeded attempt. The answer route calls
+# ``require_active_session`` before it writes, so a save is only accepted from
+# the session that holds ownership at the current generation. The seeded attempt
+# records ``hash_session_id(TEST_SESSION_ID)`` as its owner, and every request
+# below presents that same id, which is what a real browser does.
+TEST_SESSION_ID = "00000000-0000-0000-0000-000000000001"
+TEST_SESSION_GENERATION = 1
 
 # The generic refusals the route returns. Pinned as literals so a change to the
 # wording is a deliberate edit to this suite rather than a silent drift.
@@ -285,6 +294,11 @@ class World:
         self.options = options
         self.token = token
         self.by_position = by_position
+        # The session credentials the owning browser presents alongside the
+        # token. ``session_id`` is the value the attempt's owner hash was built
+        # from; ``session_generation`` is the generation that hash is valid for.
+        self.session_id = TEST_SESSION_ID
+        self.session_generation = TEST_SESSION_GENERATION
 
     def question_id_at(self, position):
         """The question id the persisted order puts at ``position``."""
@@ -406,6 +420,11 @@ def seed_world(
         started_at=started_at,
         deadline_at=deadline_at,
         current_question_position=position,
+        # The attempt is owned by the browser session the tests present. Without
+        # an owner hash ``require_active_session`` refuses every save, which is
+        # the takeover protection working rather than a test failure.
+        active_session_id_hash=hash_session_id(TEST_SESSION_ID),
+        session_generation=TEST_SESSION_GENERATION,
     )
     db.add(attempt)
     db.flush()
@@ -526,9 +545,24 @@ def close_outage(db, attempt, source, *, ended_at):
 
 
 def post_save(client, token, answer):
-    """POST one save with the token and the nested #127 submission."""
+    """POST one save with the token, the session credentials, and the #127 answer.
 
-    return client.post(ENDPOINT, json={"token": token, "answer": answer})
+    The session fields are part of the current contract, not optional extras:
+    the route calls ``require_active_session`` before writing, so a request
+    without them is refused by the model and one with a foreign session is
+    refused as a takeover. ``seed_world`` records this same session as the
+    attempt's owner.
+    """
+
+    return client.post(
+        ENDPOINT,
+        json={
+            "token": token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": TEST_SESSION_GENERATION,
+            "answer": answer,
+        },
+    )
 
 
 def selection(option):
@@ -1136,6 +1170,8 @@ def test_a_smuggled_attempt_id_is_rejected_before_the_handler(client, db):
         ENDPOINT,
         json={
             "token": world.token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": TEST_SESSION_GENERATION,
             "answer": {
                 "selected_option_id": world.option_at(1, 0).id,
                 "attempt_id": world.attempt.id,
@@ -1163,7 +1199,15 @@ def test_a_smuggled_field_inside_the_answer_is_rejected(client, db, smuggled):
     world = seed_world(db)
     payload = {"selected_option_id": world.option_at(1, 0).id, **smuggled}
 
-    response = client.post(ENDPOINT, json={"token": world.token, "answer": payload})
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": world.token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": TEST_SESSION_GENERATION,
+            "answer": payload,
+        },
+    )
 
     assert response.status_code == 422
     assert stored_answers(db) == []
@@ -1183,7 +1227,13 @@ def test_a_smuggled_field_beside_the_token_is_rejected(client, db, extra):
 
     response = client.post(
         ENDPOINT,
-        json={"token": world.token, "answer": selection(world.option_at(1, 0)), **extra},
+        json={
+            "token": world.token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": TEST_SESSION_GENERATION,
+            "answer": selection(world.option_at(1, 0)),
+            **extra,
+        },
     )
 
     assert response.status_code == 422
@@ -1210,7 +1260,15 @@ def test_a_malformed_answer_body_is_rejected(client, db, answer):
 
     world = seed_world(db)
 
-    response = client.post(ENDPOINT, json={"token": world.token, "answer": answer})
+    response = client.post(
+        ENDPOINT,
+        json={
+            "token": world.token,
+            "session_id": TEST_SESSION_ID,
+            "session_generation": TEST_SESSION_GENERATION,
+            "answer": answer,
+        },
+    )
 
     assert response.status_code == 422
     assert stored_answers(db) == []
