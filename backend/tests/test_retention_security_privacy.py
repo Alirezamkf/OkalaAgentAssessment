@@ -1045,6 +1045,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # answer, key, score, recording, or event data, and it deletes and exports
         # nothing: the decision columns are overwritten in place with no history.
         "/api/v1/hr/attempts/{attempt_id}/decision",
+        # Issue #185: authenticated, exam-scoped workbook export. It reuses
+        # the HR listing filters and exports only FR-28-approved fields.
+        "/api/v1/hr/exams/{exam_id}/attempts/export",
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
@@ -1058,8 +1061,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/redoc",
     }
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
-    # management routes above. Retention, purge, and export surfaces remain banned.
-    for forbidden in ("retention", "purge", "export"):
+    # management routes above. Retention and purge surfaces remain banned;
+    # Issue #185 adds one explicit HR-only workbook export route below.
+    for forbidden in ("retention", "purge"):
         assert not any(forbidden in path.lower() for path in paths)
     # Recording routes are limited to the candidate metadata/chunk/finalize
     # lifecycle and the authenticated HR metadata-only availability endpoint.
@@ -1071,14 +1075,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
     }
     # Only the explicitly approved attempt routes are permitted: the exam attempt
-    # listing, exam-scoped HR attempt details, the HR event summary, and the HR
-    # decision. The details endpoint is authenticated and returns only the
+    # listing, HR attempt details and recording metadata, the FR-28 workbook
+    # export, the HR event summary, and the HR decision. The details endpoint is authenticated and returns only the
     # explicit HR response contract; it does not expose question/option content,
     # answers, answer keys, raw credentials, or storage references.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
+        "/api/v1/hr/exams/{exam_id}/attempts/export",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }
