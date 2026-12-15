@@ -379,8 +379,9 @@ def test_heartbeat_records_server_timed_internet_disconnect_and_restore(client, 
         AttemptEventType.NETWORK_DISCONNECTED,
         AttemptEventType.NETWORK_RESTORED,
     ]
-    assert events[0].occurred_at == NOW + timedelta(seconds=45)
-    assert events[1].occurred_at == NOW + timedelta(seconds=50)
+    # SQLite drops timezone metadata when reading DateTime values.
+    assert events[0].occurred_at.replace(tzinfo=timezone.utc) == NOW + timedelta(seconds=45)
+    assert events[1].occurred_at.replace(tzinfo=timezone.utc) == NOW + timedelta(seconds=50)
     assert events[0].event_metadata == events[1].event_metadata == {"source": "internet"}
     db.refresh(world["attempt"])
     assert world["attempt"].deadline_at == deadline
