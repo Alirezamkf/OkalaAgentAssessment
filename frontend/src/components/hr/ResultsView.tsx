@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { ExamAttempt } from '../../types';
+import { AssistantChatError, sendAssistantChatMessage } from '../../services/assistant';
 import { toFa } from '../../utils/persian';
 import { AttemptReportModal } from './AttemptReportModal';
 
@@ -27,6 +28,9 @@ export const ResultsView: React.FC = () => {
 
   // Data-Bound LLM Assistant state
   const [chatInput, setChatInput] = useState('');
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const sendingChatRef = useRef(false);
+  const nextChatMessageId = useRef(1);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'init-1',
@@ -97,62 +101,62 @@ export const ResultsView: React.FC = () => {
     };
   }, [attempts]);
 
-  const computeDataBoundResponse = (query: string): { text: string; refused?: boolean } => {
-    const q = query.trim();
-    const guardrailKeywords = ['استخدام', 'بگیریم', 'توصیه', 'شایسته', 'پیشنهاد', 'بهتر است', 'قضاوت', 'رد کنیم'];
-    if (guardrailKeywords.some((kw) => q.includes(kw))) {
-      return {
-        refused: true,
-        text: 'محدودیت ایمنی دستیار: این دستیار صرفاً مجاز به گزارش داده‌های آماری ثبت‌شده است و امکان صدور توصیه استخدامی، رتبه‌بندی شخصیتی یا پیشنهاد پذیرش/رد داوطلبان را ندارد. تصمیم نهایی بر عهده کارشناس منابع انسانی است.',
-      };
+  const chatErrorMessage = (error: unknown): string => {
+    if (!(error instanceof AssistantChatError)) {
+      return '\u0627\u0631\u062a\u0628\u0627\u0637 \u0628\u0627 \u062f\u0633\u062a\u06cc\u0627\u0631 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062f. \u0644\u0637\u0641\u0627\u064b \u062f\u0648\u0628\u0627\u0631\u0647 \u062a\u0644\u0627\u0634 \u06a9\u0646\u06cc\u062f.';
     }
-
-    if (q.includes('کمترین') || q.includes('بیشترین') || q.includes('بالاترین')) {
-      const highText = metrics.highest
-        ? `بیشترین نمره ثبت‌شده متعلق به ${metrics.highest.candidateName} با امتیاز ${toFa(metrics.highest.score ?? 0)}`
-        : 'داده‌ای ثبت نشده است';
-      const lowText = metrics.lowest
-        ? `و کمترین نمره متعلق به ${metrics.lowest.candidateName} با امتیاز ${toFa(metrics.lowest.score ?? 0)} است.`
-        : '';
-      return {
-        text: `بر اساس ${toFa(metrics.scoredCount)} آزمون نمره‌گذاری‌شده: ${highText} ${lowText} میانگین کل نمرات برابر با ${toFa(metrics.avg)} از ۱۰۰ است.`,
-      };
+    switch (error.kind) {
+      case 'authentication':
+        return '\u0646\u0634\u0633\u062a \u0634\u0645\u0627 \u0645\u0639\u062a\u0628\u0631 \u0646\u06cc\u0633\u062a. \u0644\u0637\u0641\u0627\u064b \u062f\u0648\u0628\u0627\u0631\u0647 \u0648\u0627\u0631\u062f \u0633\u0627\u0645\u0627\u0646\u0647 \u0634\u0648\u06cc\u062f.';
+      case 'invalid-request':
+        return '\u067e\u06cc\u0627\u0645 \u0627\u0631\u0633\u0627\u0644\u06cc \u0645\u0639\u062a\u0628\u0631 \u0646\u06cc\u0633\u062a. \u0644\u0637\u0641\u0627\u064b \u0645\u062a\u0646 \u067e\u0631\u0633\u0634 \u0631\u0627 \u0628\u0631\u0631\u0633\u06cc \u06a9\u0646\u06cc\u062f.';
+      case 'timeout':
+        return '\u067e\u0627\u0633\u062e\u200c\u06af\u0648\u06cc\u06cc \u0628\u06cc\u0634 \u0627\u0632 \u062d\u062f \u0637\u0648\u0644 \u06a9\u0634\u06cc\u062f. \u0644\u0637\u0641\u0627\u064b \u062f\u0648\u0628\u0627\u0631\u0647 \u062a\u0644\u0627\u0634 \u06a9\u0646\u06cc\u062f.';
+      case 'network':
+        return '\u0627\u0631\u062a\u0628\u0627\u0637 \u0628\u0627 \u0633\u0631\u0648\u0631 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062f. \u0648\u0636\u0639\u06cc\u062a \u0634\u0628\u06a9\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06cc \u06a9\u0646\u06cc\u062f.';
+      case 'service':
+        return '\u062f\u0633\u062a\u06cc\u0627\u0631 \u0647\u0648\u0634\u0645\u0646\u062f \u0641\u0639\u0644\u0627\u064b \u0642\u0627\u062f\u0631 \u0628\u0647 \u067e\u0627\u0633\u062e\u200c\u06af\u0648\u06cc\u06cc \u0646\u06cc\u0633\u062a. \u0644\u0637\u0641\u0627\u064b \u0628\u0639\u062f\u0627\u064b \u062f\u0648\u0628\u0627\u0631\u0647 \u062a\u0644\u0627\u0634 \u06a9\u0646\u06cc\u062f.';
     }
-
-    if (q.includes('تخلف') || q.includes('تب') || q.includes('کپی') || q.includes('هشدار')) {
-      return {
-        text: `در مجموع ${toFa(metrics.total)} نشست بررسی‌شده، ${toFa(metrics.totalTabExits)} مورد خروج از تب (Tab Switch) و ${toFa(metrics.totalCopies)} مورد تلاش برای کپی متن سؤال در لاگ سرور ثبت گردیده است. تعداد ${toFa(metrics.critical)} نشست دارای رخداد با حساسیت بالا بوده‌اند.`,
-      };
-    }
-
-    if (q.includes('درصد') || q.includes('۷۰') || q.includes('قبول') || q.includes('موفق')) {
-      return {
-        text: `از میان ${toFa(metrics.scoredCount)} داوطلب دارای نمره نهایی، ${toFa(metrics.passed)} نفر (${toFa(metrics.passRate)}٪) موفق به کسب نمره ۷۰ یا بالاتر شده‌اند.`,
-      };
-    }
-
-    return {
-      text: `خلاصه آماری لحظه‌ای سامانه: کل نشست‌های ثبت‌شده ${toFa(metrics.total)} مورد، میانگین نمرات ${toFa(metrics.avg)} از ۱۰۰، نرخ قبولی (۷۰ به بالا) ${toFa(metrics.passRate)}٪ و تعداد نشست‌های نیازمند بازبینی نظارتی ${toFa(metrics.critical)} مورد است.`,
-    };
   };
 
-  const handleSendQuery = (customText?: string) => {
+  const handleSendQuery = async (customText?: string) => {
     const q = (customText ?? chatInput).trim();
-    if (!q) return;
+    if (!q || sendingChatRef.current) return;
 
-    const userMsg: ChatMessage = { id: `u-${messages.length}`, sender: 'user', text: q };
-    const reply = computeDataBoundResponse(q);
-    const botMsg: ChatMessage = {
-      id: `a-${messages.length + 1}`,
-      sender: 'assistant',
-      text: reply.text,
-      isGuardrailRefusal: reply.refused,
+    sendingChatRef.current = true;
+    setIsSendingChat(true);
+    const userMsg: ChatMessage = {
+      id: 'u-' + nextChatMessageId.current++,
+      sender: 'user',
+      text: q,
     };
-
-    setMessages((prev) => [...prev, userMsg, botMsg]);
     if (!customText) setChatInput('');
-  };
+    setMessages((prev) => [...prev, userMsg]);
 
+    try {
+      const answer = await sendAssistantChatMessage(q);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'a-' + nextChatMessageId.current++,
+          sender: 'assistant',
+          text: answer,
+        },
+      ]);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'a-' + nextChatMessageId.current++,
+          sender: 'assistant',
+          text: chatErrorMessage(error),
+        },
+      ]);
+    } finally {
+      sendingChatRef.current = false;
+      setIsSendingChat(false);
+    }
+  };
   return (
     <div className="hr-results">
       {/* Header */}
@@ -337,7 +341,7 @@ export const ResultsView: React.FC = () => {
         </div>
 
         {/* Chat Log */}
-        <div className="hr-results__chat-log">
+        <div className="hr-results__chat-log" aria-busy={isSendingChat}>
           {messages.map((msg) => (
             <div
               key={msg.id}
@@ -356,6 +360,13 @@ export const ResultsView: React.FC = () => {
               </div>
             </div>
           ))}
+          {isSendingChat && (
+            <div className="hr-results__chat-message hr-results__chat-message--assistant" aria-live="polite">
+              <div className="hr-results__chat-bubble hr-results__chat-bubble--assistant">
+                در حال دریافت پاسخ...
+              </div>
+            </div>
+          )}
         </div>
 
         {/* FAQ Chips & Input */}
@@ -365,7 +376,8 @@ export const ResultsView: React.FC = () => {
               <button
                 key={chip}
                 type="button"
-                onClick={() => handleSendQuery(chip)}
+                onClick={() => { void handleSendQuery(chip); }}
+                disabled={isSendingChat}
                 className="hr-results__faq-chip"
               >
                 {chip}
@@ -376,7 +388,7 @@ export const ResultsView: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSendQuery();
+              void handleSendQuery();
             }}
             className="hr-results__chat-form"
           >
@@ -389,6 +401,7 @@ export const ResultsView: React.FC = () => {
             />
             <button
               type="submit"
+              disabled={isSendingChat || !chatInput.trim()}
               className="hr-results__chat-submit"
             >
               <span className="material-symbols-outlined hr-results__chat-submit-icon">send</span>
