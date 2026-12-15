@@ -11,6 +11,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.models.recording_metadata import RecordingStatus  # noqa: E402
+from app.services.user_session import AuthenticatedHR  # noqa: E402
 from app.services.hr_recording_access import (  # noqa: E402
     RecordingAccessAttemptNotFoundError,
     RecordingAccessForbiddenError,
@@ -73,7 +74,7 @@ def resolve(db, storage=None, role=HRRole.HR):
     return get_attempt_recording_access(
         db,
         attempt_id=11,
-        hr_role=role,
+        actor=AuthenticatedHR(hr_user=None, role=role, session=None),
         storage=storage or FakeStorage(),
     )
 
@@ -81,7 +82,7 @@ def resolve(db, storage=None, role=HRRole.HR):
 @pytest.mark.parametrize("role", ["TechnicalSupport", "Candidate", "invalid", None])
 def test_non_hr_roles_are_denied_before_attempt_lookup(db, role):
     with pytest.raises(RecordingAccessForbiddenError):
-        get_attempt_recording_access(db, attempt_id=999, hr_role=role, storage=FakeStorage())
+        get_attempt_recording_access(db, attempt_id=999, actor=AuthenticatedHR(hr_user=None, role=role, session=None), storage=FakeStorage())
 
 
 @pytest.mark.parametrize("role", list(HRRole))
@@ -94,7 +95,7 @@ def test_each_approved_hr_role_can_resolve_an_existing_attempt(db, role):
 
 def test_missing_attempt_is_not_found_for_hr(db):
     with pytest.raises(RecordingAccessAttemptNotFoundError):
-        get_attempt_recording_access(db, attempt_id=999, hr_role=HRRole.HR, storage=FakeStorage())
+        get_attempt_recording_access(db, attempt_id=999, actor=AuthenticatedHR(hr_user=None, role=HRRole.HR, session=None), storage=FakeStorage())
 
 
 def test_webcam_and_screen_are_resolved_independently(db):
