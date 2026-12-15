@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { AssistantChatError, sendAssistantChatMessage } from '../../services/assistant';
 import { listExamResults, type ExamResultsRecord } from '../../services/examResults';
 import { toFa } from '../../utils/persian';
+import { AttemptReportModal, type AttemptReportSelection } from './AttemptReportModal';
 
 interface ChatMessage {
   id: string;
@@ -23,6 +24,7 @@ export const ResultsView: React.FC = () => {
   const [results, setResults] = useState<ExamResultsRecord[]>([]);
   const [dataState, setDataState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [expandedReportId, setExpandedReportId] = useState<string>('');
+  const [selectedAttempt, setSelectedAttempt] = useState<AttemptReportSelection | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -478,8 +480,6 @@ export const ResultsView: React.FC = () => {
                       setHrExamSection('exam-report', rep.id);
                     }}
                     className="hr-results__report-detail-button"
-                    disabled
-                    title="نمای گزارش جزئی در مرحله بعد متصل می‌شود"
                   >
                     گزارش جامع آزمون
                   </button>
@@ -506,6 +506,7 @@ export const ResultsView: React.FC = () => {
                       {repAttempts.map((att) => (
                         <tr
                           key={att.id}
+                          onClick={() => setSelectedAttempt({ examId: att.backendExamId, attemptId: att.backendAttemptId, examTitle: rep.title })}
                           className="hr-results__attempt-row"
                         >
                           <td className="hr-results__report-cell hr-results__report-cell--candidate hr-results__attempt-name">
@@ -544,7 +545,7 @@ export const ResultsView: React.FC = () => {
                           </td>
                           <td className="hr-results__report-cell hr-results__report-cell--details">
                             <span className="hr-results__view-record">
-                              جزئیات در مرحله بعد
+                              مشاهده جزئیات
                             </span>
                           </td>
                         </tr>
@@ -557,6 +558,10 @@ export const ResultsView: React.FC = () => {
           );
         })}
       </section>
+
+      <AttemptReportModal attempt={selectedAttempt} onClose={() => setSelectedAttempt(null)} onDecisionSaved={() => {
+        void listExamResults().then(setResults).catch(() => setDataState('error'));
+      }} />
 
     </div>
   );

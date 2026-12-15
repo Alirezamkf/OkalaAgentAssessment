@@ -1,367 +1,123 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { AttemptStatus, ExamAttempt, HrDecision } from '../../types';
+import { filterExamAttempts, getExamResult, summarizeExamAttempts, type ExamResultsRecord, type ResultsAttempt } from '../../services/examResults';
 import { downloadTextFile, toFa } from '../../utils/persian';
-import { AttemptReportModal } from './AttemptReportModal';
+import { AttemptReportModal, type AttemptReportSelection } from './AttemptReportModal';
+
+const STATUS_OPTIONS: ResultsAttempt['status'][] = [
+  'ثبت‌شده', 'اتمام زمان', 'قطع‌شده', 'شروع‌نشده', 'در حال انجام', 'لغوشده',
+];
+const EMPTY_ATTEMPTS: ResultsAttempt[] = [];
 
 export const ExamDetailReportView: React.FC = () => {
-  const {
-    examReports,
-    attempts,
-    selectedExamReportId,
-    setHrExamSection,
-    showToast,
-  } = useApp();
-
-  const report = useMemo(
-    () => examReports.find((r) => r.id === selectedExamReportId) ?? examReports[0],
-    [examReports, selectedExamReportId],
-  );
-
-  const examAttempts = useMemo(
-    () => attempts.filter((a) => a.examId === report.id),
-    [attempts, report.id],
-  );
-
+  const { selectedExamReportId, setHrExamSection, showToast } = useApp();
+  const examId = Number(selectedExamReportId);
+  const [record, setRecord] = useState<ExamResultsRecord | null>(null);
+  const [dataState, setDataState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | AttemptStatus>('all');
-  const [decisionFilter, setDecisionFilter] = useState<'all' | HrDecision>('all');
-  const [minScore, setMinScore] = useState<string>('');
-  const [modalAttempt, setModalAttempt] = useState<ExamAttempt | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | ResultsAttempt['status']>('all');
+  const [decisionFilter, setDecisionFilter] = useState<'all' | ResultsAttempt['hrDecision']>('all');
+  const [minScore, setMinScore] = useState('');
+  const [modalAttempt, setModalAttempt] = useState<AttemptReportSelection | null>(null);
 
-  const filteredAttempts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const minVal = minScore !== '' ? Number(minScore) : null;
-    return examAttempts.filter((a) => {
-      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
-      if (decisionFilter !== 'all' && a.hrDecision !== decisionFilter) return false;
-      if (minVal !== null && (a.score === null || a.score < minVal)) return false;
-      if (!q) return true;
-      return (
-        a.candidateName.toLowerCase().includes(q) ||
-        a.id.toLowerCase().includes(q) ||
-        a.code.includes(q)
-      );
+  const reload = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await getExamResult(examId, signal);
+      if (!signal?.aborted) {
+        setRecord(result);
+        setDataState('ready');
+      }
+    } catch {
+      if (!signal?.aborted) setDataState('error');
+    }
+  }, [examId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getExamResult(examId, controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        setRecord(result);
+        setDataState('ready');
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setDataState('error');
     });
-  }, [examAttempts, search, statusFilter, decisionFilter, minScore]);
+    return () => controller.abort();
+  }, [examId]);
 
-  const stats = useMemo(() => {
-    const scored = examAttempts.filter((a) => a.score !== null).map((a) => a.score as number);
-    const maxScore = scored.length ? Math.max(...scored) : 0;
-    const minScoreVal = scored.length ? Math.min(...scored) : 0;
-    const avgScoreVal = scored.length
-      ? Number((scored.reduce((s, v) => s + v, 0) / scored.length).toFixed(1))
-      : report.avgScore;
-    const tabExits = examAttempts.reduce((s, a) => s + a.tabExitCount, 0);
-    const copies = examAttempts.reduce((s, a) => s + a.copyCount, 0);
-    const incompleteRecs = examAttempts.filter((a) => a.recordingStatus === 'ناقص').length;
-    const avgIdle = examAttempts.length
-      ? Math.round(examAttempts.reduce((s, a) => s + a.idleSeconds, 0) / examAttempts.length)
-      : 0;
+  const currentRecord = record?.exam.id === examId ? record : null;
+  const visibleState = currentRecord ? dataState : dataState === 'error' ? 'error' : 'loading';
+  const attempts = currentRecord?.attempts ?? EMPTY_ATTEMPTS;
+  const filteredAttempts = useMemo(() => {
+    return filterExamAttempts(attempts, {
+      query: search, status: statusFilter, decision: decisionFilter,
+      minimumScore: minScore === '' ? null : Number(minScore),
+    });
+  }, [attempts, search, statusFilter, decisionFilter, minScore]);
 
-    return {
-      total: Math.max(report.totalAttempts, examAttempts.length),
-      submitted: examAttempts.filter((a) => a.status === 'ثبت‌شده').length,
-      timeout: examAttempts.filter((a) => a.status === 'اتمام زمان').length,
-      disconnected: examAttempts.filter((a) => a.status === 'قطع‌شده').length,
-      notStarted: examAttempts.filter((a) => a.status === 'شروع‌نشده').length,
-      canceled: examAttempts.filter((a) => a.status === 'لغوشده').length,
-      maxScore,
-      minScoreVal,
-      avgScoreVal,
-      tabExits,
-      copies,
-      incompleteRecs,
-      avgIdle,
-    };
-  }, [examAttempts, report]);
+  const stats = useMemo(() => summarizeExamAttempts(attempts), [attempts]);
 
   const handleExportCsv = () => {
-    const headers = ['شناسه', 'داوطلب', 'وضعیت', 'شروع', 'پایان', 'نمره', 'ضبط', 'تعداد رخداد', 'تصمیم HR'];
-    const rows = filteredAttempts.map((a) => [
-      a.id,
-      a.candidateName,
-      a.status,
-      a.startTime,
-      a.endTime,
-      a.score ?? '-',
-      a.recordingStatus,
-      a.eventsCount,
-      a.hrDecision,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(',')).join('\n');
-    downloadTextFile(`${report.templateCode}-report.csv`, csv);
-    showToast('فایل خروجی اکسل (CSV) با کدگذاری UTF-8 دانلود شد.', 'success');
+    if (!currentRecord) return;
+    const headers = ['Attempt ID', 'Candidate ID', 'Candidate', 'Status', 'Duration (minutes)', 'Score (%)', 'Recording', 'Events', 'HR decision'];
+    const rows = filteredAttempts.map((item) => [item.id, item.candidateId, item.candidateName, item.status, item.netDurationMinutes ?? '', item.score ?? '', item.recordingStatus, item.eventsCount, item.hrDecision]);
+    downloadTextFile(`exam-${currentRecord.exam.id}-report.csv`, [headers, ...rows].map((row) => row.join(',')).join('\n'));
+    showToast('فایل گزارش آزمون دانلود شد.', 'success');
   };
 
-  const donutDash = 251.2;
-  const donutOffset = donutDash - (donutDash * Math.min(100, stats.avgScoreVal)) / 100;
+  if (visibleState === 'loading') return <div className="space-y-5"><button type="button" onClick={() => setHrExamSection('results')}>بازگشت به نتایج</button><p role="status">در حال دریافت گزارش آزمون…</p></div>;
+  if (visibleState === 'error' || !currentRecord) return <div className="space-y-5"><button type="button" onClick={() => setHrExamSection('results')}>بازگشت به نتایج</button><p role="alert">گزارش آزمون دریافت نشد. شناسه آزمون، دسترسی و اتصال سرور را بررسی کنید.</p><button type="button" onClick={() => { setDataState('loading'); void reload(); }}>تلاش دوباره</button></div>;
+
+  const scoreStats = currentRecord.statistics.state === 'available' ? currentRecord.statistics.data : null;
 
   return (
     <div className="space-y-6">
-      {/* Top Breadcrumb + Export */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <button
-            type="button"
-            onClick={() => setHrExamSection('results')}
-            className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-text-secondary hover:text-primary mb-2"
-          >
-            <span className="material-symbols-outlined text-[17px]">arrow_forward</span>
-            <span>بازگشت به نمای کلی نتایج</span>
+          <button type="button" onClick={() => setHrExamSection('results')} className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-text-secondary hover:text-primary mb-2">
+            <span className="material-symbols-outlined text-[17px]">arrow_forward</span><span>بازگشت به نتایج</span>
           </button>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[20px] sm:text-[23px] font-extrabold text-text-main">
-              {report.title}
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-lg bg-white border border-border-hairline font-mono text-[12px] font-bold text-text-secondary">
-              {report.templateCode}
-            </span>
-          </div>
+          <div className="flex flex-wrap items-center gap-2.5"><h1 className="text-[20px] sm:text-[23px] font-extrabold text-text-main">{currentRecord.exam.name}</h1><span className="px-2.5 py-0.5 rounded-lg bg-white border border-border-hairline font-mono text-[12px] font-bold text-text-secondary">شناسه آزمون {toFa(currentRecord.exam.id)}</span></div>
         </div>
-
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="h-10 px-4 rounded-xl bg-success hover:bg-success/90 text-white text-[13px] font-bold inline-flex items-center gap-2 self-start whitespace-nowrap shadow-sm"
-        >
-          <span className="material-symbols-outlined text-[18px]">download</span>
-          <span>دریافت خروجی اکسل (CSV)</span>
-        </button>
+        <button type="button" onClick={handleExportCsv} className="h-10 px-4 rounded-xl bg-success hover:bg-success/90 text-white text-[13px] font-bold inline-flex items-center gap-2 self-start whitespace-nowrap shadow-sm"><span className="material-symbols-outlined text-[18px]">download</span><span>دریافت خروجی CSV</span></button>
       </div>
 
-      {/* 6 Attempt Status Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         {[
-          { label: 'کل شرکت‌کنندگان', val: stats.total, tone: 'text-text-main' },
-          { label: 'ثبت‌شده', val: stats.submitted, tone: 'text-success' },
-          { label: 'اتمام زمان', val: stats.timeout, tone: 'text-warning' },
-          { label: 'قطع‌شده', val: stats.disconnected, tone: 'text-error' },
-          { label: 'شروع‌نشده', val: stats.notStarted, tone: 'text-text-secondary' },
-          { label: 'لغوشده', val: stats.canceled, tone: 'text-text-muted' },
-        ].map((card) => (
-          <div
-            key={card.label}
-            className="bg-surface-card rounded-xl border border-border-hairline p-3.5 text-center shadow-xs"
-          >
-            <p className="text-[11.5px] text-text-muted font-medium mb-1">{card.label}</p>
-            <p className={`text-[21px] font-extrabold tabular-nums ${card.tone}`}>
-              {toFa(card.val)}
-            </p>
-          </div>
-        ))}
+          { label: 'کل تلاش‌ها', value: attempts.length }, { label: 'ثبت‌شده', value: stats.submitted },
+          { label: 'اتمام زمان', value: stats.timeout }, { label: 'قطع‌شده', value: stats.interrupted },
+          { label: 'شروع‌نشده', value: stats.notStarted }, { label: 'در حال انجام', value: stats.inProgress }, { label: 'لغوشده', value: stats.cancelled },
+        ].map((item) => <div key={item.label} className="bg-surface-card rounded-xl border border-border-hairline p-3.5 text-center shadow-xs"><p className="text-[11.5px] text-text-muted font-medium mb-1">{item.label}</p><p className="text-[21px] font-extrabold tabular-nums">{toFa(item.value)}</p></div>)}
       </div>
 
-      {/* Score Donut + Top Proctoring Events */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="bg-surface-card rounded-2xl border border-border-hairline p-5 shadow-xs flex items-center gap-5">
-          <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-            <svg className="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
-              <circle cx="50" cy="50" r="40" fill="none" stroke="#EFEFF4" strokeWidth="10" />
-              <circle
-                cx="50"
-                cy="50"
-                r="40"
-                fill="none"
-                stroke="#EC1220"
-                strokeWidth="10"
-                strokeLinecap="round"
-                strokeDasharray={donutDash}
-                strokeDashoffset={donutOffset}
-              />
-            </svg>
-            <span className="absolute text-[16px] font-extrabold text-text-main tabular-nums">
-              {toFa(stats.avgScoreVal)}
-            </span>
-          </div>
-          <div className="space-y-1.5 text-[12.5px]">
-            <p className="font-bold text-text-main text-[14px]">آمار نمرات آزمون</p>
-            <p className="text-text-secondary tabular-nums">
-              میانگین نمره: <strong className="text-text-main">{toFa(stats.avgScoreVal)}</strong>
-            </p>
-            <p className="text-success tabular-nums">
-              بیشترین نمره: <strong>{toFa(stats.maxScore)}</strong>
-            </p>
-            <p className="text-error tabular-nums">
-              کمترین نمره: <strong>{toFa(stats.minScoreVal)}</strong>
-            </p>
-          </div>
-        </div>
-
-        <div className="lg:col-span-2 bg-surface-card rounded-2xl border border-border-hairline p-5 shadow-xs">
-          <h2 className="text-[14.5px] font-bold text-text-main mb-3.5">
-            خلاصه رخدادهای نظارتی کل آزمون
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-surface rounded-xl p-3 border border-border-hairline">
-              <p className="text-[11.5px] text-text-muted">تغییر تب مرورگر</p>
-              <p className="text-[19px] font-extrabold text-warning tabular-nums mt-1">
-                {toFa(stats.tabExits)} مورد
-              </p>
-            </div>
-            <div className="bg-surface rounded-xl p-3 border border-border-hairline">
-              <p className="text-[11.5px] text-text-muted">تلاش کپی متن</p>
-              <p className="text-[19px] font-extrabold text-primary tabular-nums mt-1">
-                {toFa(stats.copies)} مورد
-              </p>
-            </div>
-            <div className="bg-surface rounded-xl p-3 border border-border-hairline">
-              <p className="text-[11.5px] text-text-muted">وقفه ضبط مدیا</p>
-              <p className="text-[19px] font-extrabold text-error tabular-nums mt-1">
-                {toFa(stats.incompleteRecs)} نشست
-              </p>
-            </div>
-            <div className="bg-surface rounded-xl p-3 border border-border-hairline">
-              <p className="text-[11.5px] text-text-muted">میانگین بی‌عملی</p>
-              <p className="text-[19px] font-extrabold text-text-main tabular-nums mt-1">
-                {toFa(stats.avgIdle)} ثانیه
-              </p>
-            </div>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="bg-surface-card rounded-2xl border border-border-hairline p-5 shadow-xs">
+          <h2 className="text-[14.5px] font-bold mb-3">آمار نمرات ثبت‌شده در Backend</h2>
+          {scoreStats ? <div className="grid grid-cols-3 gap-3"><p>میانگین: <strong>{toFa(scoreStats.average_score)}</strong></p><p>بیشینه: <strong>{toFa(scoreStats.maximum_score)}</strong></p><p>کمینه: <strong>{toFa(scoreStats.minimum_score)}</strong></p></div> : <p role="status">برای این آزمون نمره نهایی ثبت‌شده‌ای برای آمار وجود ندارد.</p>}
+          {scoreStats && <p className="mt-2 text-sm text-text-muted">تعداد نمره‌های نهایی: {toFa(scoreStats.eligible_finalized_score_count)} • اعداد در مقیاس نمره رسمی آزمون هستند.</p>}
+        </section>
+        <section className="bg-surface-card rounded-2xl border border-border-hairline p-5 shadow-xs">
+          <h2 className="text-[14.5px] font-bold mb-3">شمارنده‌های رخداد و ضبط</h2>
+          <div className="grid grid-cols-2 gap-3"><p>تغییر تب: {toFa(stats.tabHidden)}</p><p>تلاش کپی: {toFa(stats.copies)}</p><p>ضبط ناقص: {toFa(stats.incompleteRecordings)}</p><p>رخداد بی‌عملی: {toFa(stats.idleEvents)}</p></div>
+          <p className="mt-2 text-sm text-text-muted">این مقادیر از شمارنده‌های تلاش‌ها جمع شده‌اند؛ مدت بی‌عملی و شاخص‌های AI در API این گزارش موجود نیستند.</p>
+        </section>
       </div>
 
-      {/* Multi-Filter Attempts Table */}
       <section className="bg-surface-card rounded-2xl border border-border-hairline shadow-sm overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-border-hairline grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="relative">
-            <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-text-muted text-[18px]">
-              search
-            </span>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="نام داوطلب یا شناسه..."
-              className="w-full h-9 pr-9 pl-3 rounded-xl border border-border-hairline bg-surface text-[12.5px] focus:bg-white focus:outline-none focus:border-primary"
-            />
-          </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | AttemptStatus)}
-            className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]"
-          >
-            <option value="all">همه وضعیت‌های آزمون</option>
-            <option value="ثبت‌شده">ثبت‌شده</option>
-            <option value="اتمام زمان">اتمام زمان</option>
-            <option value="قطع‌شده">قطع‌شده</option>
-            <option value="شروع‌نشده">شروع‌نشده</option>
-            <option value="لغوشده">لغوشده</option>
-          </select>
-
-          <select
-            value={decisionFilter}
-            onChange={(e) => setDecisionFilter(e.target.value as 'all' | HrDecision)}
-            className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]"
-          >
-            <option value="all">همه تصمیم‌های HR</option>
-            <option value="پذیرفته‌شده">پذیرفته‌شده</option>
-            <option value="نیازمند بررسی">نیازمند بررسی</option>
-            <option value="ردشده">ردشده</option>
-            <option value="نامشخص">نامشخص</option>
-          </select>
-
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={minScore}
-            onChange={(e) => setMinScore(e.target.value)}
-            placeholder="حداقل نمره (مثلاً ۷۰)"
-            className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px] focus:bg-white focus:outline-none focus:border-primary"
-          />
+          <input type="text" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="نام یا شناسه داوطلب/تلاش" className="w-full h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]" />
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'all' | ResultsAttempt['status'])} className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]"><option value="all">همه وضعیت‌ها</option>{STATUS_OPTIONS.map((status) => <option key={status} value={status}>{status}</option>)}</select>
+          <select value={decisionFilter} onChange={(event) => setDecisionFilter(event.target.value as 'all' | ResultsAttempt['hrDecision'])} className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]"><option value="all">همه تصمیم‌ها</option><option value="پذیرفته‌شده">پذیرفته‌شده</option><option value="نیازمند بررسی">نیازمند بررسی</option><option value="ردشده">ردشده</option><option value="نامشخص">نامشخص</option></select>
+          <input type="number" min={0} max={100} value={minScore} onChange={(event) => setMinScore(event.target.value)} placeholder="حداقل نمره (درصد)" className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]" />
         </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-right border-collapse text-[12.5px]">
-            <thead>
-              <tr className="bg-surface/75 border-b border-border-hairline text-text-secondary">
-                <th className="py-3.5 px-5">داوطلب / شناسه</th>
-                <th className="py-3.5 px-4 text-center">وضعیت</th>
-                <th className="py-3.5 px-4 text-center">مدت خالص</th>
-                <th className="py-3.5 px-4 text-center">نمره</th>
-                <th className="py-3.5 px-4 text-center">ضبط تصویر</th>
-                <th className="py-3.5 px-4 text-center">رخداد</th>
-                <th className="py-3.5 px-4 text-center">تصمیم HR</th>
-                <th className="py-3.5 px-5 text-left">عملیات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-hairline">
-              {filteredAttempts.map((att) => (
-                <tr
-                  key={att.id}
-                  onClick={() => setModalAttempt(att)}
-                  className="hover:bg-surface/60 cursor-pointer transition-colors"
-                >
-                  <td className="py-3.5 px-5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-full bg-primary-light text-primary font-bold text-[12px] flex items-center justify-center shrink-0">
-                        {att.initials}
-                      </div>
-                      <div>
-                        <p className="font-bold text-text-main">{att.candidateName}</p>
-                        <p className="text-[11px] font-mono text-text-muted">{att.id}</p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 text-center font-medium">{att.status}</td>
-                  <td className="py-3.5 px-4 text-center tabular-nums">
-                    {att.netDurationMinutes !== null ? `${toFa(att.netDurationMinutes)} دقیقه` : '—'}
-                  </td>
-                  <td className="py-3.5 px-4 text-center font-extrabold tabular-nums">
-                    {att.score !== null ? `${toFa(att.score)} / ۱۰۰` : '—'}
-                  </td>
-                  <td className="py-3.5 px-4 text-center">{att.recordingStatus}</td>
-                  <td className="py-3.5 px-4 text-center tabular-nums font-bold">
-                    {toFa(att.eventsCount)}
-                  </td>
-                  <td className="py-3.5 px-4 text-center">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                        att.hrDecision === 'پذیرفته‌شده'
-                          ? 'bg-success-light text-success'
-                          : att.hrDecision === 'ردشده'
-                            ? 'bg-[#FEF2F2] text-error'
-                            : att.hrDecision === 'نیازمند بررسی'
-                              ? 'bg-warning-light text-warning'
-                              : 'bg-surface text-text-muted'
-                      }`}
-                    >
-                      {att.hrDecision}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-5 text-left">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setModalAttempt(att);
-                      }}
-                      className="h-8 px-3 rounded-lg bg-primary-light text-primary hover:bg-primary hover:text-white text-[12px] font-bold transition-colors whitespace-nowrap"
-                    >
-                      پرونده نظارتی
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {filteredAttempts.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="py-10 text-center text-text-muted">
-                    موردی با فیلترهای انتخابی یافت نشد.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {attempts.length === 0 ? <p className="p-8 text-center" role="status">برای این آزمون تلاشی ثبت نشده است.</p> : filteredAttempts.length === 0 ? <p className="p-8 text-center" role="status">تلاشی با فیلترهای انتخاب‌شده پیدا نشد.</p> : (
+          <div className="overflow-x-auto"><table className="w-full text-right border-collapse text-[12.5px]"><thead><tr className="bg-surface/75 border-b border-border-hairline text-text-secondary">{['داوطلب / شناسه', 'وضعیت', 'مدت خالص', 'نمره', 'ضبط', 'رخداد', 'تصمیم HR', 'عملیات'].map((title) => <th key={title} className="py-3.5 px-4">{title}</th>)}</tr></thead><tbody className="divide-y divide-border-hairline">
+            {filteredAttempts.map((item) => <tr key={item.id} className="hover:bg-surface/60"><td className="py-3.5 px-5"><p className="font-bold">{item.candidateName}</p><p className="text-[11px] text-text-muted">شناسه داوطلب {toFa(item.candidateId)} • تلاش {toFa(item.backendAttemptId)}</p></td><td className="py-3.5 px-4 text-center">{item.status}</td><td className="py-3.5 px-4 text-center">{item.netDurationMinutes === null ? '—' : `${toFa(item.netDurationMinutes)} دقیقه`}</td><td className="py-3.5 px-4 text-center">{item.score === null ? '—' : `${toFa(item.score)}٪`}</td><td className="py-3.5 px-4 text-center">{item.recordingStatus}</td><td className="py-3.5 px-4 text-center">{toFa(item.eventsCount)}</td><td className="py-3.5 px-4 text-center">{item.hrDecision}</td><td className="py-3.5 px-4 text-center"><button type="button" onClick={() => setModalAttempt({ examId: item.backendExamId, attemptId: item.backendAttemptId, examTitle: currentRecord.exam.name })} className="h-8 px-3 rounded-lg bg-primary-light text-primary hover:bg-primary hover:text-white text-[12px] font-bold">پرونده نظارتی</button></td></tr>)}
+          </tbody></table></div>
+        )}
       </section>
 
-      <AttemptReportModal
-        attempt={modalAttempt}
-        examTitle={report.title}
-        onClose={() => setModalAttempt(null)}
-      />
+      <AttemptReportModal attempt={modalAttempt} onClose={() => setModalAttempt(null)} onDecisionSaved={() => { void reload(); }} />
     </div>
   );
 };
