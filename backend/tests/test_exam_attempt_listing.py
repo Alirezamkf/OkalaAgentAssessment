@@ -20,6 +20,10 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 from app.models.assessment_attempt import AttemptStatus, HRDecision  # noqa: E402
 from app.models.attempt_event import AttemptEventType  # noqa: E402
 from app.models.recording_metadata import RecordingStatus  # noqa: E402
+from app.services.exam_attempt_details import (  # noqa: E402
+    ExamAttemptDetailsNotFoundError,
+    get_assessment_attempt_details,
+)
 from app.services.exam_attempt_listing import (  # noqa: E402
     AttemptEventCounts,
     AttemptListingItem,
@@ -62,7 +66,8 @@ DDL = (
     "CREATE TABLE recording_metadata ("
     "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
     "source VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL, "
-    "storage_reference VARCHAR(500))",
+    "started_at DATETIME, ended_at DATETIME, file_size_bytes BIGINT, "
+    "media_type VARCHAR(100), storage_reference VARCHAR(500))",
     "CREATE TABLE users ("
     "id INTEGER PRIMARY KEY, username VARCHAR(100) NOT NULL UNIQUE, "
     "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
@@ -1694,3 +1699,150 @@ def test_listing_with_the_new_fields_issues_no_write(db):
     assert writes == []
     assert flushes == []
     assert commits == []
+
+
+# --------------------------------------------------------------------------
+# Issue #170: HR assessment attempt details service
+# --------------------------------------------------------------------------
+
+
+def test_details_returns_attempt_recordings_events_and_latest_decision(db):
+    seed_exam(db)
+    seed_candidate(db, candidate_id=1, first_name="Sara", last_name="Ahmadi",
+                   email="sara@example.test", phone="555-0100")
+    seed_administrator(db, user_id=5)
+    seed_attempt(
+        db, attempt_id=11, candidate_id=1, status=AttemptStatus.SUBMITTED,
+        started_at=at(), completed_at=at(minutes=20),
+        official_score=Decimal("7.50"), max_score=Decimal("10.00"),
+    )
+    seed_recording(db, attempt_id=11, source="webcam",
+                   status=RecordingStatus.COMPLETED, recording_id=1,
+                   storage_reference="private-webcam-ref")
+    seed_recording(db, attempt_id=11, source="screen",
+                   status=RecordingStatus.COMPLETED, recording_id=2,
+                   storage_reference="private-screen-ref")
+    seed_decision(db, attempt_id=11, decision=HRDecision.ACCEPTED,
+                  decided_by_id=5, updated_at=at(minutes=21))
+    seed_event(db, attempt_id=11, event_id=1,
+               event_type=AttemptEventType.TAB_HIDDEN, occurred_at=at(minutes=2))
+    seed_event(db, attempt_id=11, event_id=2,
+               event_type=AttemptEventType.IDLE, occurred_at=at(minutes=3))
+    db.execute(
+        text("UPDATE attempt_events SET duration_seconds=0 WHERE id=1")
+    )
+    db.execute(
+        text("UPDATE attempt_events SET duration_seconds=17 WHERE id=2")
+    )
+    db.commit()
+
+    details = get_assessment_attempt_details(
+        db, exam_id=100, attempt_id=11, now_fn=lambda: at(minutes=22)
+    )
+
+    assert details.attempt_id == 11
+    assert details.exam_id == 100
+    assert details.first_name == "Sara"
+    assert details.email == "sara@example.test"
+    assert details.status is AttemptStatus.SUBMITTED
+    assert details.net_duration_seconds == 1200
+    assert details.official_score == Decimal("7.50")
+    assert details.recording_completeness == "Complete"
+    assert [item.source for item in details.recordings] == ["screen", "webcam"]
+    assert details.event_counts.total_event_count == 2
+    assert details.event_counts.tab_hidden_count == 1
+    assert details.event_counts.idle_count == 1
+    assert [item.event_id for item in details.events] == [1, 2]
+    assert [item.duration_seconds for item in details.events] == [0, 17]
+    assert details.hr_decision is HRDecision.ACCEPTED
+    assert details.hr_decided_by == DecisionAdministrator(
+        user_id=5, first_name="Reza", last_name="Karimi"
+    )
+    assert details.hr_decision_updated_at == at(minutes=21)
+
+
+def test_details_scope_attempt_to_requested_exam_and_hide_unknown_ids(db):
+    seed_exam(db, exam_id=100)
+    seed_exam(db, exam_id=200)
+    seed_candidate(db, candidate_id=1)
+    seed_attempt(db, attempt_id=11, candidate_id=1, exam_id=200)
+    db.commit()
+
+    with pytest.raises(ExamAttemptDetailsNotFoundError):
+        get_assessment_attempt_details(db, exam_id=100, attempt_id=11)
+
+    with pytest.raises(ExamAttemptDetailsNotFoundError):
+        get_assessment_attempt_details(db, exam_id=100, attempt_id=999)
+
+
+def test_details_preserve_missing_optional_values_and_zero_vs_null_durations(db):
+    seed_exam(db)
+    seed_candidate(db, candidate_id=1)
+    seed_attempt(db, attempt_id=11, candidate_id=1, status=AttemptStatus.IN_PROGRESS,
+                 started_at=at())
+    seed_event(db, attempt_id=11, event_id=1,
+               event_type=AttemptEventType.TAB_VISIBLE, occurred_at=at(seconds=1))
+    seed_event(db, attempt_id=11, event_id=2,
+               event_type=AttemptEventType.COPY_ATTEMPT, occurred_at=at(seconds=2))
+    db.execute(text("UPDATE attempt_events SET duration_seconds=0 WHERE id=1"))
+    db.commit()
+
+    details = get_assessment_attempt_details(
+        db, exam_id=100, attempt_id=11, now_fn=lambda: at(minutes=2)
+    )
+
+    assert details.started_at == at()
+    assert details.completed_at is None
+    assert details.official_score is None
+    assert details.max_score is None
+    assert details.recording_completeness == "None"
+    assert details.recordings == ()
+    assert details.hr_decision is HRDecision.UNSET
+    assert details.hr_decided_by is None
+    assert details.hr_decision_updated_at is None
+    assert [event.duration_seconds for event in details.events] == [0, None]
+    assert details.event_counts.tab_visible_count == 1
+    assert details.event_counts.copy_attempt_count == 1
+
+
+def test_details_reports_incomplete_recording_and_does_not_expose_storage_or_event_metadata(db):
+    seed_exam(db)
+    seed_candidate(db, candidate_id=1)
+    seed_attempt(db, attempt_id=11, candidate_id=1)
+    seed_recording(db, attempt_id=11, source="webcam",
+                   status=RecordingStatus.FAILED, recording_id=1,
+                   storage_reference="secret-storage-location")
+    seed_event(db, attempt_id=11, event_id=1,
+               event_type=AttemptEventType.REENTERED, occurred_at=at(seconds=1))
+    db.commit()
+
+    details = get_assessment_attempt_details(db, exam_id=100, attempt_id=11)
+
+    assert details.recording_completeness == "Incomplete"
+    assert len(details.recordings) == 1
+    assert not hasattr(details.recordings[0], "storage_reference")
+    assert not hasattr(details.events[0], "event_metadata")
+    assert details.event_counts.total_event_count == 1
+    assert details.event_counts.tab_hidden_count == 0
+
+
+def test_details_returns_events_in_chronological_order_with_measured_duration(db):
+    seed_exam(db)
+    seed_candidate(db, candidate_id=1)
+    seed_attempt(db, attempt_id=11, candidate_id=1,
+                 started_at=at(), completed_at=at(minutes=10))
+    seed_event(db, attempt_id=11, event_id=2,
+               event_type=AttemptEventType.IDLE, occurred_at=at(minutes=2))
+    seed_event(db, attempt_id=11, event_id=1,
+               event_type=AttemptEventType.CAMERA_STOPPED, occurred_at=at(minutes=1))
+    seed_event(db, attempt_id=11, event_id=3,
+               event_type=AttemptEventType.RECORDING_GAP, occurred_at=at(minutes=3),
+               source="webcam")
+    db.execute(text("UPDATE attempt_events SET duration_seconds=60 WHERE id=2"))
+    db.commit()
+
+    details = get_assessment_attempt_details(db, exam_id=100, attempt_id=11)
+
+    assert [item.event_id for item in details.events] == [1, 2, 3]
+    assert [item.duration_seconds for item in details.events] == [None, 60, None]
+    assert details.net_duration_seconds == 480
