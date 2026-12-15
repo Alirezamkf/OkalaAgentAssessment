@@ -17,7 +17,10 @@ from app.api.dependencies.agent_client import get_agent_service_client
 from app.api.v1.assistant_chat import router
 from app.core.password import hash_password
 from app.database.connection import get_db
-from app.integrations.agents.agent_client import AgentServiceClient
+from app.integrations.agents.agent_client import (
+    AgentServiceClient,
+    AgentServiceUnavailableError,
+)
 from app.models.user import User
 from app.services.user_session import issue_session
 
@@ -149,6 +152,28 @@ def test_invalid_agent_response_is_502_and_safe(db):
         asyncio.run(agent.aclose())
 
 
+def test_oversized_agent_answer_is_502_and_safe(db):
+    client, agent = make_client(
+        db,
+        handler=lambda _request: httpx.Response(
+            200, json={"answer": "a" * 16001}
+        ),
+    )
+    try:
+        response = client.post(
+            "/api/v1/assistant/chat",
+            headers=auth_header(db, "HR"),
+            json={"message": "Hi"},
+        )
+        assert response.status_code == 502
+        assert response.json() == {
+            "detail": "Agent Service returned an invalid response."
+        }
+        assert "a" * 100 not in response.text
+    finally:
+        asyncio.run(agent.aclose())
+
+
 @pytest.mark.parametrize("exc,status", [(httpx.ReadTimeout("sensitive"), 504), (httpx.ConnectError("sensitive"), 502)])
 def test_timeout_and_connection_error_map_safely(db, exc, status):
     def handler(_request):
@@ -163,6 +188,26 @@ def test_timeout_and_connection_error_map_safely(db, exc, status):
         asyncio.run(agent.aclose())
 
 
+def test_agent_http_504_maps_to_backend_504(db):
+    client, agent = make_client(
+        db,
+        handler=lambda _request: httpx.Response(
+            504, json={"detail": "sensitive upstream timeout"}
+        ),
+    )
+    try:
+        response = client.post(
+            "/api/v1/assistant/chat",
+            headers=auth_header(db, "HR"),
+            json={"message": "Hi"},
+        )
+        assert response.status_code == 504
+        assert response.json() == {"detail": "Agent Service request timed out."}
+        assert "sensitive upstream timeout" not in response.text
+    finally:
+        asyncio.run(agent.aclose())
+
+
 def test_agent_processing_http_error_maps_to_502(db):
     client, agent = make_client(db, handler=lambda _request: httpx.Response(503, json={"detail": "sensitive"}))
     try:
@@ -171,3 +216,34 @@ def test_agent_processing_http_error_maps_to_502(db):
         assert "sensitive" not in response.text
     finally:
         asyncio.run(agent.aclose())
+
+
+def test_chat_failure_records_one_operational_event(monkeypatch):
+    from app.integrations.agents import agent_client as agent_client_module
+
+    recorded = []
+    monkeypatch.setattr(
+        agent_client_module,
+        "_record_agent_service_failure",
+        lambda category, *, http_status=None: recorded.append((category, http_status)),
+    )
+
+    def fail(_request):
+        raise httpx.ConnectError("refused")
+
+    agent = AgentServiceClient(
+        httpx.MockTransport(fail),
+        base_url="http://agent-service.test",
+        shared_secret=SecretStr(SECRET),
+    )
+
+    async def call_chat():
+        try:
+            await agent.chat("Hi")
+        finally:
+            await agent.aclose()
+
+    with pytest.raises(AgentServiceUnavailableError):
+        asyncio.run(call_chat())
+
+    assert recorded == [("agent_service_unavailable", None)]

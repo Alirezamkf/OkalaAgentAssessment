@@ -296,10 +296,11 @@ class AgentServiceClient:
                         "failure_category": failure_category,
                     },
                 )
-            _record_agent_service_failure(
-                failure_category,
-                http_status=getattr(exc, "http_status_code", None),
-            )
+            if _log_operation:
+                _record_agent_service_failure(
+                    failure_category,
+                    http_status=getattr(exc, "http_status_code", None),
+                )
             raise
 
         if _log_operation:
