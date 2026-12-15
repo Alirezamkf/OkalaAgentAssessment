@@ -1,9 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { ExamAttempt } from '../../types';
 import { AssistantChatError, sendAssistantChatMessage } from '../../services/assistant';
+import { listExamResults, type ExamResultsRecord } from '../../services/examResults';
 import { toFa } from '../../utils/persian';
-import { AttemptReportModal } from './AttemptReportModal';
 
 interface ChatMessage {
   id: string;
@@ -20,11 +19,25 @@ const FAQ_CHIPS = [
 ];
 
 export const ResultsView: React.FC = () => {
-  const { examReports, attempts, setHrExamSection } = useApp();
+  const { setHrExamSection } = useApp();
+  const [results, setResults] = useState<ExamResultsRecord[]>([]);
+  const [dataState, setDataState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [expandedReportId, setExpandedReportId] = useState<string>('');
 
-  const [expandedReportId, setExpandedReportId] = useState<string>('rep-react');
-  const [selectedAttempt, setSelectedAttempt] = useState<ExamAttempt | null>(null);
-  const [selectedAttemptExamTitle, setSelectedAttemptExamTitle] = useState<string>('');
+  useEffect(() => {
+    const controller = new AbortController();
+    listExamResults(controller.signal).then((value) => {
+      setResults(value);
+      setExpandedReportId(value[0]?.report.id ?? '');
+      setDataState('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setDataState('error');
+    });
+    return () => controller.abort();
+  }, []);
+
+  const examReports = results.map((item) => item.report);
+  const attempts = results.flatMap((item) => item.attempts);
 
   // Data-Bound LLM Assistant state
   const [chatInput, setChatInput] = useState('');
@@ -41,10 +54,11 @@ export const ResultsView: React.FC = () => {
 
   const metrics = useMemo(() => {
     const scored = attempts.filter((a) => a.score !== null);
-    const avg =
-      scored.length > 0
-        ? (scored.reduce((s, a) => s + (a.score ?? 0), 0) / scored.length).toFixed(1)
-        : '۰';
+    const stats = results.flatMap((result) => result.statistics.state === 'available' ? [result.statistics.data] : []);
+    const scoreCount = stats.reduce((sum, item) => sum + item.eligible_finalized_score_count, 0);
+    const avg = scoreCount
+      ? (stats.reduce((sum, item) => sum + item.average_score * item.eligible_finalized_score_count, 0) / scoreCount).toFixed(1)
+      : '۰';
     const passed = scored.filter((a) => (a.score ?? 0) >= 70).length;
     const total = attempts.length;
     const critical = attempts.filter((a) => a.tabExitCount >= 2 || a.copyCount >= 1).length;
@@ -99,7 +113,7 @@ export const ResultsView: React.FC = () => {
       totalTabExits,
       totalCopies,
     };
-  }, [attempts]);
+  }, [attempts, results]);
 
   const chatErrorMessage = (error: unknown): string => {
     if (!(error instanceof AssistantChatError)) {
@@ -186,7 +200,7 @@ export const ResultsView: React.FC = () => {
           <div>
             <p className="hr-results__kpi-label">میانگین کل نمرات</p>
             <p className="hr-results__kpi-value tabular-nums">
-              {toFa(metrics.avg)} <span className="hr-results__kpi-unit">/ ۱۰۰</span>
+              {toFa(metrics.avg)} <span className="hr-results__kpi-unit">امتیاز خام</span>
             </p>
           </div>
           <div className="hr-results__kpi-icon hr-results__kpi-icon--info">
@@ -415,6 +429,10 @@ export const ResultsView: React.FC = () => {
       <section className="hr-results__reports-section">
         <h2 className="hr-results__reports-title">کارنامه تفکیکی به تفکیک آزمون</h2>
 
+        {dataState === 'loading' && <p role="status">در حال دریافت نتایج از سرور…</p>}
+        {dataState === 'error' && <p role="alert">دریافت نتایج آزمون‌ها انجام نشد. اتصال و دسترسی حساب را بررسی و صفحه را دوباره بارگذاری کنید.</p>}
+        {dataState === 'ready' && examReports.length === 0 && <p role="status">آزمونی برای نمایش وجود ندارد.</p>}
+
         {examReports.map((rep) => {
           const isOpen = expandedReportId === rep.id;
           const repAttempts = attempts.filter((a) => a.examId === rep.id);
@@ -446,8 +464,8 @@ export const ResultsView: React.FC = () => {
                       </span>
                     </div>
                     <p className="hr-results__report-meta tabular-nums">
-                      کل شرکت‌کنندگان: {toFa(rep.totalAttempts)} • میانگین نمره:{' '}
-                      {toFa(rep.avgScore)} • موفق: {toFa(rep.successCount)}
+                      کل تلاش‌ها: {toFa(rep.totalAttempts)} • میانگین امتیاز:{' '}
+                      {toFa(rep.avgScore)} • دارای نمره: {toFa(rep.successCount)}
                     </p>
                   </div>
                 </div>
@@ -460,6 +478,8 @@ export const ResultsView: React.FC = () => {
                       setHrExamSection('exam-report', rep.id);
                     }}
                     className="hr-results__report-detail-button"
+                    disabled
+                    title="نمای گزارش جزئی در مرحله بعد متصل می‌شود"
                   >
                     گزارش جامع آزمون
                   </button>
@@ -486,10 +506,6 @@ export const ResultsView: React.FC = () => {
                       {repAttempts.map((att) => (
                         <tr
                           key={att.id}
-                          onClick={() => {
-                            setSelectedAttempt(att);
-                            setSelectedAttemptExamTitle(rep.title);
-                          }}
                           className="hr-results__attempt-row"
                         >
                           <td className="hr-results__report-cell hr-results__report-cell--candidate hr-results__attempt-name">
@@ -528,7 +544,7 @@ export const ResultsView: React.FC = () => {
                           </td>
                           <td className="hr-results__report-cell hr-results__report-cell--details">
                             <span className="hr-results__view-record">
-                              مشاهده پرونده
+                              جزئیات در مرحله بعد
                             </span>
                           </td>
                         </tr>
@@ -542,11 +558,6 @@ export const ResultsView: React.FC = () => {
         })}
       </section>
 
-      <AttemptReportModal
-        attempt={selectedAttempt}
-        examTitle={selectedAttemptExamTitle}
-        onClose={() => setSelectedAttempt(null)}
-      />
     </div>
   );
 };
