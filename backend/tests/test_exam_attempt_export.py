@@ -231,9 +231,9 @@ def test_naive_database_event_timestamps_are_treated_as_utc(db, monkeypatch):
     assert event_item.occurred_at.isoformat() == "2026-12-01T11:30:00+03:30"
 
 
-def test_invalid_event_type_or_duration_fails_closed(db, monkeypatch):
+def test_invalid_event_duration_fails_closed(db, monkeypatch):
     monkeypatch.setattr(export, "list_exam_attempts", lambda *args, **kwargs: [listing_item()])
-    insert_event(db, 1, "UnapprovedEvent", "2026-12-01 08:00:00", 1)
-    with pytest.raises(ValueError, match="unapproved event type"):
+    insert_event(db, 1, "TabHidden", "2026-12-01 08:00:00", -1)
+    with pytest.raises(ValueError, match="invalid duration"):
         export.prepare_exam_attempt_export(db, exam_id=100)
 
