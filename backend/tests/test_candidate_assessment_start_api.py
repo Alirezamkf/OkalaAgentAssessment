@@ -37,6 +37,7 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
+from app.models.attempt_event import AttemptEvent, AttemptEventType  # noqa: E402
 from app.services.attempt_question_ordering import ensure_question_order  # noqa: E402
 from app.services import assessment_startup_orchestration as startup_service  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
@@ -338,6 +339,53 @@ def test_heartbeat_renews_only_the_session_lease(client, db):
         AssessmentAttempt.exam_invitation_id == world["invitation"].id
     ))
     assert attempt.deadline_at == deadline
+
+
+def test_heartbeat_records_server_timed_internet_disconnect_and_restore(client, db, monkeypatch):
+    world = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    deadline = world["attempt"].deadline_at
+    clock = [NOW]
+    monkeypatch.setattr(startup_service, "_utc_now", lambda: clock[0])
+
+    payload = {
+        "token": world["token"],
+        "session_id": SESSION_ID,
+        "session_generation": 1,
+    }
+    first = client.post(HEARTBEAT_ENDPOINT, json=payload)
+    assert first.status_code == 200
+    assert db.scalar(select(func.count()).select_from(AttemptEvent).where(
+        AttemptEvent.attempt_id == world["attempt"].id,
+        AttemptEvent.event_type.in_([
+            AttemptEventType.NETWORK_DISCONNECTED,
+            AttemptEventType.NETWORK_RESTORED,
+        ]),
+    )) == 0
+
+    # A heartbeat after the 45-second grace period proves a missed connection.
+    clock[0] = NOW + timedelta(seconds=50)
+    restored = client.post(HEARTBEAT_ENDPOINT, json=payload)
+    assert restored.status_code == 200
+    events = db.scalars(
+        select(AttemptEvent)
+        .where(AttemptEvent.attempt_id == world["attempt"].id)
+        .where(AttemptEvent.event_type.in_([
+            AttemptEventType.NETWORK_DISCONNECTED,
+            AttemptEventType.NETWORK_RESTORED,
+        ]))
+        .order_by(AttemptEvent.occurred_at)
+    ).all()
+    assert [event.event_type for event in events] == [
+        AttemptEventType.NETWORK_DISCONNECTED,
+        AttemptEventType.NETWORK_RESTORED,
+    ]
+    # SQLite drops timezone metadata when reading DateTime values.
+    assert events[0].occurred_at.replace(tzinfo=timezone.utc) == NOW + timedelta(seconds=45)
+    assert events[1].occurred_at.replace(tzinfo=timezone.utc) == NOW + timedelta(seconds=50)
+    assert events[0].event_metadata == events[1].event_metadata == {"source": "internet"}
+    db.refresh(world["attempt"])
+    assert world["attempt"].deadline_at == deadline
+    assert world["attempt"].status is AttemptStatus.IN_PROGRESS
 
 
 def test_heartbeat_cannot_renew_an_expired_attempt(client, db):

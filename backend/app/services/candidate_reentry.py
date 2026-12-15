@@ -543,7 +543,14 @@ def require_active_session(db: Session, attempt_id: int, session_id: object, gen
 
 
 def heartbeat_session(db: Session, attempt_id: int, session_id: object, generation: int, *, now_fn=None) -> datetime:
-    """Refresh an active browser lease without changing the assessment deadline."""
+    """Refresh the browser lease and close any missed-heartbeat Internet outage.
+
+    Detection policy: the existing 45-second session lease is the heartbeat
+    grace period. A successful heartbeat received at or after the previous
+    lease expiry records a disconnect at that expiry and a restoration at the
+    server receipt time. Both events are telemetry only; they never enter the
+    recording interruption service or alter the assessment deadline.
+    """
     now = _as_utc((now_fn or _utc_now)())
     attempt = _lock_attempt(db, attempt_id)
     if (attempt is None or attempt.session_generation != generation
@@ -551,6 +558,35 @@ def heartbeat_session(db: Session, attempt_id: int, session_id: object, generati
             or attempt.status not in (AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS)
             or (attempt.status is AttemptStatus.IN_PROGRESS and is_session_expired(_as_utc(attempt.deadline_at), now))):
         raise SessionClaimedError("Assessment attempt session is no longer active")
+
+    previous_lease = _as_utc(attempt.session_lease_expires_at)
+    if (
+        attempt.status is AttemptStatus.IN_PROGRESS
+        and previous_lease is not None
+        and now >= previous_lease
+    ):
+        # The lease expiry is the earliest server-authoritative instant at which
+        # this connection is considered missed. The successful request itself
+        # is the first evidence of restoration; client timestamps are ignored.
+        db.add_all(
+            [
+                AttemptEvent(
+                    attempt_id=attempt.id,
+                    event_type=AttemptEventType.NETWORK_DISCONNECTED,
+                    occurred_at=previous_lease,
+                    duration_seconds=None,
+                    event_metadata={"source": "internet"},
+                ),
+                AttemptEvent(
+                    attempt_id=attempt.id,
+                    event_type=AttemptEventType.NETWORK_RESTORED,
+                    occurred_at=now,
+                    duration_seconds=None,
+                    event_metadata={"source": "internet"},
+                ),
+            ]
+        )
+
     attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
     db.flush()
     return attempt.session_lease_expires_at
