@@ -3,7 +3,6 @@ import { useApp } from '../../context/AppContext';
 import type { TechOpsTab } from '../../types';
 import type { TechnicalServiceKey } from '../../services/technical';
 import { useTechnicalOps } from '../../hooks/useTechnicalOps';
-import { formatClock, statusLabelFa, statusDotClass } from '../../lib/technicalOps';
 import { TechOpsErrorsAndLogs } from './TechOpsErrorsAndLogs';
 import { TechOpsOverview } from './TechOpsOverview';
 import { TechOpsServices } from './TechOpsServices';
@@ -32,14 +31,6 @@ export const TechOpsView: React.FC = () => {
   };
 
   const handleSelectErrorsFromOverview = () => setTechOpsTab('errors');
-
-  const overall = state.health.data?.status ?? null;
-  const healthFailed = state.health.status === 'error';
-  const sidebarStatusLabel = overall
-    ? statusLabelFa(overall)
-    : healthFailed
-      ? 'دریافت وضعیت ناموفق'
-      : 'در حال دریافت';
 
   return (
     <div className="min-h-screen bg-surface text-text-main flex flex-col">
@@ -95,46 +86,6 @@ export const TechOpsView: React.FC = () => {
               </button>
             );
           })}
-
-          {/* Live status summary + manual refresh (no simulator) */}
-          <div className="pt-5 mt-4 border-t border-border-hairline space-y-2.5">
-            <p className="px-2 text-[11px] font-bold text-text-muted">وضعیت زنده سامانه</p>
-            <div className="px-3 py-2.5 rounded-xl bg-surface border border-border-hairline space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    overall
-                      ? statusDotClass(overall)
-                      : healthFailed
-                        ? 'bg-error'
-                        : 'bg-text-muted'
-                  }`}
-                />
-                <span className="text-[12px] font-bold text-text-main">
-                  {sidebarStatusLabel}
-                </span>
-              </div>
-              <p className="text-[11px] text-text-muted">
-                آخرین بررسی موفق:{' '}
-                {formatClock(state.health.data?.checked_at ?? state.health.lastSuccessAt)}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={refresh}
-              disabled={isRefreshing}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[12px] font-bold border border-border-hairline bg-surface text-text-main hover:bg-surface-card disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-            >
-              <span
-                className={`material-symbols-outlined text-[16px] ${
-                  isRefreshing ? 'animate-spin' : ''
-                }`}
-              >
-                refresh
-              </span>
-              <span>{isRefreshing ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی وضعیت'}</span>
-            </button>
-          </div>
         </div>
 
         <button
