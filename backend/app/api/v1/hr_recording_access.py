@@ -43,6 +43,7 @@ def get_hr_attempt_recording_access(
             db,
             exam_id=exam_id,
             attempt_id=attempt_id,
+            exam_id=exam_id,
             actor=actor,
             storage=storage,
         )
