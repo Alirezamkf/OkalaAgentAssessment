@@ -15,7 +15,10 @@ from app.domain.hr_roles import HRRole
 from app.models.assessment_attempt import AssessmentAttempt
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
 from app.services.user_session import AuthenticatedHR
-from app.storage.recording_access_storage import RecordingResourceStorage
+from app.storage.recording_access_storage import (
+    RecordingResourceStorage,
+    RecordingResourceStorageError,
+)
 
 RECORDING_SOURCES = ("webcam", "screen")
 
@@ -108,7 +111,7 @@ def _resolve_source(
         else:
             try:
                 available = storage.has_live_resource(reference)
-            except Exception:
+            except RecordingResourceStorageError:
                 available = False
             availability = (
                 RecordingAvailability.AVAILABLE
@@ -123,7 +126,7 @@ def _resolve_source(
         else:
             try:
                 finalized = storage.has_finalized_resource(reference)
-            except Exception:
+            except RecordingResourceStorageError:
                 finalized = False
             availability = (
                 RecordingAvailability.AVAILABLE
