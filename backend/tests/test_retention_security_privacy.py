@@ -1032,6 +1032,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # summary of an attempt's event types, server start times, and durations
         # only: no recording, question, answer, key, or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        # Issue #171: authenticated exam-scoped attempt details. The response
+        # includes only the explicit HR-safe metadata contract and excludes
+        # question/option content, answers, keys, credentials, and storage refs.
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         # Issue #162: the HR attempt decision route. It accepts a decision only
         # and returns the attempt id, the decision, the deciding HR user's id, and
         # the server instant. It exposes no candidate identity, question, option,
@@ -1066,9 +1070,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/candidates/recording-finalize",
     }
     # Only the explicitly approved attempt routes are permitted: the exam attempt
-    # listing, the HR event summary, and the HR decision.
+    # listing, exam-scoped HR attempt details, the HR event summary, and the HR
+    # decision. The details endpoint is authenticated and returns only the
+    # explicit HR response contract; it does not expose question/option content,
+    # answers, answer keys, raw credentials, or storage references.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }
