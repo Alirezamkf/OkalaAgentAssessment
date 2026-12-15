@@ -1066,9 +1066,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/candidates/recording-finalize",
     }
     # Only the explicitly approved attempt routes are permitted: the exam attempt
-    # listing, the HR event summary, and the HR decision.
+    # listing, exam-scoped HR attempt details, the HR event summary, and the HR
+    # decision. The details endpoint is authenticated and returns only the
+    # explicit HR response contract; it does not expose question/option content,
+    # answers, answer keys, raw credentials, or storage references.
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }
