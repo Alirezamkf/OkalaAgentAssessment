@@ -16,6 +16,17 @@ lets a client supply the administrator or the timestamp.
 Persistence is checked by reading the row back with raw SQL rather than through
 the ORM, so a test cannot be satisfied by an in-memory object that was never
 written.
+
+Schema
+------
+The SQLite schema is created from the real ORM metadata, not from hand-written
+DDL. A hand-written copy drifts the moment a column is added to a model: this
+suite was written when ``assessment_attempts`` ended at
+``active_session_id_hash``, and Issue #144's follow-up added
+``previous_session_id_hash`` and ``session_generation``. The stale copy made the
+service's own SELECT fail with ``no such column``, which surfaced as a 500 on
+every success-path test. Building from ``Base.metadata`` means a new column
+arrives in the test database without anyone remembering to edit a DDL string.
 """
 
 import os
@@ -24,19 +35,25 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.sql.sqltypes import BigInteger
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.api.dependencies.hr_auth import get_authenticated_hr  # noqa: E402
 from app.api.v1 import hr_attempt_decision as decision_module  # noqa: E402
 from app.core.password import hash_password  # noqa: E402
+from app.database.base import Base  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import AttemptEvent, ExamQuestionOption  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.user_session import (  # noqa: E402
     AuthenticatedHR,
@@ -50,46 +67,62 @@ ELIGIBLE_STATUSES = ["Submitted", "Timed Out", "Interrupted"]
 INELIGIBLE_STATUSES = ["Not Started", "In Progress", "Cancelled"]
 RECORDABLE_DECISIONS = ["Accepted", "Rejected", "Needs Review"]
 
-DDL = (
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
-    "is_system_account BOOLEAN NOT NULL DEFAULT 0, "
-    "role VARCHAR(32) CHECK (role IS NULL OR role IN "
-    "('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE user_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, token_digest VARCHAR(64) NOT NULL UNIQUE, "
-    "user_id INTEGER NOT NULL, issued_at DATETIME NOT NULL, "
-    "expires_at DATETIME NOT NULL, revoked_at DATETIME)",
-    "CREATE TABLE exams ("
-    "id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL UNIQUE, "
-    "exam_template_id INTEGER, status VARCHAR(20) NOT NULL DEFAULT 'Created', "
-    "duration_minutes INTEGER NOT NULL DEFAULT 25, "
-    "available_from DATETIME NOT NULL, available_until DATETIME NOT NULL)",
-    "CREATE TABLE candidates ("
-    "id INTEGER PRIMARY KEY, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, email VARCHAR(320), phone VARCHAR(50))",
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY, exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL, started_at DATETIME, completed_at DATETIME, "
-    "deadline_at DATETIME, current_question_position INTEGER, "
-    "official_score NUMERIC(10, 2), max_score NUMERIC(10, 2), "
-    "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
-    "CHECK ((hr_decision = 'Unset' AND hr_decided_by_id IS NULL "
-    "AND hr_decision_updated_at IS NULL) "
-    "OR (hr_decision <> 'Unset' AND hr_decided_by_id IS NOT NULL "
-    "AND hr_decision_updated_at IS NOT NULL)))",
-    "CREATE TABLE attempt_events ("
-    "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
-    "event_type VARCHAR(50) NOT NULL, occurred_at DATETIME NOT NULL, "
-    "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
-)
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
+
+
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
+
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared, and the real migrated schema is what
+    the PostgreSQL suites exercise.
+    """
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _record):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    partial_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    metadata_column.server_default = None
+    if partial_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(partial_index)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        if partial_index is not None:
+            ExamQuestionOption.__table__.indexes.add(partial_index)
 
 
 @pytest.fixture
@@ -99,9 +132,7 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    with engine.begin() as connection:
-        for statement in DDL:
-            connection.exec_driver_sql(statement)
+    _create_schema(engine)
     session = Session(engine, expire_on_commit=False, autoflush=False)
     try:
         yield session
@@ -140,16 +171,39 @@ def make_actor(db, username="hr1", role=HRRole.HR):
     return {"Authorization": f"Bearer {issued.raw_token}"}, user.id
 
 
-def seed_attempt(db, attempt_id=11, status="Submitted", candidate_id=1):
-    """Insert one exam, candidate, and attempt in the requested status."""
+def seed_attempt(db, attempt_id=11, status="Submitted", candidate_id=1, creator_id=None):
+    """Insert one exam, candidate, invitation, and attempt in the requested status.
+
+    The full chain is seeded because the real schema enforces it: ``exams`` needs
+    a creator, and ``assessment_attempts`` carries the composite
+    ``(exam_invitation_id, candidate_id, exam_id)`` foreign key into
+    ``exam_invitations``. The hand-written DDL this file used to carry never
+    declared that key, so the omission went unnoticed until the schema was built
+    from the ORM metadata.
+    """
+
+    if creator_id is None:
+        creator_id = db.execute(
+            text("SELECT id FROM users ORDER BY id LIMIT 1")
+        ).scalar()
+        if creator_id is None:
+            creator_id = db.execute(
+                text(
+                    "INSERT INTO users (username, password_hash, first_name, "
+                    "last_name, position, role) "
+                    "VALUES ('seed-owner', 'hash', 'Seed', 'Owner', "
+                    "'Recruiter', 'HR') RETURNING id"
+                )
+            ).scalar()
 
     db.execute(
         text(
             "INSERT OR IGNORE INTO exams (id, name, status, duration_minutes, "
-            "available_from, available_until) "
+            "available_from, available_until, created_by_hr_user_id) "
             "VALUES (100, 'Exam 100', 'Published', 25, "
-            "'2026-03-01 09:00:00', '2026-03-02 09:00:00')"
-        )
+            "'2026-03-01 09:00:00', '2026-03-02 09:00:00', :creator_id)"
+        ),
+        {"creator_id": creator_id},
     )
     db.execute(
         text(
@@ -157,6 +211,19 @@ def seed_attempt(db, attempt_id=11, status="Submitted", candidate_id=1):
             "VALUES (:id, 'Sara', 'Ahmadi', 'sara@example.test', '+10000000001')"
         ),
         {"id": candidate_id},
+    )
+    db.execute(
+        text(
+            "INSERT INTO exam_invitations "
+            "(id, candidate_id, exam_id, token_hash, status, created_at, expires_at) "
+            "VALUES (:id, :candidate_id, 100, :token_hash, 'Accepted', "
+            "'2026-03-01 08:00:00', '2026-03-02 09:00:00')"
+        ),
+        {
+            "id": attempt_id,
+            "candidate_id": candidate_id,
+            "token_hash": f"token-hash-{attempt_id}",
+        },
     )
     db.execute(
         text(
@@ -510,9 +577,24 @@ def test_malformed_credentials_are_rejected(client, db, header):
     assert decision_row(db, 11).hr_decision == "Unset"
 
 
-@pytest.mark.parametrize("role", ["candidate", "TechnicalSupport"])
+@pytest.mark.parametrize(
+    "role",
+    ["TechnicalSupport", None],
+    ids=["technical-support", "role-less-account"],
+)
 def test_non_hr_identities_are_rejected_before_the_service(client, db, role, monkeypatch):
-    headers, _ = make_actor(db, username=f"denied-{role}", role=role)
+    """A staff account that is not HR never reaches the decision service.
+
+    ``TechnicalSupport`` is the other real persisted staff role. A role-less
+    account is the second real state: ``users.role`` is nullable, and the
+    dependency treats a missing role as unauthenticated rather than as an
+    implicit HR identity. There is deliberately no ``candidate`` case here --
+    candidates are rows in ``candidates``, not staff accounts, and the real
+    ``ck_users_role_allowed`` constraint refuses that string outright.
+    """
+
+    username = f"denied-{role or 'no-role'}"
+    headers, _ = make_actor(db, username=username, role=role)
     seed_attempt(db)
 
     def must_not_run(*args, **kwargs):
