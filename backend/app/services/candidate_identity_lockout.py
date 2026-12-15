@@ -51,6 +51,7 @@ counter nor releases the lock.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from math import ceil
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -95,15 +96,18 @@ def _as_utc(value: datetime) -> datetime:
 class IdentityVerificationLockoutResult:
     """The public outcome plus the lockout state behind it.
 
-    ``response`` is the only part safe to serialize. It is always one of the two
-    Issue #87 outcomes, including while the invitation is locked: a locked
-    attempt is reported as the same generic mismatch, so the response cannot be
-    used to tell "wrong contact details" from "temporarily locked".
+    ``response`` is the only part safe to serialize. It reports ``Locked`` with
+    the remaining duration while the invitation is locked, and the generic
+    ``Mismatch`` otherwise. The lock is deliberately distinguishable from a
+    wrong identifier so the Frontend can show the FR-11 guidance and stop
+    accepting submissions; it still says nothing about which identifier was
+    wrong, whether a candidate exists, or how many attempts were made.
 
-    ``is_locked`` and ``locked_until`` exist so the API layer (Issue #91) can
-    render the PRD's fifteen-minute lock guidance without re-reading the row.
-    They are internal: never serialize them, never log them, and never include
-    them in an error message.
+    ``is_locked`` and ``locked_until`` are the internal lockout state, kept so
+    callers can reason about it without re-reading the row. They are internal:
+    never serialize them, never log them, and never include them in an error
+    message. ``retry_after_seconds`` on the response is the only duration that
+    crosses the boundary, and it is derived from the server clock.
 
     ``failed_attempts`` is the counter after this call, also internal. It exists
     for tests and for non-sensitive operational metrics; it must never reach a
@@ -132,6 +136,25 @@ class IdentityVerificationLockoutResult:
 def _mismatch() -> CandidateIdentityVerificationResponse:
     return CandidateIdentityVerificationResponse(
         outcome=CandidateIdentityVerificationOutcome.MISMATCH
+    )
+
+
+def _remaining_lock_seconds(locked_until: datetime, now: datetime) -> int:
+    """Whole seconds left on an active lock, measured on the server clock.
+
+    Rounded up so a sub-second remainder never reports ``0`` while the lock is
+    still in force, and never negative. This is the only lockout duration that
+    crosses the API boundary; the expiry timestamp itself stays internal.
+    """
+
+    remaining = (locked_until - now).total_seconds()
+    return max(0, ceil(remaining))
+
+
+def _locked(remaining_seconds: int) -> CandidateIdentityVerificationResponse:
+    return CandidateIdentityVerificationResponse(
+        outcome=CandidateIdentityVerificationOutcome.LOCKED,
+        retry_after_seconds=remaining_seconds,
     )
 
 
@@ -249,10 +272,11 @@ def verify_candidate_identity_with_lockout(
         )
 
     # Step 4: an active lock rejects everything, including correct credentials.
+    # The counter is not touched: a rejected request must not extend the lock.
     active_lock = _active_lock(invitation, now)
     if active_lock is not None:
         return IdentityVerificationLockoutResult(
-            response=_mismatch(),
+            response=_locked(_remaining_lock_seconds(active_lock, now)),
             verification=CandidateIdentityVerificationResult(
                 response=_mismatch(), invitation=validation
             ),
@@ -302,8 +326,17 @@ def verify_candidate_identity_with_lockout(
     # Step 7: flush only. The caller owns the commit.
     db.flush()
 
+    # The attempt that reaches the threshold starts the lock, so its response is
+    # the lockout itself with the full duration, not a bare mismatch. Earlier
+    # failures stay the generic mismatch.
+    response = (
+        _locked(_remaining_lock_seconds(locked_until, now))
+        if locked_until is not None
+        else verification.response
+    )
+
     return IdentityVerificationLockoutResult(
-        response=verification.response,
+        response=response,
         verification=verification,
         is_locked=locked_until is not None,
         locked_until=locked_until,

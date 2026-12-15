@@ -238,6 +238,7 @@ def test_invalid_blank_malformed_and_unknown_tokens_are_safe(db, seeded, bad_tok
         key: None for key in (
             "exam_name", "exam_duration_minutes", "exam_available_from",
             "exam_available_until", "invitation_expires_at", "attempt_deadline_at",
+            "has_phone", "has_email",
         )
     }}
     assert validate(db, "unknown-token").outcome is Outcome.INVALID_TOKEN
@@ -636,8 +637,11 @@ def test_public_response_contains_no_private_data(db, seeded):
         candidate.id, invitation.id, exam.id, raw,
         hash_invitation_token(raw), candidate.email, candidate.phone,
     }
+    # Booleans are ints in Python, so the availability flags are excluded from
+    # the identifier comparison; they are checked as booleans below instead.
     assert not secret_values.intersection(
-        value for value in payload.values() if isinstance(value, (str, int))
+        value for value in payload.values()
+        if isinstance(value, (str, int)) and not isinstance(value, bool)
     )
     assert not {"candidate_id", "exam_id", "invitation_id", "attempt_id",
                 "token", "token_hash", "email", "phone"} & set(payload)
@@ -645,12 +649,17 @@ def test_public_response_contains_no_private_data(db, seeded):
     assert set(payload) == {
         "outcome", "exam_name", "exam_duration_minutes", "exam_available_from",
         "exam_available_until", "invitation_expires_at", "attempt_deadline_at",
+        "has_phone", "has_email",
     }
+    # Availability flags are booleans, never any part of the stored contact.
+    assert payload["has_phone"] is True
+    assert payload["has_email"] is True
     assert validate(db, "unknown").response.model_dump() == {
         "outcome": Outcome.INVALID_TOKEN,
         "exam_name": None, "exam_duration_minutes": None,
         "exam_available_from": None, "exam_available_until": None,
         "invitation_expires_at": None, "attempt_deadline_at": None,
+        "has_phone": None, "has_email": None,
     }
 
 

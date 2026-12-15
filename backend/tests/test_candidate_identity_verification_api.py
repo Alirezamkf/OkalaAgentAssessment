@@ -521,7 +521,7 @@ def test_five_failures_lock_for_exactly_900_seconds(client, db, clock):
 
     response = fail_five_times(client, raw)
 
-    assert response.json() == {"outcome": "Mismatch"}
+    assert response.json() == {"outcome": "Locked", "retry_after_seconds": 900}
     persisted = reload_invitation(db, invitation.id)
     assert persisted.failed_identity_attempts == 5
     assert persisted.identity_locked_until is not None
@@ -540,7 +540,7 @@ def test_active_lockout_rejects_correct_credentials(client, db, clock):
     response = post(client, raw, email="sara@example.com", phone="+989121234567")
 
     assert response.status_code == 200
-    assert response.json() == {"outcome": "Mismatch"}
+    assert response.json() == {"outcome": "Locked", "retry_after_seconds": 840}
 
 
 def test_lockout_expires_after_900_seconds(client, db, clock):
@@ -549,7 +549,7 @@ def test_lockout_expires_after_900_seconds(client, db, clock):
 
     clock["now"] = NOW + timedelta(seconds=899)
     still_locked = post(client, raw, email="sara@example.com", phone="+989121234567")
-    assert still_locked.json() == {"outcome": "Mismatch"}
+    assert still_locked.json() == {"outcome": "Locked", "retry_after_seconds": 1}
 
     clock["now"] = NOW + timedelta(seconds=900)
     after = post(client, raw, email="sara@example.com", phone="+989121234567")
@@ -586,7 +586,7 @@ def test_lockout_is_scoped_to_one_invitation(client, db):
     blocked = post(client, raw_one, email="sara@example.com", phone="+989121234567")
     allowed = post(client, raw_two, email="sara@example.com", phone="+989121234567")
 
-    assert blocked.json() == {"outcome": "Mismatch"}
+    assert blocked.json() == {"outcome": "Locked", "retry_after_seconds": 900}
     assert allowed.json() == {"outcome": "Verified"}
     assert reload_invitation(db, inv_one.id).failed_identity_attempts == 5
     assert reload_invitation(db, inv_two.id).failed_identity_attempts == 0
@@ -723,7 +723,11 @@ def test_verification_never_returns_exam_questions_images_or_answer_keys(client,
 
 
 def test_response_contains_only_the_generic_outcome(client, db):
-    """No counter, lock detail, candidate id, or contact value is returned."""
+    """No counter, candidate id, or contact value is returned.
+
+    The lockout response additionally carries the server-computed remaining
+    duration; nothing else is added for it either.
+    """
 
     exam, candidate, invitation, raw = seed(db)
 
@@ -732,12 +736,14 @@ def test_response_contains_only_the_generic_outcome(client, db):
 
     fail_five_times(client, raw)
     locked = post(client, raw, email="sara@example.com", phone="+989121234567")
-    assert set(locked.json()) == {"outcome"}
+    assert set(locked.json()) == {"outcome", "retry_after_seconds"}
+    assert locked.json()["outcome"] == "Locked"
+    assert locked.json()["retry_after_seconds"] == 900
 
     for response in (verified, locked):
         body = response.text.lower()
-        for marker in (*SECRET_MARKERS, "attempt", "lock", "900", "counter",
-                       "candidate", "invitation", "token"):
+        for marker in (*SECRET_MARKERS, "attempt", "counter",
+                       "candidate", "invitation", "token", "locked_until"):
             assert marker.lower() not in body
 
 

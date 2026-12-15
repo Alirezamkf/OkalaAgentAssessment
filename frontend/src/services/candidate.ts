@@ -199,12 +199,21 @@ export interface InvitationValidation {
   exam_available_until: string | null;
   invitation_expires_at: string | null;
   attempt_deadline_at: string | null;
+  /**
+   * Availability flags, never values. Present only for `Eligible` and
+   * `In Progress`; absent for every refusal so a dead link cannot be used to
+   * learn which contact details HR recorded.
+   */
+  has_phone?: boolean | null;
+  has_email?: boolean | null;
 }
 
-export type CandidateIdentityVerificationOutcome = "Verified" | "Mismatch";
+export type CandidateIdentityVerificationOutcome = "Verified" | "Mismatch" | "Locked";
 
 export interface CandidateIdentityVerificationResponse {
   outcome: CandidateIdentityVerificationOutcome;
+  /** Present only with `Locked`: remaining lockout seconds from the server. */
+  retry_after_seconds?: number | null;
 }
 
 export interface CandidateConsentSubmissionResponse {
@@ -246,7 +255,16 @@ export async function validateCandidateInvitation(
   return (await response.json()) as InvitationValidation;
 }
 
-/** Verify the contact identifiers registered for the invitation. */
+/**
+ * Verify the contact identifiers registered for the invitation.
+ *
+ * The Backend answers 200 for every identity outcome, including `Mismatch` and
+ * `Locked`, so a non-2xx response means the request itself was not usable:
+ * 400 for structurally unusable input (for example a national-format phone
+ * with no region) and 422 for a body that failed schema validation. Both are
+ * reported with the same generic message, which never says which field was
+ * wrong, and neither is presented as a network failure.
+ */
 export async function verifyCandidateIdentity(
   payload: {
     token: string;
@@ -257,7 +275,7 @@ export async function verifyCandidateIdentity(
   signal?: AbortSignal,
 ): Promise<CandidateIdentityVerificationResponse> {
   if (payload.token.length === 0) {
-    throw new CandidateApiError("ØªÙˆÚ©Ù† Ø¯Ø¹ÙˆØªâ€ŒÙ†Ø§Ù…Ù‡ Ø¯Ø± Ø¯Ø³ØªØ±Ø³ Ù†ÛŒØ³Øª.", 401);
+    throw new CandidateApiError("توکن دعوت‌نامه در دسترس نیست.", 401);
   }
 
   let response: Response;
@@ -270,13 +288,13 @@ export async function verifyCandidateIdentity(
       signal,
     });
   } catch {
-    throw new CandidateApiError("Ø§Ø±ØªØ¨Ø§Ø· Ø¨Ø§ Ø³Ø±ÙˆÛŒØ³ Ø¢Ø²Ù…ÙˆÙ† Ø¨Ø±Ù‚Ø±Ø§Ø± Ù†Ø´Ø¯.", 0);
+    throw new CandidateApiError("ارتباط با سرویس آزمون برقرار نشد.", 0);
   }
 
   if (!response.ok) {
     throw new CandidateApiError(
-      response.status === 422
-        ? "Ø§Ø·Ù„Ø§Ø¹Ø§Øª Ø§Ø­Ø±Ø§Ø² Ù‡ÙˆÛŒØª Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª."
+      response.status === 400 || response.status === 422
+        ? "اطلاعات واردشده برای احراز هویت معتبر نیست."
         : "احراز هویت امکان‌پذیر نیست.",
       response.status,
     );

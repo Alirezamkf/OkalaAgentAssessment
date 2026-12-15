@@ -102,13 +102,42 @@ def _invalid() -> InvitationValidationResult:
     )
 
 
+# Outcomes that let a candidate proceed to identity verification. Contact
+# availability is disclosed for these and for nothing else: a refusal must not
+# reveal which contact details HR recorded (FR-12, section 9).
+CONTACT_AVAILABILITY_OUTCOMES = frozenset(
+    {
+        InvitationValidationOutcome.ELIGIBLE,
+        InvitationValidationOutcome.IN_PROGRESS,
+    }
+)
+
+
+def _contact_availability(
+    outcome: InvitationValidationOutcome, candidate: Candidate
+) -> tuple[bool | None, bool | None]:
+    """Return the ``(has_phone, has_email)`` availability flags for an outcome.
+
+    Only presence is reported. The stored values themselves never leave this
+    module, and a refusal outcome reports nothing at all, so the response cannot
+    be used to probe whether a candidate exists or what contact details HR
+    recorded for them.
+    """
+
+    if outcome not in CONTACT_AVAILABILITY_OUTCOMES:
+        return None, None
+    return bool(candidate.phone), bool(candidate.email)
+
+
 def _response(
     outcome: InvitationValidationOutcome,
     *,
+    candidate: Candidate,
     exam: Exam,
     invitation: ExamInvitation,
     attempt: AssessmentAttempt | None,
 ) -> InvitationValidationResponse:
+    has_phone, has_email = _contact_availability(outcome, candidate)
     return InvitationValidationResponse(
         outcome=outcome,
         exam_name=exam.name,
@@ -121,6 +150,8 @@ def _response(
             if attempt is not None and attempt.deadline_at is not None
             else None
         ),
+        has_phone=has_phone,
+        has_email=has_email,
     )
 
 
@@ -133,7 +164,13 @@ def _result(
     attempt: AssessmentAttempt | None,
 ) -> InvitationValidationResult:
     return InvitationValidationResult(
-        response=_response(outcome, exam=exam, invitation=invitation, attempt=attempt),
+        response=_response(
+            outcome,
+            candidate=candidate,
+            exam=exam,
+            invitation=invitation,
+            attempt=attempt,
+        ),
         invitation=invitation,
         candidate=candidate,
         exam=exam,

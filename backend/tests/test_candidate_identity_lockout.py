@@ -304,7 +304,10 @@ def test_fifth_failure_activates_a_fifteen_minute_lock(db):
     db.commit()
 
     persisted = reload_invitation(db, invitation.id)
-    assert result.response.outcome is Outcome.MISMATCH
+    # The attempt that reaches the threshold reports the lock itself, with the
+    # full remaining duration measured on the server clock.
+    assert result.response.outcome is Outcome.LOCKED
+    assert result.response.retry_after_seconds == 900
     assert result.is_locked is True
     assert persisted.failed_identity_attempts == 5
     assert persisted.identity_locked_until is not None
@@ -349,7 +352,8 @@ def test_attempt_during_active_lock_is_rejected(db):
 
     result = verify(db, wrong(raw), at=NOW + timedelta(minutes=1))
 
-    assert result.response.outcome is Outcome.MISMATCH
+    assert result.response.outcome is Outcome.LOCKED
+    assert result.response.retry_after_seconds == 840
     assert result.is_locked is True
 
 
@@ -361,7 +365,8 @@ def test_correct_credentials_are_rejected_during_an_active_lock(db):
 
     result = verify(db, right(raw), at=NOW + timedelta(minutes=1))
 
-    assert result.response.outcome is Outcome.MISMATCH
+    assert result.response.outcome is Outcome.LOCKED
+    assert result.response.retry_after_seconds == 840
     assert result.verified is False
     assert result.is_locked is True
 
@@ -398,11 +403,13 @@ def test_request_is_rejected_throughout_the_lock_and_eligible_after_expiry(db):
     hr, exam, candidate, invitation, raw = seed(db)
     lock_invitation(db, raw)
 
-    # Every minute inside the window is still locked.
+    # Every minute inside the window is still locked, and the remaining time
+    # reported is the server's own countdown, not the candidate's.
     for minute in range(1, 15):
         result = verify(db, right(raw), at=NOW + timedelta(minutes=minute))
         assert result.is_locked is True
-        assert result.response.outcome is Outcome.MISMATCH
+        assert result.response.outcome is Outcome.LOCKED
+        assert result.response.retry_after_seconds == 900 - minute * 60
 
     # One second before expiry: still locked.
     just_before = verify(db, right(raw), at=NOW + timedelta(seconds=899))
@@ -445,9 +452,9 @@ def test_failure_immediately_after_expiry_starts_a_new_lock(db):
     result = verify(db, wrong(raw), at=relock_at)
     db.commit()
 
-    # The response is still the single generic outcome.
-    assert result.response.outcome is Outcome.MISMATCH
-    assert result.response.model_dump_json() == '{"outcome":"Mismatch"}'
+    # The response reports the new lock with its full duration.
+    assert result.response.outcome is Outcome.LOCKED
+    assert result.response.retry_after_seconds == 900
     assert result.is_locked is True
 
     persisted = reload_invitation(db, invitation.id)
@@ -473,7 +480,8 @@ def test_new_lock_after_expiry_rejects_attempts_again(db):
 
     # Correct credentials are still refused inside the new window.
     blocked = verify(db, right(raw), at=relock_at + timedelta(minutes=1))
-    assert blocked.response.outcome is Outcome.MISMATCH
+    assert blocked.response.outcome is Outcome.LOCKED
+    assert blocked.response.retry_after_seconds == 840
     assert blocked.is_locked is True
 
     # And the counter does not move while the new lock is active.
@@ -596,7 +604,7 @@ def test_locked_invitation_does_not_block_the_candidates_other_invitation(db):
     db.commit()
 
     assert blocked.is_locked is True
-    assert blocked.response.outcome is Outcome.MISMATCH
+    assert blocked.response.outcome is Outcome.LOCKED
     assert allowed.is_locked is False
     assert allowed.response.outcome is Outcome.VERIFIED
 
@@ -657,7 +665,8 @@ def test_lockout_survives_a_new_database_session(tmp_path: Path):
         # And the policy still holds through that new session.
         result = verify(second_session, right(raw), at=NOW + timedelta(minutes=1))
         assert result.is_locked is True
-        assert result.response.outcome is Outcome.MISMATCH
+        assert result.response.outcome is Outcome.LOCKED
+        assert result.response.retry_after_seconds == 840
 
     engine.dispose()
 
@@ -792,6 +801,8 @@ def test_lockout_does_not_change_candidate_contact_details(db):
 
 
 def test_response_never_reveals_counters_or_lock_details(db):
+    """The lockout response carries the outcome and the duration, nothing else."""
+
     hr, exam, candidate, invitation, raw = seed(db)
 
     for _ in range(IDENTITY_LOCKOUT_THRESHOLD):
@@ -799,24 +810,41 @@ def test_response_never_reveals_counters_or_lock_details(db):
         db.commit()
 
     payload = result.response.model_dump_json()
-    assert payload == '{"outcome":"Mismatch"}'
+    assert payload == '{"outcome":"Locked","retry_after_seconds":900}'
     for forbidden in (
-        "attempt", "lock", "900", "counter", "sara", "example.com",
-        "98912", "candidate", "token", "invitation", "email", "phone",
+        "attempt", "counter", "sara", "example.com", "98912", "candidate",
+        "token", "invitation", "email", "phone", "locked_until",
     ):
         assert forbidden not in payload.lower()
 
 
-def test_locked_and_wrong_identity_are_indistinguishable_to_the_caller(db):
-    """Section 9: the response must not reveal that a lock is in effect."""
+def test_locked_is_distinguishable_from_a_wrong_identity(db):
+    """FR-11: the Frontend must be able to tell a lock from a wrong identifier.
 
-    hr, exam, candidate, invitation, raw = seed(db)
-    lock_invitation(db, raw)
+    The two outcomes differ, but the lockout response still reveals nothing
+    about which identifier was wrong or how many attempts were made.
+    """
 
-    locked = verify(db, right(raw), at=NOW + timedelta(minutes=1))
-    wrong_identity = verify(db, wrong(raw), at=NOW + timedelta(minutes=1))
+    hr = make_hr(db)
+    exam_one = make_exam(db, hr, exam_id=1, name="Backend Exam")
+    exam_two = make_exam(db, hr, exam_id=2, name="Frontend Exam")
+    candidate = make_candidate(db)
+    inv_one, raw_one = make_invitation(db, exam_one, candidate, invitation_id=1)
+    inv_two, raw_two = make_invitation(db, exam_two, candidate, invitation_id=2)
+    db.commit()
 
-    assert locked.response == wrong_identity.response
+    lock_invitation(db, raw_one)
+
+    locked = verify(db, right(raw_one), at=NOW + timedelta(minutes=1))
+    wrong_identity = verify(db, wrong(raw_two), at=NOW + timedelta(minutes=1))
+
+    assert locked.is_locked is True
+    assert locked.response.outcome is Outcome.LOCKED
+    assert locked.response.retry_after_seconds == 840
+    assert wrong_identity.is_locked is False
+    assert wrong_identity.response.outcome is Outcome.MISMATCH
+    assert wrong_identity.response.retry_after_seconds is None
+    assert locked.response != wrong_identity.response
 
 
 def test_input_errors_never_contain_the_token_or_contacts(db):

@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/refs -- MediaRecorder refs are read only by event handlers/effects. */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
@@ -30,19 +30,46 @@ import {
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import { isBackendTerminalOutcome, secondsUntilBackendDeadline } from './recoveryExpiry.mjs';
+import {
+  buildIdentityPayload,
+  clearStoredLockout,
+  detectBrowser,
+  isSupportedBrowser,
+  lockoutDeadlineFrom,
+  loginFieldsFor,
+  noopSubscribe,
+  parseStoredLockout,
+  readStoredLockoutRaw,
+  remainingLockoutSeconds,
+  sessionLockoutStorage,
+  storeLockout,
+  subscribeLockout,
+} from './loginFlow.mjs';
 import '@/styles/candidate/portal.css';
 
-type CandidateLoginPreview =
-  | 'both'
-  | 'phone_only'
-  | 'email_only'
-  | 'validation_error'
-  | 'lockout'
-  | 'expired'
-  | 'cancelled'
-  | 'unsupported_browser';
-
 type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted' | 'terminal';
+
+/**
+ * Login state for one invitation token. Keeping the token alongside the values
+ * means a different invitation never inherits the previous one's typed
+ * identifiers or identity result.
+ */
+interface LoginState {
+  token: string;
+  phone: string;
+  email: string;
+  identityError: string | null;
+  identityVerified: boolean;
+  isVerifyingIdentity: boolean;
+}
+
+const EMPTY_LOGIN: Omit<LoginState, 'token'> = {
+  phone: '',
+  email: '',
+  identityError: null,
+  identityVerified: false,
+  isVerifyingIdentity: false,
+};
 
 /**
  * One question as the candidate API delivers it.
@@ -104,11 +131,45 @@ export const CandidatePortalView: React.FC = () => {
   }, [invitationToken, sessionGenerationOverride]);
 
   const [step, setStep] = useState<CandidateStep>('login');
-  const [loginMode, setLoginMode] = useState<CandidateLoginPreview>('both');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
+  // Browser support is a Frontend-only check. It runs on the client only; the
+  // server snapshot is `null`, so the first paint is identical on both sides
+  // and an unsupported browser sees the message before it can start the flow.
+  const browserSupported = useSyncExternalStore(
+    noopSubscribe,
+    () => isSupportedBrowser(detectBrowser(navigator.userAgent)),
+    () => null,
+  );
+  // Every piece of login state belongs to one invitation token. It is stored
+  // with the token it was collected for, so a token change yields a clean
+  // login state without an effect or a render-time reset.
+  const [loginState, setLoginState] = useState<LoginState>(() => ({
+    token: invitationToken,
+    ...EMPTY_LOGIN,
+  }));
+  const login: LoginState =
+    loginState.token === invitationToken
+      ? loginState
+      : { token: invitationToken, ...EMPTY_LOGIN };
+  const updateLogin = useCallback(
+    (patch: Partial<Omit<LoginState, 'token'>>) => {
+      setLoginState((previous) => ({
+        ...(previous.token === invitationToken ? previous : { token: invitationToken, ...EMPTY_LOGIN }),
+        ...patch,
+      }));
+    },
+    [invitationToken],
+  );
+  const phone = login.phone;
+  const email = login.email;
+  const identityError = login.identityError;
+  const identityVerified = login.identityVerified;
+  const isVerifyingIdentity = login.isVerifyingIdentity;
+  const setPhone = (value: string) => updateLogin({ phone: value });
+  const setEmail = (value: string) => updateLogin({ email: value });
+  const setIdentityError = (value: string | null) => updateLogin({ identityError: value });
+  const setIdentityVerified = (value: boolean) => updateLogin({ identityVerified: value });
+  const setIsVerifyingIdentity = (value: boolean) => updateLogin({ isVerifyingIdentity: value });
   const [phoneRegion] = useState('IR');
-  const [lockSeconds, setLockSeconds] = useState(54);
   const [consentAgreed, setConsentAgreed] = useState(true);
   const [isSubmittingConsent, setIsSubmittingConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
@@ -118,9 +179,39 @@ export const CandidatePortalView: React.FC = () => {
   const [invitation, setInvitation] = useState<InvitationValidation | null>(null);
   const [invitationTokenForState, setInvitationTokenForState] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
-  const [identityVerified, setIdentityVerified] = useState(false);
-  const [identityError, setIdentityError] = useState<string | null>(null);
-  const [isVerifyingIdentity, setIsVerifyingIdentity] = useState(false);
+
+  // The lockout deadline is stored per invitation in session storage so an
+  // active lock survives a page refresh. It is only a display hint: the
+  // Backend rejects any request made during a lock regardless of this value.
+  const lockoutStorage = sessionLockoutStorage();
+  const storedLockoutRaw = useSyncExternalStore(
+    subscribeLockout,
+    () => readStoredLockoutRaw(lockoutStorage, invitationToken),
+    () => null,
+  );
+  const lockoutDeadline = parseStoredLockout(storedLockoutRaw);
+  const [lockoutTick, setLockoutTick] = useState(() => Date.now());
+  const lockSeconds =
+    lockoutDeadline === null
+      ? 0
+      : remainingLockoutSeconds(lockoutDeadline, lockoutTick);
+  const isLockedOut = lockSeconds > 0;
+
+  // Tick the countdown while a lock is active, and drop the stored entry once
+  // the server-reported duration has elapsed. Re-enabling the button only
+  // follows that elapsed time; the Backend still rejects any request it
+  // considers locked, and a new `Locked` response re-anchors the countdown.
+  useEffect(() => {
+    if (!isLockedOut) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      if (lockoutDeadline !== null && remainingLockoutSeconds(lockoutDeadline, now) === 0) {
+        clearStoredLockout(lockoutStorage, invitationToken);
+      }
+      setLockoutTick(now);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isLockedOut, lockoutDeadline, lockoutStorage, invitationToken]);
 
   const usableInvitation =
     invitationTokenForState === invitationToken ? invitation : null;
@@ -255,7 +346,7 @@ export const CandidatePortalView: React.FC = () => {
         if (!signal?.aborted) setIsLoadingQuestion(false);
       }
     },
-    [invitationToken, candidateSession],
+    [invitationToken, candidateSession, setAnswers],
   );
 
   useEffect(() => {
@@ -278,14 +369,6 @@ export const CandidatePortalView: React.FC = () => {
         : Promise.reject(new Error('Candidate session is unavailable')),
     [invitationToken, candidateSession],
   );
-
-  useEffect(() => {
-    if (loginMode !== 'lockout') return;
-    const id = window.setInterval(() => {
-      setLockSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [loginMode]);
 
   useEffect(() => {
     if (step !== 'consent' && step !== 'equipment' && step !== 'exam') return;
@@ -327,25 +410,41 @@ export const CandidatePortalView: React.FC = () => {
     };
   }, [step, isResuming]);
 
-  const handleLoginModeChange = (mode: CandidateLoginPreview) => {
-    if (mode === 'lockout') setLockSeconds(54);
-    setLoginMode(mode);
-  };
+  const loginFields = loginFieldsFor(usableInvitation);
 
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (browserSupported === false) return;
+    if (isLockedOut) return;
     if (isValidatingInvitation || !usableInvitation || effectiveInvitationError) {
       showToast(effectiveInvitationError ?? 'در حال بررسی دعوت‌نامه هستیم.', 'error');
       return;
     }
     setIdentityError(null);
     setIsVerifyingIdentity(true);
-    void verifyCandidateIdentity({
-      token: invitationToken,
-      ...(email.trim() ? { email: email.trim() } : {}),
-      ...(phone.trim() ? { phone: phone.trim(), phone_region: phoneRegion } : {}),
-    })
+    void verifyCandidateIdentity(
+      buildIdentityPayload(
+        invitationToken,
+        { email, phone, phoneRegion },
+        loginFields,
+      ),
+    )
       .then((result) => {
+        if (result.outcome === 'Locked') {
+          // The server is authoritative for the remaining duration; the local
+          // deadline is anchored to it and survives a refresh.
+          const deadline = lockoutDeadlineFrom(
+            Date.now(),
+            result.retry_after_seconds ?? 0,
+          );
+          setIdentityVerified(false);
+          setIdentityError(null);
+          if (deadline !== null) {
+            storeLockout(lockoutStorage, invitationToken, deadline);
+            setLockoutTick(Date.now());
+          }
+          return;
+        }
         if (result.outcome !== 'Verified') {
           setIdentityVerified(false);
           setIdentityError('اطلاعات واردشده با دعوت‌نامه مطابقت ندارد.');
@@ -353,6 +452,7 @@ export const CandidatePortalView: React.FC = () => {
         }
         setIdentityVerified(true);
         setIdentityError(null);
+        clearStoredLockout(lockoutStorage, invitationToken);
         const session = candidateSession ?? getCandidateSession(invitationToken);
         return reenterCandidateAssessment(invitationToken, session).then((state) => {
           if (state.session_generation !== null) {
@@ -782,70 +882,13 @@ export const CandidatePortalView: React.FC = () => {
       </header>
 
       <main className="candidate-main flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-8">
-        {/* STEP 1: CANDIDATE LOGIN (8 States) */}
+        {/* STEP 1: CANDIDATE LOGIN */}
         {step === 'login' && (
           <div className="space-y-5 max-w-lg mx-auto">
             {renderStepper(1)}
-            {/* 8-State Preview Bar */}
-            <div className="bg-surface-card border border-border-hairline rounded-2xl p-2.5 shadow-xs space-y-2">
-              <p className="text-[11px] font-bold text-text-muted px-1">
-                پیش‌نمایش ۸ وضعیت ورود داوطلب:
-              </p>
-              <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    { id: 'both', label: 'موبایل + ایمیل' },
-                    { id: 'phone_only', label: 'فقط موبایل' },
-                    { id: 'email_only', label: 'فقط ایمیل' },
-                    { id: 'validation_error', label: 'خطای اعتبارسنجی' },
-                    { id: 'lockout', label: 'مسدودی ۵۴ ثانیه' },
-                    { id: 'expired', label: 'منقضی‌شده' },
-                    { id: 'cancelled', label: 'لغوشده' },
-                    { id: 'unsupported_browser', label: 'مرورگر نامعتبر' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleLoginModeChange(m.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                      loginMode === m.id
-                        ? 'candidate-preview-active text-white'
-                        : 'bg-surface text-text-secondary hover:text-text-main'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
 
             <div className="bg-surface-card rounded-[20px] border border-border-hairline shadow-lg p-6 sm:p-8">
-              {loginMode === 'expired' ? (
-                <div className="text-center py-6 space-y-4">
-                  <div className="w-16 h-16 rounded-2xl bg-warning-light text-warning flex items-center justify-center mx-auto">
-                    <span className="material-symbols-outlined text-[34px]">link_off</span>
-                  </div>
-                  <h2 className="text-[20px] font-extrabold text-text-main">
-                    لینک دعوت آزمون منقضی شده است
-                  </h2>
-                  <p className="text-[13px] text-text-secondary leading-relaxed">
-                    مهلت اعتبار لینک اختصاصی شما به پایان رسیده است. لطفاً برای دریافت لینک جدید با واحد جذب منابع انسانی اکالا تماس بگیرید.
-                  </p>
-                </div>
-              ) : loginMode === 'cancelled' ? (
-                <div className="text-center py-6 space-y-4">
-                  <div className="w-16 h-16 rounded-2xl candidate-state-error text-error flex items-center justify-center mx-auto">
-                    <span className="material-symbols-outlined text-[34px]">block</span>
-                  </div>
-                  <h2 className="text-[20px] font-extrabold text-text-main">
-                    این آزمون لغو شده است
-                  </h2>
-                  <p className="text-[13px] text-text-secondary leading-relaxed">
-                    نشست ارزیابی توسط کارشناس منابع انسانی لغو گردیده و امکان ورود مجدد با این توکن وجود ندارد.
-                  </p>
-                </div>
-              ) : loginMode === 'unsupported_browser' ? (
+              {browserSupported === false ? (
                 <div className="text-center py-6 space-y-4">
                   <div className="w-16 h-16 rounded-2xl bg-info-light text-info flex items-center justify-center mx-auto">
                     <span className="material-symbols-outlined text-[34px]">browser_not_supported</span>
@@ -854,7 +897,7 @@ export const CandidatePortalView: React.FC = () => {
                     مرورگر فعلی پشتیبانی نمی‌شود
                   </h2>
                   <p className="text-[13px] text-text-secondary leading-relaxed">
-                    برای دسترسی به وب‌کم، میکروفون و اشتراک‌گذاری صفحه، لطفاً از آخرین نسخه Google Chrome یا Microsoft Edge روی دسکتاپ استفاده نمایید.
+                    برای ورود به آزمون، لطفاً از آخرین نسخه Google Chrome یا Microsoft Edge روی دسکتاپ استفاده نمایید.
                   </p>
                 </div>
               ) : (
@@ -873,7 +916,6 @@ export const CandidatePortalView: React.FC = () => {
                       {invitationProblem
                         ? 'دعوت‌نامه معتبر نیست'
                         : `دعوت‌نامه معتبر: ${invitation?.exam_name ?? 'داوطلب گرامی'}`}
-                      دعوت‌نامه معتبر
                     </span>
                     <h1 className="text-[22px] font-extrabold text-text-main mb-1">
                       ورود به آزمون تخصصی اکالا
@@ -894,18 +936,23 @@ export const CandidatePortalView: React.FC = () => {
                     </div>
                   )}
 
-                  {loginMode === 'lockout' && lockSeconds > 0 && (
-                    <div className="candidate-state-warning mb-5 border border-warning/30 rounded-xl p-3.5 text-[12.5px] flex items-center justify-between">
-                      <span>تلاش ناموفق بیش از حد؛ زمان انتظار:</span>
-                      <span className="font-extrabold text-primary tabular-nums">
-                        {formatTimeCountdownFa(lockSeconds)}
-                      </span>
-                    </div>
-                  )}
-
-                  {loginMode === 'validation_error' && (
-                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
-                      شماره همراه یا ایمیل وارد شده با اطلاعات ثبت‌شده در دعوت‌نامه مطابقت ندارد.
+                  {isLockedOut && (
+                    <div
+                      className="candidate-state-warning mb-5 border border-warning/30 rounded-xl p-3.5 text-[12.5px] space-y-1.5"
+                      role="alert"
+                    >
+                      <p className="font-semibold text-text-main">
+                        ورود موقتاً مسدود شده است
+                      </p>
+                      <p className="text-text-secondary">
+                        به دلیل تلاش‌های ناموفق متعدد، امکان ورود برای مدت محدودی وجود ندارد. لطفاً پس از پایان زمان زیر دوباره تلاش کنید.
+                      </p>
+                      <p className="flex items-center justify-between">
+                        <span>زمان باقی‌مانده:</span>
+                        <span className="font-extrabold text-primary tabular-nums">
+                          {formatTimeCountdownFa(lockSeconds)}
+                        </span>
+                      </p>
                     </div>
                   )}
 
@@ -916,13 +963,13 @@ export const CandidatePortalView: React.FC = () => {
                   )}
 
                   {identityError && (
-                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium">
+                    <div className="candidate-state-error mb-5 border border-error/25 rounded-xl p-3.5 text-[12.5px] text-error font-medium" role="alert">
                       {identityError}
                     </div>
                   )}
 
                   <form onSubmit={handleLoginSubmit} className="space-y-4">
-                    {loginMode !== 'email_only' && (
+                    {loginFields.showPhone && (
                       <div>
                         <label className="block text-[12.5px] font-semibold text-text-main mb-1.5">
                           شماره تلفن همراه
@@ -932,12 +979,13 @@ export const CandidatePortalView: React.FC = () => {
                           dir="ltr"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
-                          className="w-full h-11 px-4 rounded-xl border border-border-hairline bg-surface text-left font-mono text-[14px] focus:bg-white focus:outline-none focus:border-primary"
+                          disabled={isLockedOut}
+                          className="w-full h-11 px-4 rounded-xl border border-border-hairline bg-surface text-left font-mono text-[14px] focus:bg-white focus:outline-none focus:border-primary disabled:opacity-60"
                         />
                       </div>
                     )}
 
-                    {loginMode !== 'phone_only' && (
+                    {loginFields.showEmail && (
                       <div>
                         <label className="block text-[12.5px] font-semibold text-text-main mb-1.5">
                           آدرس ایمیل
@@ -947,14 +995,22 @@ export const CandidatePortalView: React.FC = () => {
                           dir="ltr"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          className="w-full h-11 px-4 rounded-xl border border-border-hairline bg-surface text-left font-mono text-[14px] focus:bg-white focus:outline-none focus:border-primary"
+                          disabled={isLockedOut}
+                          className="w-full h-11 px-4 rounded-xl border border-border-hairline bg-surface text-left font-mono text-[14px] focus:bg-white focus:outline-none focus:border-primary disabled:opacity-60"
                         />
                       </div>
                     )}
 
                     <button
                       type="submit"
-                      disabled={isValidatingInvitation || isVerifyingIdentity || !usableInvitation || Boolean(effectiveInvitationError) || (loginMode === 'lockout' && lockSeconds > 0)}
+                      disabled={
+                        browserSupported !== true ||
+                        isValidatingInvitation ||
+                        isVerifyingIdentity ||
+                        !usableInvitation ||
+                        Boolean(effectiveInvitationError) ||
+                        isLockedOut
+                      }
                       className="w-full h-11 rounded-xl bg-primary hover:bg-primary-hover text-white font-bold text-[14px] shadow-sm transition-colors disabled:opacity-50"
                     >
                       تأیید و ورود به مرحله بعد

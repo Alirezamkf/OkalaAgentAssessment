@@ -57,6 +57,14 @@ class InvitationValidationResponse(StrictModel):
     options, answers or scores. Only scheduling metadata needed by a candidate
     is exposed, and it is absent entirely for an invalid token so that the
     response cannot reveal whether a candidate or exam exists.
+
+    ``has_phone`` / ``has_email`` are *availability* flags, never values: they
+    tell the Frontend which identity field to render for this invitation and
+    carry no part of the registered phone number or email address. They are
+    populated only for the outcomes that let a candidate proceed to identity
+    verification (``Eligible`` and ``In Progress``) and stay ``None`` for every
+    refusal, so an invalid, expired, cancelled or not-yet-active link cannot be
+    used to probe which contact details HR recorded.
     """
 
     outcome: InvitationValidationOutcome
@@ -66,3 +74,5 @@ class InvitationValidationResponse(StrictModel):
     exam_available_until: datetime | None = None
     invitation_expires_at: datetime | None = None
     attempt_deadline_at: datetime | None = None
+    has_phone: bool | None = None
+    has_email: bool | None = None

@@ -252,7 +252,7 @@ def normalize_identity_contact(
 
 
 class CandidateIdentityVerificationOutcome(str, Enum):
-    """The only two results the PRD permits this exchange to report.
+    """The results this exchange may report.
 
     There is deliberately no "email mismatch" or "phone mismatch" member: FR-12
     and section 9 require one generic no-match message so the response cannot be
@@ -260,25 +260,40 @@ class CandidateIdentityVerificationOutcome(str, Enum):
     "candidate not found" member, because section 9 requires an invalid link to
     look identical whether or not a candidate exists.
 
+    ``LOCKED`` is the FR-11 fifteen-minute lockout. It is reported separately
+    from ``MISMATCH`` so the Frontend can show the candidate the lock guidance
+    and stop accepting submissions, instead of inviting a retry that cannot
+    succeed. It reveals only that the link is temporarily restricted and for how
+    long; it never says which identifier was wrong, whether a candidate exists,
+    or how many attempts were made.
+
     The values are English status names, which NFR-10 confines to data and
     reports; the Frontend renders the Persian wording.
     """
 
     VERIFIED = "Verified"
     MISMATCH = "Mismatch"
+    LOCKED = "Locked"
 
 
 class CandidateIdentityVerificationResponse(StrictModel):
     """Minimal, privacy-safe result of an identity-verification attempt.
 
-    Carries one field and nothing else. Deliberately absent: the candidate
-    database id, ``candidate_code``, the invitation token or its digest, the
-    stored email or phone, the exam or invitation id, questions, options,
-    answer keys, scores, and any indication of which identifier failed.
+    Deliberately absent: the candidate database id, ``candidate_code``, the
+    invitation token or its digest, the stored email or phone, the exam or
+    invitation id, questions, options, answer keys, scores, and any indication
+    of which identifier failed.
 
-    A single ``outcome`` field is what makes FR-12's "the error message does not
-    say which field is wrong" a property of the type rather than a convention a
-    future caller could break: there is no field to put that detail in.
+    ``outcome`` is what makes FR-12's "the error message does not say which
+    field is wrong" a property of the type rather than a convention a future
+    caller could break: there is no field to put that detail in.
+
+    ``retry_after_seconds`` is present only with ``Locked``. It is the remaining
+    lockout duration measured on the authoritative server clock, so the
+    Frontend can count down without trusting a browser clock and can re-sync
+    from the next response. It is ``None`` for every other outcome, which keeps
+    the field from becoming a channel for anything else.
     """
 
     outcome: CandidateIdentityVerificationOutcome
+    retry_after_seconds: int | None = None

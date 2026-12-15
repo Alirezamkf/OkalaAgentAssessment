@@ -190,6 +190,8 @@ def test_valid_eligible_invitation(client, seeded):
         "exam_available_until": (NOW + DAY).isoformat().replace("+00:00", "Z"),
         "invitation_expires_at": (NOW + DAY).isoformat().replace("+00:00", "Z"),
         "attempt_deadline_at": None,
+        "has_phone": True,
+        "has_email": True,
     }
 
 
@@ -204,6 +206,8 @@ def test_invalid_unknown_token_is_safe(client, seeded):
         "exam_available_until": None,
         "invitation_expires_at": None,
         "attempt_deadline_at": None,
+        "has_phone": None,
+        "has_email": None,
     }
 
 
@@ -307,6 +311,7 @@ def test_response_contains_no_protected_information(client, db, seeded):
     assert set(body) == {
         "outcome", "exam_name", "exam_duration_minutes", "exam_available_from",
         "exam_available_until", "invitation_expires_at", "attempt_deadline_at",
+        "has_phone", "has_email",
     }
     for forbidden in (
         raw, hash_invitation_token(raw), candidate.email, candidate.phone,

@@ -542,7 +542,7 @@ def test_mismatch_response_carries_no_detail(db):
     result = verify(db, make_request(raw, email="wrong@example.com"))
     payload = result.response.model_dump_json()
 
-    assert payload == '{"outcome":"Mismatch"}'
+    assert payload == '{"outcome":"Mismatch","retry_after_seconds":null}'
     for forbidden in (
         "sara", "example.com", "98912", "candidate", "token",
         "invitation", "exam", "email", "phone",
@@ -893,7 +893,7 @@ def test_result_does_not_expose_contact_details_or_ids(db):
 
     result = verify(db, make_request(raw, email="sara@example.com", phone="+989121234567"))
 
-    assert set(result.response.model_dump()) == {"outcome"}
+    assert set(result.response.model_dump()) == {"outcome", "retry_after_seconds"}
     serialized = result.response.model_dump_json()
     assert raw not in serialized
     assert hash_invitation_token(raw) not in serialized

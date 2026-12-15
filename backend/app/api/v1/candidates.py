@@ -467,6 +467,7 @@ def validate_invitation(
 @router.post(
     "/identity-verification",
     response_model=CandidateIdentityVerificationResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
 )
 def verify_identity(
@@ -485,19 +486,24 @@ def verify_identity(
     id is accepted, and the request contract rejects unknown fields, so identity
     verification cannot be redirected to another candidate by supplying one.
 
-    Every outcome the PRD permits is a 200 carrying the single generic
-    ``outcome`` field:
+    Every outcome the PRD permits is a 200 carrying the ``outcome`` field:
 
     * ``Verified`` when any one registered contact identifier matched and every
       identifier the candidate submitted agrees with the record. A candidate who
       has both email and phone on record may sign in with either one alone.
-    * ``Mismatch`` for a wrong identifier, an invalid or unusable invitation, and
-      an active lockout. These are deliberately indistinguishable, so the
-      response cannot reveal which contact field was wrong (FR-12), whether a
-      candidate exists behind the token (section 9), or that a lock is in effect.
+    * ``Mismatch`` for a wrong identifier or an invalid or unusable invitation.
+      These are deliberately indistinguishable, so the response cannot reveal
+      which contact field was wrong (FR-12) or whether a candidate exists behind
+      the token (section 9).
+    * ``Locked`` while the FR-11 fifteen-minute lockout is active, with
+      ``retry_after_seconds`` measured on the server clock. It is distinguishable
+      from ``Mismatch`` so the Frontend can show the lock guidance and stop
+      accepting submissions, and it still says nothing about which identifier was
+      wrong or how many attempts were made.
 
-    The lockout fields on the service result are internal and are never
-    serialized: the response model has one field and no place to put them.
+    The internal lockout fields on the service result (``is_locked``,
+    ``locked_until``, ``failed_attempts``) are never serialized: the response
+    model carries only the outcome and the remaining duration.
 
     This endpoint only verifies identity. It creates no assessment attempt, starts
     or resumes nothing, collects no consent, performs no camera or screen check,
@@ -533,8 +539,9 @@ def verify_identity(
         db.rollback()
         raise
 
-    # Only the generic outcome crosses the boundary. ``result.is_locked``,
-    # ``result.locked_until`` and ``result.failed_attempts`` stay internal.
+    # Only the outcome and, for a lock, the remaining duration cross the
+    # boundary. ``result.is_locked``, ``result.locked_until`` and
+    # ``result.failed_attempts`` stay internal.
     return result.response
 
 

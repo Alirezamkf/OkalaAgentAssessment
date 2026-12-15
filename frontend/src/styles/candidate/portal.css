@@ -234,10 +234,6 @@
   accent-color: var(--candidate-primary);
 }
 
-.candidate-portal .candidate-preview-active {
-  background-color: var(--candidate-dark);
-}
-
 .candidate-portal .candidate-state-warning {
   background-color: var(--candidate-warning-surface);
   border-color: var(--candidate-warning-border);

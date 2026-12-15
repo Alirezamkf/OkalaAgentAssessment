@@ -301,9 +301,16 @@ def test_candidate_identifiers_are_not_part_of_the_contract() -> None:
 
 
 def test_response_has_exactly_one_field() -> None:
-    """The response type leaves nowhere to put a leaked detail."""
+    """The response type leaves nowhere to put a leaked detail.
 
-    assert set(CandidateIdentityVerificationResponse.model_fields) == {"outcome"}
+    The only addition is ``retry_after_seconds``, which exists so the Frontend
+    can count down an active lockout from the server's own figure.
+    """
+
+    assert set(CandidateIdentityVerificationResponse.model_fields) == {
+        "outcome",
+        "retry_after_seconds",
+    }
 
 
 def test_response_rejects_any_additional_field() -> None:
@@ -333,7 +340,7 @@ def test_success_response_contains_no_private_data() -> None:
     )
     payload = response.model_dump_json()
 
-    assert json.loads(payload) == {"outcome": "Verified"}
+    assert json.loads(payload) == {"outcome": "Verified", "retry_after_seconds": None}
     for forbidden in (
         "candidate",
         "token",
@@ -358,7 +365,7 @@ def test_outcome_has_no_field_specific_member() -> None:
 
     members = {member.name for member in CandidateIdentityVerificationOutcome}
 
-    assert members == {"VERIFIED", "MISMATCH"}
+    assert members == {"VERIFIED", "MISMATCH", "LOCKED"}
     for forbidden in ("EMAIL", "PHONE", "CONTACT", "NOT_FOUND", "UNKNOWN"):
         assert not any(forbidden in member for member in members)
 
@@ -368,7 +375,19 @@ def test_mismatch_outcome_is_a_single_generic_value() -> None:
         outcome=CandidateIdentityVerificationOutcome.MISMATCH
     )
 
-    assert response.model_dump() == {"outcome": "Mismatch"}
+    assert response.model_dump() == {"outcome": "Mismatch", "retry_after_seconds": None}
+
+
+def test_locked_outcome_carries_only_the_remaining_duration() -> None:
+    response = CandidateIdentityVerificationResponse(
+        outcome=CandidateIdentityVerificationOutcome.LOCKED,
+        retry_after_seconds=840,
+    )
+
+    assert response.model_dump() == {
+        "outcome": "Locked",
+        "retry_after_seconds": 840,
+    }
 
 
 # ---------------------------------------------------------------------------
