@@ -37,3 +37,60 @@ class RecordingResourceStorage(Protocol):
         """
 
         ...
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+
+class RecordingContentRangeError(RecordingResourceStorageError):
+    """The requested byte range cannot be served by the storage resource."""
+
+
+class RecordingContentRangeUnsupportedError(RecordingContentRangeError):
+    """The storage provider does not support partial reads for this resource."""
+
+
+class RecordingContentNotFinalizedError(RecordingResourceStorageError):
+    """The resource is absent or its final storage operation is not complete."""
+
+
+@dataclass(frozen=True)
+class StoredRecordingContent:
+    """Provider-neutral streaming result; contains no storage location or secret."""
+
+    body: Iterator[bytes]
+    content_type: str
+    content_length: int
+    total_length: int
+    range_start: int
+    range_end: int
+
+    @property
+    def partial(self) -> bool:
+        """Whether this result represents a byte-range response."""
+        return self.range_start != 0 or self.content_length != self.total_length
+
+
+@runtime_checkable
+class RecordingContentStorage(Protocol):
+    """Provider-independent, finalized-only streaming storage contract.
+
+    Implementations must atomically verify finalized-object availability and
+    open a streaming reader. They must not return URLs, paths, credentials, or
+    load the complete object into application memory. Range bounds are inclusive.
+    """
+
+    def open_finalized_resource(
+        self,
+        reference: str,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> StoredRecordingContent:
+        """Open a finalized object, optionally returning an inclusive byte range.
+
+        Raise RecordingContentNotFinalizedError when the object is absent or
+        finalization is incomplete, RecordingContentRangeError for invalid
+        ranges, and RecordingResourceStorageError for provider failures.
+        """
+        ...
