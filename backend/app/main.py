@@ -22,6 +22,7 @@ from app.api.v1.hr_attempt_decision import router as hr_attempt_decision_router
 from app.api.v1.hr_exam_attempt_listing import router as hr_exam_attempt_listing_router
 from app.api.v1.hr_attempt_event_summary import router as hr_attempt_event_summary_router
 from app.api.v1.hr_assessment_attempt_details import router as hr_assessment_attempt_details_router
+from app.api.v1.hr_recording_access import router as hr_recording_access_router
 from app.api.v1.hr_exam_score_statistics import router as hr_exam_score_statistics_router
 from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
@@ -83,6 +84,7 @@ app.include_router(hr_attempt_decision_router)
 app.include_router(hr_exam_attempt_listing_router)
 app.include_router(hr_attempt_event_summary_router)
 app.include_router(hr_assessment_attempt_details_router)
+app.include_router(hr_recording_access_router)
 app.include_router(hr_exam_score_statistics_router)
 app.include_router(candidates_router)
 app.include_router(candidate_assessment_start_router)

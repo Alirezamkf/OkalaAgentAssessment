@@ -165,6 +165,7 @@ def get_attempt_recording_access(
     db: Session,
     *,
     attempt_id: int,
+    exam_id: int | None = None,
     actor: AuthenticatedHR,
     storage: RecordingResourceStorage,
 ) -> AttemptRecordingAccess:
@@ -177,9 +178,12 @@ def get_attempt_recording_access(
 
     _authorize_hr_actor(actor)
 
-    attempt_exists = db.scalar(
-        select(AssessmentAttempt.id).where(AssessmentAttempt.id == attempt_id)
+    attempt_query = select(AssessmentAttempt.id).where(
+        AssessmentAttempt.id == attempt_id
     )
+    if exam_id is not None:
+        attempt_query = attempt_query.where(AssessmentAttempt.exam_id == exam_id)
+    attempt_exists = db.scalar(attempt_query)
     if attempt_exists is None:
         raise RecordingAccessAttemptNotFoundError(
             f"Assessment attempt {attempt_id} does not exist"
