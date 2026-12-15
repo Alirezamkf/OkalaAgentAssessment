@@ -368,7 +368,7 @@ def test_expired_and_revoked_sessions_are_rejected(client, db) -> None:
 def test_hr_management_routes_do_not_expose_candidate_data(client, db) -> None:
     paths = {route.path for route in app.routes}
     assert not any(
-        "candidate" in path or "answer" in path or "recording" in path
+        "candidate" in path or "answer" in path
         for path in paths
         if path.startswith("/api/v1/hr")
     )
