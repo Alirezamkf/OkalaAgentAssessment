@@ -12,6 +12,11 @@ INITIAL_HR_MANAGEMENT_PASSWORD_ENV = "INITIAL_HR_MANAGEMENT_PASSWORD"
 DEFAULT_AGENT_SERVICE_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 
+# Upper bound for one Technical health dependency probe. The health route must
+# answer even when a dependency hangs, so every probe is bounded by this value.
+DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS = 3.0
+HEALTH_CHECK_TIMEOUT_SECONDS_ENV = "HEALTH_CHECK_TIMEOUT_SECONDS"
+
 # Keep the existing setting name so Technical Support session behavior and
 # deployments remain unchanged. It currently configures both independent stores.
 DEFAULT_HR_SESSION_LIFETIME_SECONDS = 900
@@ -136,6 +141,30 @@ def load_assessment_timeout_batch_size(
         ASSESSMENT_TIMEOUT_BATCH_SIZE_ENV,
         DEFAULT_ASSESSMENT_TIMEOUT_BATCH_SIZE,
     )
+
+
+def load_health_check_timeout_seconds(
+    environ: Mapping[str, str] | None = None,
+) -> float:
+    """Load the positive upper bound for one health dependency probe.
+
+    A malformed value is rejected rather than replaced with the default, so a
+    deployment that asks for an unbounded probe is told the setting is invalid.
+    """
+
+    source = os.environ if environ is None else environ
+    raw = source.get(HEALTH_CHECK_TIMEOUT_SECONDS_ENV)
+    if raw is None or not str(raw).strip():
+        return DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{HEALTH_CHECK_TIMEOUT_SECONDS_ENV} must be a positive number"
+        ) from None
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{HEALTH_CHECK_TIMEOUT_SECONDS_ENV} must be a positive number")
+    return value
 
 
 def load_agent_service_timeouts(

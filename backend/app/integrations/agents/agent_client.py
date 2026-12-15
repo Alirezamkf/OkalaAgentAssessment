@@ -35,6 +35,7 @@ from app.integrations.agents.hr_reporting_contracts import (
 
 ATTEMPT_EVENT_SUMMARY_PATH = "/api/v1/workflows/attempt-event-summary"
 HR_REPORTING_PATH = "/api/v1/workflows/hr-reporting"
+AGENT_HEALTH_PATH = "/health"
 WORKFLOW_ENDPOINTS = frozenset({ATTEMPT_EVENT_SUMMARY_PATH, HR_REPORTING_PATH})
 WORKFLOW_OPERATIONS = {
     ATTEMPT_EVENT_SUMMARY_PATH: "attempt_event_summary",
@@ -163,6 +164,30 @@ class AgentServiceClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def check_health(self, *, timeout_seconds: float) -> httpx.Response:
+        """Call the Agent Service's public ``GET /health`` probe.
+
+        This is the endpoint the Agent Service's own Docker healthcheck uses.
+        It is public by contract, so no credential is sent and a missing
+        credential is not an error here. The per-call timeout is the health
+        bound, not the workflow request timeout, so a hung Agent Service cannot
+        hold the health route open.
+        """
+
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("Agent Service health timeout must be positive")
+        try:
+            return await self._client.get(
+                AGENT_HEALTH_PATH,
+                timeout=httpx.Timeout(timeout_seconds),
+            )
+        except httpx.TimeoutException:
+            raise AgentServiceTimeoutError() from None
+        except httpx.RequestError:
+            raise AgentServiceUnavailableError() from None
+        except Exception:
+            raise AgentServiceUnavailableError() from None
 
     async def post_workflow(
         self,
