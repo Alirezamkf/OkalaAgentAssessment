@@ -36,11 +36,13 @@ from app.services.operational_events import record_operational_event
 
 ATTEMPT_EVENT_SUMMARY_PATH = "/api/v1/workflows/attempt-event-summary"
 HR_REPORTING_PATH = "/api/v1/workflows/hr-reporting"
+ASSISTANT_CHAT_PATH = "/api/v1/workflows/assistant-chat"
 AGENT_HEALTH_PATH = "/health"
-WORKFLOW_ENDPOINTS = frozenset({ATTEMPT_EVENT_SUMMARY_PATH, HR_REPORTING_PATH})
+WORKFLOW_ENDPOINTS = frozenset({ATTEMPT_EVENT_SUMMARY_PATH, HR_REPORTING_PATH, ASSISTANT_CHAT_PATH})
 WORKFLOW_OPERATIONS = {
     ATTEMPT_EVENT_SUMMARY_PATH: "attempt_event_summary",
     HR_REPORTING_PATH: "hr_reporting",
+    ASSISTANT_CHAT_PATH: "assistant_chat",
 }
 logger = logging.getLogger(__name__)
 
@@ -461,3 +463,66 @@ class AgentServiceClient:
             },
         )
         return result
+
+    async def chat(self, message: str) -> str:
+        """Send one stateless assistant message and validate its answer."""
+        if not isinstance(message, str) or not message.strip() or len(message) > 8000:
+            raise ValueError("Assistant chat message is invalid")
+        correlation_id = get_current_correlation_id()
+        if not is_valid_correlation_id(correlation_id):
+            correlation_id = new_correlation_id()
+        started_at = datetime.now(timezone.utc).isoformat()
+        start_clock = time.perf_counter()
+        log_context = {
+            "operation": "assistant_chat",
+            "correlation_fingerprint": correlation_id_fingerprint(correlation_id),
+            "started_at": started_at,
+        }
+        logger.info("Backend Agent Service workflow started", extra=log_context)
+        try:
+            response = await self.post_workflow(
+                ASSISTANT_CHAT_PATH,
+                {"message": message},
+                correlation_id=correlation_id,
+                _log_operation=False,
+            )
+            body = response.json()
+            if (
+                not isinstance(body, dict)
+                or set(body) != {"answer"}
+                or not isinstance(body["answer"], str)
+                or not body["answer"].strip()
+                or len(body["answer"]) > 16000
+            ):
+                raise ValueError("Agent Service response failed contract validation")
+            answer = body["answer"]
+        except Exception as exc:
+            failure_category = (
+                exc.code
+                if isinstance(exc, (AgentServiceAuthenticationNotConfiguredError, AgentServiceUnavailableError, AgentServiceTimeoutError, AgentServiceResponseError, AgentServiceHTTPError))
+                else "request_failed"
+            )
+            logger.warning(
+                "Backend Agent Service workflow completed",
+                extra={
+                    **log_context,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "duration_ms": (time.perf_counter() - start_clock) * 1000,
+                    "outcome": "failure",
+                    "failure_category": failure_category,
+                },
+            )
+            _record_agent_service_failure(failure_category, http_status=getattr(exc, "http_status_code", None))
+            if isinstance(exc, (ValueError, TypeError)):
+                raise AgentServiceResponseError() from None
+            raise
+        logger.info(
+            "Backend Agent Service workflow completed",
+            extra={
+                **log_context,
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "duration_ms": (time.perf_counter() - start_clock) * 1000,
+                "outcome": "success",
+            },
+        )
+        return answer

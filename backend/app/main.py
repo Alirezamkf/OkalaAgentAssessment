@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies.agent_client import AGENT_SERVICE_CLIENT_STATE_KEY
 from app.api.v1.auth import router as auth_router
+from app.api.v1.assistant_chat import router as assistant_chat_router
 from app.api.v1.candidates import router as candidates_router
 from app.api.v1.candidate_assessment_start import router as candidate_assessment_start_router
 from app.api.v1.candidate_recordings import router as candidate_recordings_router
@@ -79,6 +80,7 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 app.include_router(auth_router)
+app.include_router(assistant_chat_router)
 app.include_router(hr_accounts_router)
 app.include_router(hr_attempt_decision_router)
 app.include_router(hr_exam_attempt_listing_router)
