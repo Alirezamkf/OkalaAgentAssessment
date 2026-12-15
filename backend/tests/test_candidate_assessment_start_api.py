@@ -52,8 +52,9 @@ NOW = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 ENDPOINT = "/api/v1/candidates/assessment/start"
 PREPARE_ENDPOINT = "/api/v1/candidates/assessment/prepare"
+HEARTBEAT_ENDPOINT = "/api/v1/candidates/assessment/heartbeat"
 SESSION_ID = "00000000-0000-0000-0000-000000000001"
-ALLOWED_FIELDS = {"outcome", "attempt_id", "status", "started_at", "deadline_at"}
+ALLOWED_FIELDS = {"outcome", "attempt_id", "status", "started_at", "deadline_at", "remaining_seconds"}
 NOT_AVAILABLE = "Assessment cannot be started for this invitation"
 
 
@@ -308,6 +309,7 @@ def test_valid_candidate_starts_and_response_contains_only_approved_fields(clien
     assert body["attempt_id"] > 0
     assert body["started_at"] == NOW.isoformat().replace("+00:00", "Z") or body["started_at"].startswith(NOW.isoformat()[:19])
     assert body["deadline_at"]
+    assert 0 < body["remaining_seconds"] <= 25 * 60
     assert world["token"] not in response.text
     for private_value in (
         "PrivateCandidateName", "PrivateCandidateLast", "private-", "PrivateQuestionText",
@@ -317,6 +319,23 @@ def test_valid_candidate_starts_and_response_contains_only_approved_fields(clien
     attempt = db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.exam_invitation_id == world["invitation"].id))
     assert attempt.status is AttemptStatus.IN_PROGRESS
     assert attempt.started_at is not None and attempt.deadline_at is not None
+
+
+def test_heartbeat_renews_only_the_session_lease(client, db):
+    world = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    deadline = world["attempt"].deadline_at
+    response = client.post(
+        HEARTBEAT_ENDPOINT,
+        json={"token": world["token"], "session_id": SESSION_ID, "session_generation": 1},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["interaction_permitted"] is True
+    assert response.json()["lease_expires_at"]
+    attempt = db.scalar(select(AssessmentAttempt).where(
+        AssessmentAttempt.exam_invitation_id == world["invitation"].id
+    ))
+    assert attempt.deadline_at == deadline
 
 
 def test_eligible_in_progress_reentry_preserves_original_clock_after_invitation_window(client, db):

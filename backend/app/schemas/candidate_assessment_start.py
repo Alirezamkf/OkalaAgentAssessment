@@ -261,6 +261,7 @@ class CandidateAssessmentStartResponse(StrictModel):
     status: Literal[AttemptStatus.IN_PROGRESS]
     started_at: datetime
     deadline_at: datetime
+    remaining_seconds: Annotated[StrictInt, Field(ge=0)]
 
     @field_validator("started_at", "deadline_at")
     @classmethod

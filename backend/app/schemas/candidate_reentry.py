@@ -72,13 +72,11 @@ class CandidateReentryInputError(ValueError):
 
 
 class CandidateReentryOutcome(str, Enum):
-    """The two states a re-entry request can succeed in.
+    """Backend decisions for initial entry, re-entry, and terminal/active states.
 
-    ``RESUMED`` is the only outcome that carries question content. ``TERMINAL``
-    exists so a candidate whose attempt has already ended is told so plainly
-    instead of being shown a generic refusal that reads like a transient error
-    they should retry. It carries no question, no answer, and no interaction
-    permission.
+    ``RESUMED`` is the only outcome that carries question content. ``INITIAL``
+    starts the first-entry flow, ``SESSION_ACTIVE`` blocks a second browser, and
+    ``TERMINAL`` carries no question, answer, or interaction permission.
 
     ``outcome`` is authoritative. It is the field that decides re-entry
     eligibility and, through ``interaction_permitted``, whether the candidate may
@@ -95,15 +93,16 @@ class CandidateReentryOutcome(str, Enum):
 
     RESUMED = "Resumed"
     TERMINAL = "Terminal"
+    INITIAL = "Initial"
+    SESSION_ACTIVE = "Session Active"
 
 
 class CandidateReentryRequest(StrictModel):
     """The invitation token plus the browser session id that owns the attempt.
 
     ``session_id`` is typed as a UUID so its shape is enforced at the boundary.
-    It is the only ownership material the client sends: the Backend hashes it and
-    compares the digest to the persisted owner, and never stores, logs, or returns
-    the raw value.
+    The Backend hashes it and compares the digest to the persisted owner. The
+    generation is a fencing token and does not replace the session id.
 
     Unknown fields remain rejected by ``StrictModel``, so a smuggled
     ``attempt_id``, ``position``, ``deadline_at``, ``status``, ``active_session_id_hash``,
@@ -112,6 +111,7 @@ class CandidateReentryRequest(StrictModel):
 
     token: Annotated[str, SkipValidation]
     session_id: UUID
+    session_generation: Annotated[StrictInt, Field(ge=1)]
 
     def __repr_args__(self):
         """Never render the token, so it cannot reach a log through a repr."""
@@ -270,6 +270,7 @@ class CandidateReentryResponse(StrictModel):
 
     outcome: CandidateReentryOutcome
     status: AttemptStatus
+    session_generation: int | None = None
     deadline_at: datetime | None = None
     remaining_seconds: StrictNonNegativeInt = 0
     current_question: CandidateQuestion | None = None

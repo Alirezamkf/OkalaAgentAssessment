@@ -53,6 +53,7 @@ from app.services.candidate_reentry import (
     SessionIdRejectedError,
     SessionOwnershipOutcome,
     establish_session,
+    heartbeat_session,
     hash_session_id,
     is_session_expired,
     is_well_formed_owner_hash,
@@ -937,3 +938,38 @@ def test_the_service_exposes_no_capability_machinery():
 def test_the_event_types_are_the_existing_ones():
     assert AttemptEventType.REENTERED.value == "Reentered"
     assert AttemptEventType.CONCURRENT_SESSION_BLOCKED.value == "ConcurrentSessionBlocked"
+
+
+def test_live_lease_blocks_a_second_browser_and_expired_lease_fences_old_owner(db):
+    seed_attempt(db, status=AttemptStatus.IN_PROGRESS)
+    owner = uuid.uuid4()
+    contender = uuid.uuid4()
+    attempt = attempt_row(db)
+    original_deadline = attempt.deadline_at
+    establish_session(db, 1, owner, now_fn=lambda: NOW)
+    db.commit()
+
+    with pytest.raises(SessionClaimedError):
+        establish_session(db, 1, contender, now_fn=lambda: NOW + __import__("datetime").timedelta(seconds=30))
+    db.rollback()
+
+    claim = establish_session(db, 1, contender, now_fn=lambda: NOW + __import__("datetime").timedelta(seconds=46))
+    assert claim.outcome is SessionOwnershipOutcome.CLAIMED
+    assert attempt_row(db).session_generation == 2
+    assert attempt_row(db).deadline_at == original_deadline
+    assert session_id_matches_hash(contender, attempt_row(db).active_session_id_hash)
+    with pytest.raises(SessionClaimedError):
+        candidate_reentry.require_active_session(db, 1, owner, 1)
+
+
+def test_heartbeat_extends_only_the_lease(db):
+    seed_attempt(db, status=AttemptStatus.IN_PROGRESS)
+    owner = uuid.uuid4()
+    establish_session(db, 1, owner, now_fn=lambda: NOW)
+    attempt = attempt_row(db)
+    deadline = attempt.deadline_at
+
+    lease = heartbeat_session(db, 1, owner, 1, now_fn=lambda: NOW + __import__("datetime").timedelta(seconds=10))
+
+    assert lease == NOW + __import__("datetime").timedelta(seconds=10 + candidate_reentry.SESSION_LEASE_SECONDS)
+    assert attempt_row(db).deadline_at == deadline

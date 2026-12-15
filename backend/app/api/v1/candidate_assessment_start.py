@@ -1,6 +1,7 @@
 """Candidate assessment start endpoint (Issue #111)."""
 
 import logging
+from datetime import timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus
 from app.schemas.assessment_startup_orchestration import StartupOutcome
+from app.services import assessment_startup_orchestration as startup_orchestration
 from app.schemas.candidate_assessment_start import (
     CandidateAssessmentStartInputError,
     CandidateAssessmentStartOutcome,
@@ -27,10 +29,15 @@ from app.services.candidate_assessment_attempt_preparation import (
 from app.services.candidate_reentry import (
     require_active_session,
     establish_session,
+    heartbeat_session,
     SessionClaimedError,
 )
 from app.services.invitation_validation import validate_invitation_token
 from app.schemas.candidate_assessment_start import validate_assessment_start_request
+from app.services.recording_interruption import get_interruption_state
+from app.services.recording_session import get_session
+from app.schemas.recording_session import RecordingSource
+from app.models.recording_metadata import RecordingStatus
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
@@ -40,6 +47,62 @@ _PREPARED_STATUSES = {
     AttemptPreparationStatus.ALREADY_PREPARED,
     AttemptPreparationStatus.RESUMED,
 }
+
+
+@router.post("/assessment/heartbeat", status_code=status.HTTP_200_OK)
+def heartbeat_candidate_assessment(
+    request: CandidateAssessmentStartRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Refresh the current browser lease without changing the attempt deadline."""
+    try:
+        token = validate_assessment_start_request(request)
+        resolved = validate_invitation_token(db, token, for_update=True)
+        if resolved.attempt is None:
+            db.rollback()
+            raise _not_available()
+        expires_at = heartbeat_session(
+            db,
+            resolved.attempt.id,
+            request.session_id,
+            request.session_generation,
+            now_fn=startup_orchestration._utc_now,
+        )
+        attempt = resolved.attempt
+        permitted = False
+        if attempt.status is AttemptStatus.IN_PROGRESS:
+            now = startup_orchestration._utc_now()
+            interruption = get_interruption_state(db, attempt.id, now=now)
+            recording = get_session(db, attempt.id, request.session_id)
+            ready_sources = {
+                row.source for row in recording.sources
+                if row.status is RecordingStatus.RECORDING
+            }
+            permitted = (
+                not interruption.recording_paused
+                and not interruption.over_budget
+                and set(RecordingSource) <= ready_sources
+                and attempt.deadline_at is not None
+                and (
+                    attempt.deadline_at.replace(tzinfo=timezone.utc)
+                    if attempt.deadline_at.tzinfo is None
+                    else attempt.deadline_at
+                ) > now
+            )
+        db.commit()
+        return {"lease_expires_at": expires_at, "interaction_permitted": permitted}
+    except CandidateAssessmentStartInputError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid assessment heartbeat request") from None
+    except HTTPException:
+        db.rollback()
+        raise
+    except SessionClaimedError:
+        db.rollback()
+        raise _not_available() from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise _start_failed() from None
 
 
 @router.post(
@@ -171,6 +234,10 @@ def start_candidate_assessment(
             status=startup.status,
             started_at=startup.started_at,
             deadline_at=startup.deadline_at,
+            remaining_seconds=max(
+                0,
+                int((startup.deadline_at - startup_orchestration._utc_now()).total_seconds()),
+            ),
         )
         db.commit()
         logger.info(

@@ -48,6 +48,12 @@ export function getCandidateSession(token: string): CandidateSession {
   return session;
 }
 
+export function saveCandidateSession(token: string, session: CandidateSession): void {
+  if (typeof window !== "undefined") {
+    window.sessionStorage.setItem(`${SESSION_STORAGE_KEY}:${token}`, JSON.stringify(session));
+  }
+}
+
 async function postCandidate<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
@@ -58,7 +64,18 @@ async function postCandidate<T>(path: string, body: unknown, signal?: AbortSigna
 }
 
 export interface CandidatePrepareResponse { attempt_id: number; status: "Not Started"; }
-export interface CandidateStartResponse { outcome: "Started" | "Resumed"; attempt_id: number; status: "In Progress"; started_at: string; deadline_at: string; }
+export interface CandidateStartResponse { outcome: "Started" | "Resumed"; attempt_id: number; status: "In Progress"; started_at: string; deadline_at: string; remaining_seconds: number; }
+export interface CandidateReentryResponse {
+  outcome: "Initial" | "Resumed" | "Session Active" | "Terminal";
+  status: string;
+  session_generation: number | null;
+  deadline_at: string | null;
+  remaining_seconds: number;
+  current_question: { id: number; position: number; selected_option_id: number | null; [key: string]: unknown } | null;
+  recording: { all_sources_ready: boolean; recovered: boolean; [key: string]: unknown } | null;
+  connectivity: { internet_available: boolean; [key: string]: unknown } | null;
+  interaction_permitted: boolean;
+}
 
 export function prepareCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
   return postCandidate<CandidatePrepareResponse>("/api/v1/candidates/assessment/prepare", { token, ...session }, signal);
@@ -68,6 +85,14 @@ export function startCandidateAssessment(token: string, session: CandidateSessio
   return postCandidate<CandidateStartResponse>("/api/v1/candidates/assessment/start", { token, ...session }, signal);
 }
 
+export function heartbeatCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<{ lease_expires_at: string; interaction_permitted: boolean }>("/api/v1/candidates/assessment/heartbeat", { token, ...session }, signal);
+}
+
+export function reenterCandidateAssessment(token: string, session: CandidateSession, signal?: AbortSignal) {
+  return postCandidate<CandidateReentryResponse>("/api/v1/candidates/assessment/re-entry", { token, ...session }, signal);
+}
+
 export async function initializeCandidateRecording(
   token: string, session: CandidateSession, source: "webcam" | "screen",
 ) {
@@ -75,9 +100,9 @@ export async function initializeCandidateRecording(
 }
 
 export async function startCandidateRecordingSource(
-  token: string, session: CandidateSession, source: "webcam" | "screen",
+  token: string, session: CandidateSession, source: "webcam" | "screen", recovery = false,
 ) {
-  return postCandidate(`/api/v1/candidates/recording-session`, { token, ...session, source, status: "Starting" }, undefined);
+  return postCandidate(`/api/v1/candidates/recording-session`, { token, ...session, source, status: recovery ? "Recording" : "Starting" }, undefined);
 }
 
 export async function uploadCandidateRecordingChunk(

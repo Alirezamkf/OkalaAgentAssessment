@@ -58,20 +58,18 @@ different ``session_id`` values cannot both observe an unowned attempt and both
 claim it. A read-then-write without that lock is exactly the race the issue
 calls out as insufficient.
 
-Why there is no expiry field
-----------------------------
-Ownership lives exactly as long as the attempt is eligible for it: ``Not
-Started`` or ``In Progress`` and, once started, before the attempt's own
-persisted deadline. That deadline is already the authority for the end of the
-attempt, so a second expiry would be a competing clock.
-``is_session_expired`` therefore reads the attempt's deadline rather than
-inventing one.
+Session lease
+-------------
+Browser ownership has a separate short lease, refreshed by heartbeat and
+successful re-entry. It controls only which browser may act; the attempt's
+persisted deadline remains the sole assessment clock. Lease expiry never extends
+that deadline, and a transfer is serialized under the attempt row lock.
 """
 
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from uuid import UUID
 
@@ -97,6 +95,7 @@ __all__ = [
     "establish_session",
     "takeover_session",
     "require_active_session",
+    "heartbeat_session",
     "reenter_session",
     "release_session",
 ]
@@ -104,6 +103,7 @@ __all__ = [
 # ``assessment_attempts.active_session_id_hash`` is ``String(64)``: the exact
 # width of a SHA-256 hex digest. Anything else cannot be persisted.
 OWNER_HASH_LENGTH = 64
+SESSION_LEASE_SECONDS = 45
 
 _OWNER_HASH_ALPHABET = frozenset("0123456789abcdef")
 
@@ -448,6 +448,7 @@ def establish_session(
             raise SessionClaimedError("Assessment attempt session is no longer active")
         attempt.active_session_id_hash = owner_hash
         attempt.session_generation = next_generation
+        attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
         db.flush()
         return SessionClaim(
             outcome=SessionOwnershipOutcome.CLAIMED,
@@ -461,8 +462,24 @@ def establish_session(
         raise SessionClaimedError("Assessment attempt already has an active session")
 
     if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
-        _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
-        raise SessionClaimedError("Assessment attempt already has an active session")
+        lease = _as_utc(attempt.session_lease_expires_at)
+        if lease is None or now < lease:
+            _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
+            raise SessionClaimedError("Assessment attempt already has an active session")
+        previous_hash = attempt.active_session_id_hash
+        owner_hash = hash_session_id(session_id)
+        if db.scalar(select(AttemptSessionRevocation.id).where(
+            AttemptSessionRevocation.attempt_id == attempt.id,
+            AttemptSessionRevocation.session_id_hash == owner_hash,
+        )) is not None:
+            raise SessionClaimedError("Assessment attempt session is no longer active")
+        attempt.previous_session_id_hash = previous_hash
+        attempt.active_session_id_hash = owner_hash
+        attempt.session_generation = (attempt.session_generation or 0) + 1
+        attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
+        db.add(AttemptSessionRevocation(attempt_id=attempt.id, session_id_hash=previous_hash, generation=attempt.session_generation - 1))
+        db.flush()
+        return SessionClaim(SessionOwnershipOutcome.CLAIMED, attempt.id, True)
 
     if generation is not None and attempt.session_generation != generation:
         raise SessionClaimedError("Assessment attempt session is no longer active")
@@ -492,10 +509,15 @@ def takeover_session(db: Session, attempt_id: int, session_id: object, *, now_fn
         raise SessionClaimedError("Assessment attempt session is no longer active")
     if session_id_matches_hash(session_id, attempt.active_session_id_hash):
         return SessionClaim(SessionOwnershipOutcome.REENTERED, attempt.id, False)
+    lease = _as_utc(attempt.session_lease_expires_at)
+    if lease is None or now < lease:
+        _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
+        raise SessionClaimedError("Assessment attempt already has an active session")
     old_hash = attempt.active_session_id_hash
     attempt.previous_session_id_hash = old_hash
     attempt.active_session_id_hash = presented
     attempt.session_generation = (attempt.session_generation or 0) + 1
+    attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
     db.add(AttemptSessionRevocation(
         attempt_id=attempt.id,
         session_id_hash=old_hash,
@@ -512,6 +534,26 @@ def require_active_session(db: Session, attempt_id: int, session_id: object, gen
         raise SessionClaimedError("Assessment attempt session is no longer active")
     if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
         raise SessionClaimedError("Assessment attempt session is no longer active")
+    lease = _as_utc(attempt.session_lease_expires_at)
+    now = _as_utc(_utc_now())
+    if lease is not None and now >= lease:
+        raise SessionClaimedError("Assessment attempt session is no longer active")
+    # Existing owner/generation checks fence every mutation. Lease renewal is
+    # kept on the heartbeat and resume paths so request retries stay idempotent.
+
+
+def heartbeat_session(db: Session, attempt_id: int, session_id: object, generation: int, *, now_fn=None) -> datetime:
+    """Refresh an active browser lease without changing the assessment deadline."""
+    now = _as_utc((now_fn or _utc_now)())
+    attempt = _lock_attempt(db, attempt_id)
+    if (attempt is None or attempt.session_generation != generation
+            or not session_id_matches_hash(session_id, attempt.active_session_id_hash)
+            or attempt.status not in (AttemptStatus.NOT_STARTED, AttemptStatus.IN_PROGRESS)
+            or (attempt.status is AttemptStatus.IN_PROGRESS and is_session_expired(_as_utc(attempt.deadline_at), now))):
+        raise SessionClaimedError("Assessment attempt session is no longer active")
+    attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
+    db.flush()
+    return attempt.session_lease_expires_at
 
 
 def reenter_session(
@@ -519,6 +561,7 @@ def reenter_session(
     attempt_id: int,
     session_id: object,
     *,
+    generation: int | None = None,
     now_fn=None,
 ) -> SessionClaim:
     """Admit the owning browser session back into an ``In Progress`` attempt.
@@ -587,11 +630,35 @@ def reenter_session(
         raise SessionClaimedError("Assessment attempt has an active session")
 
     if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
+        lease = _as_utc(attempt.session_lease_expires_at)
+        if lease is not None and now >= lease:
+            previous_hash = attempt.active_session_id_hash
+            presented_hash = hash_session_id(session_id)
+            if db.scalar(select(AttemptSessionRevocation.id).where(
+                AttemptSessionRevocation.attempt_id == attempt.id,
+                AttemptSessionRevocation.session_id_hash == presented_hash,
+            )) is not None:
+                raise SessionClaimedError("Assessment attempt session is no longer active")
+            attempt.previous_session_id_hash = previous_hash
+            attempt.active_session_id_hash = presented_hash
+            attempt.session_generation = (attempt.session_generation or 0) + 1
+            attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
+            db.add(AttemptSessionRevocation(attempt_id=attempt.id, session_id_hash=previous_hash, generation=attempt.session_generation - 1))
+            if not _has_reentered_event(db, attempt.id):
+                _append_event(db, attempt.id, AttemptEventType.REENTERED, now)
+            db.flush()
+            return SessionClaim(SessionOwnershipOutcome.CLAIMED, attempt.id, True)
         _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
         raise SessionClaimedError("Assessment attempt already has an active session")
 
+    if generation is not None and generation != attempt.session_generation:
+        raise SessionClaimedError("Assessment attempt session is no longer active")
+
     if not _has_reentered_event(db, attempt.id):
         _append_event(db, attempt.id, AttemptEventType.REENTERED, now)
+
+    attempt.session_lease_expires_at = now + timedelta(seconds=SESSION_LEASE_SECONDS)
+    db.flush()
 
     return SessionClaim(
         outcome=SessionOwnershipOutcome.REENTERED,

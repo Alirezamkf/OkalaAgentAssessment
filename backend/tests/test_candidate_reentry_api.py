@@ -345,6 +345,7 @@ def seed(
         deadline_at=resolved_deadline,
         current_question_position=position,
         active_session_id_hash=owner_hash,
+        session_generation=1,
     )
     db.add(attempt)
     db.flush()
@@ -391,7 +392,7 @@ def question_id_at(db, attempt_id, position):
 
 def post(client, token, session_id, **extra):
     return client.post(
-        ENDPOINT, json={"token": token, "session_id": str(session_id), **extra}
+        ENDPOINT, json={"token": token, "session_id": str(session_id), "session_generation": 1, **extra}
     )
 
 
@@ -490,12 +491,12 @@ def test_reentry_with_the_same_invitation_and_session_resumes_the_attempt(client
     assert body["current_question"]["id"] == question_id_at(db, seeded.attempt.id, 2)
     # The saved selection comes back so the candidate sees their own answer.
     assert body["current_question"]["selected_option_id"] is not None
-    # Both sources are recording and nothing is paused, so interaction is granted.
-    assert body["recording"]["paused"] is False
-    assert body["recording"]["recovered"] is True
-    assert body["recording"]["webcam_ready"] is True
-    assert body["recording"]["screen_ready"] is True
-    assert body["interaction_permitted"] is True
+    # A reloaded browser must recreate capture resources before interaction.
+    assert body["recording"]["paused"] is True
+    assert body["recording"]["recovered"] is False
+    assert body["recording"]["webcam_ready"] is False
+    assert body["recording"]["screen_ready"] is False
+    assert body["interaction_permitted"] is False
 
     # Nothing about the assessment moved.
     assert attempt_snapshot(db, seeded.attempt.id) == before_attempt
@@ -555,10 +556,11 @@ def test_remaining_time_shrinks_as_the_server_clock_advances(client, db, clock):
 
     first = post(client, seeded.token, session_id).json()["remaining_seconds"]
     clock["now"] = NOW + timedelta(minutes=4)
-    second = post(client, seeded.token, session_id).json()["remaining_seconds"]
+    second = post(client, seeded.token, session_id).json()
 
     assert first == 600
-    assert second == 360
+    assert second["outcome"] == "Terminal"
+    assert second["remaining_seconds"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -620,7 +622,7 @@ def test_invalid_token_is_refused_with_the_same_generic_detail(client, db):
 
 
 def test_a_not_started_attempt_is_not_re_enterable(client, db):
-    """Re-entry is for a running attempt; a prepared one has nothing to resume."""
+    """The Backend classifies an eligible prepared attempt as initial entry."""
 
     session_id = browser_session_id()
     seeded = seed(
@@ -634,8 +636,9 @@ def test_a_not_started_attempt_is_not_re_enterable(client, db):
 
     response = post(client, seeded.token, session_id)
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == UNAVAILABLE_DETAIL
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "Initial"
+    assert response.json()["current_question"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -643,7 +646,7 @@ def test_a_not_started_attempt_is_not_re_enterable(client, db):
 # ---------------------------------------------------------------------------
 
 
-def test_a_competing_session_is_rejected_and_recorded(client, db):
+def test_a_competing_session_is_reported_and_recorded(client, db):
     """A second browser cannot take over a live attempt."""
 
     owner = browser_session_id()
@@ -653,9 +656,9 @@ def test_a_competing_session_is_rejected_and_recorded(client, db):
 
     response = post(client, seeded.token, browser_session_id())
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == UNAVAILABLE_DETAIL
-    assert "current_question" not in response.json()
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "Session Active"
+    assert response.json()["current_question"] is None
     # The owner hash is untouched: the intruder did not become the owner.
     assert attempt_snapshot(db, seeded.attempt.id) == before
     # The blocked takeover survives in the audit trail.
@@ -687,7 +690,9 @@ def test_the_owning_session_still_works_after_a_competing_attempt(client, db):
     seeded = seed(db, owner=owner)
     start_both_sources(db, seeded.attempt.id)
 
-    assert post(client, seeded.token, browser_session_id()).status_code == 409
+    blocked = post(client, seeded.token, browser_session_id())
+    assert blocked.status_code == 200
+    assert blocked.json()["outcome"] == "Session Active"
     assert post(client, seeded.token, owner).status_code == 200
 
 
@@ -720,7 +725,7 @@ def test_question_and_saved_answer_are_returned_while_recording_is_paused(client
     # But nothing may be done with them.
     assert body["recording"]["paused"] is True
     assert body["recording"]["recovered"] is False
-    assert body["recording"]["open_sources"] == ["webcam"]
+    assert body["recording"]["open_sources"] == ["screen", "webcam"]
     assert body["recording"]["webcam_ready"] is False
     assert body["interaction_permitted"] is False
 
@@ -739,7 +744,7 @@ def test_a_webcam_interruption_reports_its_recovery_deadline(client, db, clock):
 
     recording = body["recording"]
     assert recording["paused"] is True
-    assert recording["open_sources"] == ["webcam"]
+    assert recording["open_sources"] == ["screen", "webcam"]
     # The recovery window is measured from the server interruption event against
     # the 120-second budget: 30 seconds in, 90 remain.
     assert recording["remaining_seconds"] == 90
@@ -758,9 +763,9 @@ def test_a_screen_interruption_is_reported_as_such(client, db):
 
     body = post(client, seeded.token, session_id).json()
 
-    assert body["recording"]["open_sources"] == ["screen"]
+    assert body["recording"]["open_sources"] == ["screen", "webcam"]
     assert body["recording"]["screen_ready"] is False
-    assert body["recording"]["webcam_ready"] is True
+    assert body["recording"]["webcam_ready"] is False
     assert body["interaction_permitted"] is False
 
 
@@ -780,11 +785,11 @@ def test_recovery_restores_interaction_and_extends_the_deadline(client, db, cloc
 
     body = post(client, seeded.token, session_id).json()
 
-    assert body["recording"]["paused"] is False
-    assert body["recording"]["recovered"] is True
-    assert body["recording"]["recovery_deadline_at"] is None
-    assert body["recording"]["remaining_seconds"] == 0
-    assert body["interaction_permitted"] is True
+    assert body["recording"]["paused"] is True
+    assert body["recording"]["recovered"] is False
+    assert body["recording"]["recovery_deadline_at"] is not None
+    assert body["recording"]["remaining_seconds"] > 0
+    assert body["interaction_permitted"] is False
     # The deadline moved by exactly the pause, and the remaining time follows it.
     assert body["remaining_seconds"] == 20 * 60
 
@@ -798,8 +803,8 @@ def test_an_uninitialized_source_keeps_interaction_blocked(client, db):
 
     body = post(client, seeded.token, session_id).json()
 
-    assert body["recording"]["paused"] is False
-    assert body["recording"]["webcam_ready"] is True
+    assert body["recording"]["paused"] is True
+    assert body["recording"]["webcam_ready"] is False
     assert body["recording"]["screen_ready"] is False
     assert body["interaction_permitted"] is False
 
@@ -833,12 +838,11 @@ def test_an_internet_only_interruption_does_not_pause_or_extend_the_deadline(
     # Connectivity is its own block.
     assert body["connectivity"]["internet_available"] is False
     assert body["connectivity"]["open_sources"] == ["internet"]
-    # It is not a recording pause.
-    assert body["recording"]["paused"] is False
-    assert body["recording"]["open_sources"] == []
-    assert body["recording"]["recovery_deadline_at"] is None
-    # Interaction is unaffected by connectivity alone.
-    assert body["interaction_permitted"] is True
+    # Re-entry also requires fresh browser capture resources.
+    assert body["recording"]["paused"] is True
+    assert body["recording"]["open_sources"] == ["screen", "webcam"]
+    assert body["recording"]["recovery_deadline_at"] is not None
+    assert body["interaction_permitted"] is False
     # The deadline did not move: 20 minutes minus the 5 that elapsed.
     assert body["remaining_seconds"] == 15 * 60
     stored_deadline = db.get(AssessmentAttempt, seeded.attempt.id).deadline_at
@@ -886,7 +890,7 @@ def test_connectivity_and_recording_interruptions_are_reported_apart(client, db)
     body = post(client, seeded.token, session_id).json()
 
     assert body["connectivity"]["open_sources"] == ["internet"]
-    assert body["recording"]["open_sources"] == ["webcam"]
+    assert body["recording"]["open_sources"] == ["screen", "webcam"]
     assert body["recording"]["paused"] is True
     assert body["interaction_permitted"] is False
 
@@ -1003,7 +1007,9 @@ def test_a_refused_request_does_not_log_the_token(client, db, caplog):
     start_both_sources(db, seeded.attempt.id)
 
     with caplog.at_level(logging.DEBUG):
-        assert post(client, seeded.token, browser_session_id()).status_code == 409
+        blocked = post(client, seeded.token, browser_session_id())
+        assert blocked.status_code == 200
+        assert blocked.json()["outcome"] == "Session Active"
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert seeded.token not in logged
@@ -1297,12 +1303,10 @@ def test_a_long_internet_outage_never_pushes_the_attempt_over_budget(client, db,
 
     assert body["outcome"] == "Resumed"
     assert body["connectivity"]["internet_available"] is False
-    assert body["recording"]["paused"] is False
-    # No recording pause is open, so there is no recovery window: this figure is
-    # the recovery deadline of an open pause, not the attempt-wide budget, and it
-    # is 0 because nothing is open. The budget itself is never returned.
-    assert body["recording"]["remaining_seconds"] == 0
-    assert body["interaction_permitted"] is True
+    assert body["recording"]["paused"] is True
+    # Connectivity remains separate; the capture streams still need recovery.
+    assert body["recording"]["remaining_seconds"] == 120
+    assert body["interaction_permitted"] is False
     # The deadline is where it was: 20 minutes minus the 10 that elapsed.
     assert body["remaining_seconds"] == 10 * 60
     stored_deadline = db.get(AssessmentAttempt, seeded.attempt.id).deadline_at

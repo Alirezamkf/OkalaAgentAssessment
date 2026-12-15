@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/refs -- MediaRecorder refs are read only by event handlers/effects. */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
@@ -20,10 +20,13 @@ import {
   uploadCandidateRecordingChunk,
   finalizeCandidateRecording,
   startCandidateAssessment,
+  heartbeatCandidateAssessment,
   saveCandidateAnswer,
   nextCandidateQuestion,
   getCandidateReview,
   submitCandidateAssessment,
+  reenterCandidateAssessment,
+  saveCandidateSession,
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import '@/styles/candidate/portal.css';
@@ -38,7 +41,7 @@ type CandidateLoginPreview =
   | 'cancelled'
   | 'unsupported_browser';
 
-type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted';
+type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted' | 'terminal';
 
 /**
  * One question as the candidate API delivers it.
@@ -87,7 +90,17 @@ export const CandidatePortalView: React.FC = () => {
   // in the invitation link. Tokens are opaque credentials and are sent exactly
   // as received; there is no local assignment fallback.
   const invitationToken = activeCandidateToken ?? '';
-  const candidateSession = invitationToken ? getCandidateSession(invitationToken) : null;
+  const [sessionGenerationOverride, setSessionGenerationOverride] = useState<{
+    token: string;
+    generation: number;
+  } | null>(null);
+  const candidateSession = useMemo(() => {
+    if (!invitationToken) return null;
+    const stored = getCandidateSession(invitationToken);
+    return sessionGenerationOverride?.token === invitationToken
+      ? { ...stored, session_generation: sessionGenerationOverride.generation }
+      : stored;
+  }, [invitationToken, sessionGenerationOverride]);
 
   const [step, setStep] = useState<CandidateStep>('login');
   const [loginMode, setLoginMode] = useState<CandidateLoginPreview>('both');
@@ -137,17 +150,8 @@ export const CandidatePortalView: React.FC = () => {
   // allowed range is 20 to 25 minutes with 25 as the default.
   const examDurationSeconds = examDurationMinutes * 60;
   const [examSecondsLeft, setExamSecondsLeft] = useState(examDurationSeconds);
-  const [examTimerSource, setExamTimerSource] = useState({
-    step,
-    durationSeconds: examDurationSeconds,
-  });
-  if (
-    examTimerSource.step !== step ||
-    examTimerSource.durationSeconds !== examDurationSeconds
-  ) {
-    setExamTimerSource({ step, durationSeconds: examDurationSeconds });
-    if (step === 'exam') setExamSecondsLeft(examDurationSeconds);
-  }
+  const [isResuming, setIsResuming] = useState(false);
+  const [interactionPermitted, setInteractionPermitted] = useState(false);
   const [currentQIdx, setCurrentQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [isSavingAnswer, setIsSavingAnswer] = useState(false);
@@ -178,11 +182,16 @@ export const CandidatePortalView: React.FC = () => {
       validateCandidateInvitation(invitationToken, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
-          if (result.outcome === 'Eligible' || result.outcome === 'In Progress') {
+          if (result.outcome === 'Terminal Attempt') {
+            setInvitation(result);
+            setInvitationTokenForState(invitationToken);
+            setInvitationError(null);
+            setStep('terminal');
+          } else if (result.outcome === 'Eligible' || result.outcome === 'In Progress') {
             setInvitation(result);
             setInvitationTokenForState(invitationToken);
             setInvitationError(
-              result.outcome === USABLE_INVITATION_OUTCOME
+              result.outcome === USABLE_INVITATION_OUTCOME || result.outcome === 'In Progress'
                 ? null
                 : describeUnusableOutcome(result.outcome),
             );
@@ -265,7 +274,23 @@ export const CandidatePortalView: React.FC = () => {
   }, [loginMode]);
 
   useEffect(() => {
-    if (step !== 'exam') return;
+    if (step !== 'consent' && step !== 'equipment' && step !== 'exam') return;
+    if (!candidateSession || !invitationToken) return;
+    const heartbeat = () => {
+      void heartbeatCandidateAssessment(invitationToken, candidateSession).then((response) => {
+        setInteractionPermitted(response.interaction_permitted);
+      }).catch(() => {
+        // Keep ownership during short network interruptions; the server lease
+        // expires only after several missed heartbeats.
+      });
+    };
+    heartbeat();
+    const heartbeatId = window.setInterval(heartbeat, 15_000);
+    return () => window.clearInterval(heartbeatId);
+  }, [step, invitationToken, candidateSession]);
+
+  useEffect(() => {
+    if (step !== 'exam' && !(step === 'equipment' && isResuming)) return;
     const id = window.setInterval(() => {
       setExamSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
@@ -286,7 +311,7 @@ export const CandidatePortalView: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVis);
       document.removeEventListener('copy', handleCopy);
     };
-  }, [step]);
+  }, [step, isResuming]);
 
   const handleLoginModeChange = (mode: CandidateLoginPreview) => {
     if (mode === 'lockout') setLockSeconds(54);
@@ -314,7 +339,50 @@ export const CandidatePortalView: React.FC = () => {
         }
         setIdentityVerified(true);
         setIdentityError(null);
-        setStep('consent');
+        const session = candidateSession ?? getCandidateSession(invitationToken);
+        return reenterCandidateAssessment(invitationToken, session).then((state) => {
+          if (state.session_generation !== null) {
+            const updatedSession = {
+              ...session,
+              session_generation: state.session_generation,
+            };
+            saveCandidateSession(invitationToken, updatedSession);
+            setSessionGenerationOverride({
+              token: invitationToken,
+              generation: state.session_generation,
+            });
+          }
+          if (state.outcome === 'Session Active') {
+            setIdentityVerified(false);
+            setIdentityError('این آزمون در مرورگر دیگری فعال است. پس از پایان نشست قبلی دوباره تلاش کنید.');
+            return;
+          }
+          if (state.outcome === 'Terminal') {
+            setStep('terminal');
+            return;
+          }
+          if (state.outcome === 'Resumed') {
+            setIsResuming(true);
+            setInteractionPermitted(false);
+            setExamSecondsLeft(state.remaining_seconds);
+            if (state.current_question) {
+              const question = state.current_question as unknown as CandidateQuestionView;
+              setCurrentQuestion(question);
+              setCurrentQIdx(Math.max(0, question.position - 1));
+              if (question.selected_option_id !== null) {
+                setAnswers((previous) => ({ ...previous, [question.id]: question.selected_option_id! }));
+              }
+            }
+            // A reloaded browser must ask for fresh capture permissions and
+            // create new MediaStream/MediaRecorder instances before resuming.
+            setCamReady(false);
+            setScreenReady(false);
+            setMicReady(true);
+            setStep('equipment');
+            return;
+          }
+          setStep('consent');
+        });
       })
       .catch((error: unknown) => {
         setIdentityVerified(false);
@@ -360,7 +428,7 @@ export const CandidatePortalView: React.FC = () => {
       : await navigator.mediaDevices.getDisplayMedia({ video: true });
     streamRefs.current[source] = stream;
     await initializeCandidateRecording(invitationToken, candidateSession, source);
-    await startCandidateRecordingSource(invitationToken, candidateSession, source);
+    await startCandidateRecordingSource(invitationToken, candidateSession, source, isResuming);
     const mimeType = ['video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
     if (!mimeType) throw new Error('این مرورگر از ضبط ویدیو پشتیبانی نمی‌کند.');
     const recorder = new MediaRecorder(stream, { mimeType });
@@ -394,7 +462,18 @@ export const CandidatePortalView: React.FC = () => {
     if (recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady) return;
     setRecordingBusy(true);
     try {
-      await startCandidateAssessment(invitationToken, candidateSession);
+      const start = await startCandidateAssessment(invitationToken, candidateSession);
+      if (isResuming || start.outcome === 'Resumed') {
+        const recovery = await heartbeatCandidateAssessment(invitationToken, candidateSession);
+        if (!recovery.interaction_permitted) {
+          throw new Error('بازیابی دوربین و اشتراک صفحه هنوز از سوی سامانه تأیید نشده است.');
+        }
+        setInteractionPermitted(true);
+        setIsResuming(false);
+      } else {
+        setExamSecondsLeft(start.remaining_seconds);
+        setInteractionPermitted(true);
+      }
       setStep('exam');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'آزمون هنوز آماده شروع نیست.', 'error');
@@ -402,7 +481,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const queueAnswerSave = (optionId: number) => {
-    if (!candidateSession || !invitationToken) return;
+    if (!interactionPermitted || !candidateSession || !invitationToken) return;
     const requestId = ++latestAnswerRequest.current;
     setIsSavingAnswer(true);
     setAnswerSaveFailed(false);
@@ -421,7 +500,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const handleNextQuestion = async () => {
-    if (isNavigating || isSavingAnswer || !candidateSession || !invitationToken) return;
+    if (!interactionPermitted || isNavigating || isSavingAnswer || !candidateSession || !invitationToken) return;
     setIsNavigating(true);
     try {
       await answerSaveChain.current;
@@ -435,7 +514,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const loadReview = async () => {
-    if (!candidateSession || !invitationToken) return;
+    if (!interactionPermitted || !candidateSession || !invitationToken) return;
     try { setReview(await getCandidateReview(invitationToken, candidateSession)); }
     catch { showToast('مرور پاسخ‌ها در دسترس نیست.', 'error'); }
   };
@@ -474,11 +553,11 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const handleFinishExam = async () => {
-    if (completionStarted.current) return;
+    if (completionStarted.current || !interactionPermitted) return;
     completionStarted.current = true;
     setIsSubmittingAssessment(true);
     await answerSaveChain.current;
-    if (answerSaveFailed || !candidateSession || !invitationToken) {
+    if (answerSaveFailed || !interactionPermitted || !candidateSession || !invitationToken) {
       setIsSubmittingAssessment(false);
       showToast('ابتدا پاسخ‌های ذخیره‌نشده را اصلاح کنید.', 'error');
       completionStarted.current = false;
@@ -1034,6 +1113,7 @@ export const CandidatePortalView: React.FC = () => {
                         <button
                           key={option.id}
                           type="button"
+                          disabled={!interactionPermitted || isSubmittingAssessment}
                           onClick={() =>
                             (() => {
                               setAnswers((prev) => ({ ...prev, [currentQuestion.id]: option.id }));
@@ -1062,7 +1142,7 @@ export const CandidatePortalView: React.FC = () => {
               <div className="flex items-center justify-between pt-4 border-t border-border-hairline">
                 <button
                   type="button"
-                  disabled={currentQIdx === 0}
+                  disabled={!interactionPermitted || currentQIdx === 0}
                   onClick={() => setCurrentQIdx((i) => Math.max(0, i - 1))}
                   className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1071,7 +1151,7 @@ export const CandidatePortalView: React.FC = () => {
 
                 <button
                   type="button"
-                  disabled={isNavigating || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment}
                   onClick={() => void handleNextQuestion()}
                   className="h-10 px-4 rounded-xl border border-primary text-primary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1081,7 +1161,7 @@ export const CandidatePortalView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleFinishExam}
-                  disabled={isLoadingQuestion || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionPermitted || isLoadingQuestion || isSavingAnswer || isSubmittingAssessment}
                   className="h-10 px-6 rounded-xl bg-success hover:bg-success/90 text-white font-bold text-[13.5px] shadow-sm disabled:opacity-40"
                 >
                   ثبت قطعی و اتمام آزمون
@@ -1092,6 +1172,15 @@ export const CandidatePortalView: React.FC = () => {
               </button>
               {review && <p className="text-[12px] text-text-secondary">{review.answered_questions} پاسخ ثبت شده، {review.unanswered_questions} بدون پاسخ</p>}
             </div>
+          </div>
+        )}
+
+        {step === 'terminal' && (
+          <div className="max-w-lg mx-auto bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-8 text-center space-y-4">
+            <h2 className="text-[22px] font-extrabold text-text-main">این آزمون به پایان رسیده است</h2>
+            <p className="text-[13.5px] text-text-secondary leading-relaxed">
+              این تلاش دیگر قابل ادامه نیست. برای پیگیری نتیجه با مسئول آزمون تماس بگیرید.
+            </p>
           </div>
         )}
 

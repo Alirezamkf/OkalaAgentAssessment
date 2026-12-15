@@ -76,6 +76,7 @@ from app.services.candidate_reentry import (
     SessionClaimedError,
     SessionIdRejectedError,
     reenter_session,
+    establish_session,
 )
 from app.services.invitation_validation import validate_invitation_token
 from app.services.recording_interruption import (
@@ -83,6 +84,7 @@ from app.services.recording_interruption import (
     InterruptionState,
     RecordingInterruptionError,
     get_interruption_state,
+    report_source_unavailable,
 )
 from app.services.recording_session import RecordingSessionError, get_session
 
@@ -356,6 +358,39 @@ def reenter_candidate_assessment(
             )
             return response
 
+        if validation.outcome is InvitationValidationOutcome.ELIGIBLE:
+            attempt = validation.attempt
+            if attempt is not None and attempt.status is AttemptStatus.NOT_STARTED:
+                try:
+                    establish_session(
+                        db,
+                        attempt.id,
+                        request.session_id,
+                        generation=request.session_generation,
+                    )
+                except SessionClaimedError:
+                    # Preserve the blocked-session event while returning a
+                    # structured state that the candidate UI can explain.
+                    db.commit()
+                    return CandidateReentryResponse(
+                        outcome=CandidateReentryOutcome.SESSION_ACTIVE,
+                        status=attempt.status,
+                        session_generation=attempt.session_generation,
+                    )
+                response = CandidateReentryResponse(
+                    outcome=CandidateReentryOutcome.INITIAL,
+                    status=attempt.status,
+                    session_generation=attempt.session_generation,
+                )
+                db.commit()
+                return response
+            response = CandidateReentryResponse(
+                outcome=CandidateReentryOutcome.INITIAL,
+                status=AttemptStatus.NOT_STARTED,
+            )
+            db.rollback()
+            return response
+
         if (
             validation.outcome is not InvitationValidationOutcome.IN_PROGRESS
             or attempt is None
@@ -369,7 +404,31 @@ def reenter_candidate_assessment(
 
         # Issue #144 owns the ownership decision. It locks the attempt row, so a
         # concurrent request cannot observe an unowned attempt and adopt it.
-        reenter_session(db, attempt.id, request.session_id)
+        try:
+            reenter_session(
+                db,
+                attempt.id,
+                request.session_id,
+                generation=request.session_generation,
+            )
+        except SessionClaimedError:
+            db.commit()
+            return CandidateReentryResponse(
+                outcome=CandidateReentryOutcome.SESSION_ACTIVE,
+                status=attempt.status,
+                session_generation=attempt.session_generation,
+            )
+
+        # A browser re-entry means the old capture objects no longer exist.
+        # Mark any persisted live sources interrupted so the candidate must
+        # create fresh streams and the Backend can gate interaction on recovery.
+        for recording in attempt.recordings:
+            if recording.status is RecordingStatus.RECORDING:
+                report_source_unavailable(
+                    db,
+                    attempt.id,
+                    InterruptionSource(recording.source),
+                )
 
         position = attempt.current_question_position
         if not isinstance(position, int) or isinstance(position, bool) or position < 1:
@@ -418,6 +477,7 @@ def reenter_candidate_assessment(
         response = CandidateReentryResponse(
             outcome=CandidateReentryOutcome.RESUMED,
             status=attempt.status,
+            session_generation=attempt.session_generation,
             deadline_at=_as_utc(attempt.deadline_at),
             remaining_seconds=_remaining_seconds(attempt.deadline_at, now),
             current_question=question,

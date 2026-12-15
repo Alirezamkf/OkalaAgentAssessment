@@ -102,9 +102,9 @@ class AssessmentAttempt(Base):
     )
     hr_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     hr_decision_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Issue #144: the digest of the session capability held by the one browser
-    # that currently owns this attempt. The browser generates the capability and
-    # keeps the raw value in its own storage; only its SHA-256 hex digest is
+    # Issue #144: the digest of the session id held by the one browser that
+    # currently owns this attempt. The browser generates the id and keeps the raw
+    # value in its own storage; only its SHA-256 hex digest is
     # stored here, and the raw capability is never returned in a Backend response.
     # NULL means no browser holds ownership, which is the state of every attempt
     # created before this column existed and of every attempt that has never been
@@ -112,8 +112,10 @@ class AssessmentAttempt(Base):
     # that is not a SHA-256 hex digest cannot be stored.
     active_session_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     previous_session_id_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Monotonic ownership generation.  Incremented on every explicit takeover.
+    # Monotonic ownership generation. Incremented whenever an expired lease is
+    # transferred so delayed requests from the displaced owner are fenced out.
     session_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    session_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     exam: Mapped["Exam"] = relationship(back_populates="attempts")
     candidate: Mapped["Candidate"] = relationship(back_populates="attempts")
