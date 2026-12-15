@@ -520,6 +520,18 @@ export function formatSecondsToMMSS(totalSeconds: number): string {
   return toPersianDigits(padded);
 }
 
+interface ExamQuestion {
+  id: number;
+  weight: number;
+  topic: string;
+  questionText: string;
+  scenarioTitle: string;
+  scenarioMeta: string;
+  metricBadge: string;
+  trendPoints: string;
+  options: { id: number; label: string; subtitle: string }[];
+}
+
 export const EXAM_QUESTIONS: ExamQuestion[] = [
   {
     id: 1,
