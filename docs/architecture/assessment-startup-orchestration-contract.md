@@ -1,5 +1,14 @@
 # Assessment Startup Orchestration Contract
 
+> Current Frontend behavior: candidate identity verification is followed by
+> `/assessment/re-entry`. Only the `Initial` outcome proceeds through consent,
+> `/assessment/prepare`, equipment checks, and `/assessment/start`. A `Resumed`
+> outcome restores the existing attempt and proceeds directly to recording
+> recovery; after capture is recovered, the Frontend heartbeats the current
+> session and enters the exam without calling prepare or start. See
+> [candidate session ownership and Frontend integration](candidate-session-ownership-frontend-contract.md)
+> for lease, heartbeat, recovery, and timeout behavior.
+
 ## Purpose and scope
 
 This document defines the internal contract for coordinating assessment startup:

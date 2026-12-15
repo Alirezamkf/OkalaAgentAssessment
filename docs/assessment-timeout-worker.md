@@ -12,7 +12,8 @@ python -m app.worker.assessment_timeout_worker
 
 In Docker Compose the `assessment-timeout-worker` service builds the existing
 backend image and runs the same command. It is present in both
-`docker-compose.yml` and `docker-compose.prod.yml`, and it is disabled by default.
+`docker-compose.yml` and `docker-compose.prod.yml`, and it is enabled by default.
+Set `ASSESSMENT_TIMEOUT_WORKER_ENABLED=false` to disable it explicitly.
 
 When disabled, the worker logs one line and exits with code 0. Both Compose files
 configure `restart: "on-failure:5"` for this service. Docker attempts to restart
@@ -43,7 +44,7 @@ the worker adds no predicate for it.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ASSESSMENT_TIMEOUT_WORKER_ENABLED` | `false` | Master switch. Disabled means no cycle runs and no lock is taken. |
+| `ASSESSMENT_TIMEOUT_WORKER_ENABLED` | `true` | Master switch. Disabled means no cycle runs and no lock is taken. |
 | `ASSESSMENT_TIMEOUT_WORKER_POLL_INTERVAL_SECONDS` | `60` | Delay between cycles. Must be a positive finite number. |
 | `ASSESSMENT_TIMEOUT_WORKER_BATCH_SIZE` | `25` | Batch bound passed to both services. Must be a positive integer. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |

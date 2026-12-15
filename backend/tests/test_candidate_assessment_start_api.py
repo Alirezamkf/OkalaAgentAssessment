@@ -340,6 +340,25 @@ def test_heartbeat_renews_only_the_session_lease(client, db):
     assert attempt.deadline_at == deadline
 
 
+def test_heartbeat_cannot_renew_an_expired_attempt(client, db):
+    world = seed(
+        db,
+        attempt_status=AttemptStatus.IN_PROGRESS,
+        deadline_at=NOW - timedelta(seconds=1),
+    )
+    previous_lease = world["attempt"].session_lease_expires_at
+
+    response = client.post(
+        HEARTBEAT_ENDPOINT,
+        json={"token": world["token"], "session_id": SESSION_ID, "session_generation": 1},
+    )
+
+    assert response.status_code == 409
+    db.refresh(world["attempt"])
+    assert world["attempt"].status is AttemptStatus.IN_PROGRESS
+    assert world["attempt"].session_lease_expires_at == previous_lease
+
+
 def test_eligible_in_progress_reentry_preserves_original_clock_after_invitation_window(client, db):
     world = seed(
         db,

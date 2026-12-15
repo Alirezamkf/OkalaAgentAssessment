@@ -1,7 +1,45 @@
-# Issue #144 — Candidate session ownership: Frontend integration contract
+# Candidate session ownership and Frontend integration
 
-Status: Backend implementation complete. Frontend integration **not** implemented.
-Audience: the Frontend developer implementing the candidate recording flow.
+Current implementation contract (supersedes the historical Issue #144 proposal
+below). The original Issue #144 text is retained as design history; its
+`session_capability` and `/recording-session` proposal is not the shipped API.
+
+## Current flow
+
+- The candidate verifies identity, then the Frontend calls
+  `POST /api/v1/candidates/assessment/re-entry` with the invitation token,
+  browser `session_id`, and `session_generation`.
+- `Initial` leads to consent; consent acceptance calls `/assessment/prepare`.
+  Equipment readiness then calls `/assessment/start` exactly once to create or
+  start the attempt. The Backend start operation is idempotent and preserves an
+  already-running attempt's deadline.
+- `Resumed` restores the existing question, saved answer, and server-derived
+  deadline countdown, then returns to Equipment so this browser can create fresh
+  recording streams. It does not prepare or start the assessment. Once capture
+  recovery succeeds, the Frontend sends a heartbeat and enters the exam only if
+  the Backend grants interaction.
+- A `Session Active` response keeps the second browser out while the existing
+  lease is active. After lease expiry, re-entry locks the attempt, transfers
+  ownership, and increments `session_generation`. Requests carrying the old
+  session id or generation fail the ownership check.
+- The browser stores its UUID session id and generation in `sessionStorage`.
+  The Backend stores only the SHA-256 hash of the id plus the generation and
+  lease expiry. The lease is 45 seconds; the Frontend sends a heartbeat every
+  15 seconds while the candidate is in Consent, Equipment, or Exam. Heartbeat
+  extends the lease only for the current owner and does not change exam state.
+- Re-entry marks stale recording sources interrupted. The candidate must grant
+  fresh capture permissions and recover the sources before exam interaction is
+  allowed. The recovery allowance is attempt-wide and enforced by the Backend.
+- The timeout worker runs every 60 seconds by default. It records timed-out
+  attempts against the persisted Backend deadline; the worker's interval does
+  not redefine that deadline. If the recovery Equipment countdown reaches zero,
+  the Frontend asks invitation validation for the authoritative Backend state:
+  `Expired` or `Terminal Attempt` navigates to Terminal. If Backend still says
+  `In Progress`, the countdown is rebased from `attempt_deadline_at` and
+  Equipment remains usable; a network failure does not infer a terminal state.
+
+The remainder of this document records the earlier Issue #144 proposal and is
+not a description of the current request or response contract.
 
 This document describes the session-ownership behaviour that is **already
 implemented in the Backend** on branch

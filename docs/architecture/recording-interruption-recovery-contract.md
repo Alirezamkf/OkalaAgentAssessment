@@ -1,5 +1,17 @@
 # Recording Interruption and Recovery Contract (Issue #140, corrected by Issue #313)
 
+## Current candidate re-entry integration
+
+On a `Resumed` re-entry, the Frontend restores the persisted question/answer and
+Backend deadline, then asks the candidate to re-establish recording streams.
+It does not prepare or start the assessment again. Heartbeat and recording
+recovery must grant interaction before the exam resumes. If the Equipment
+countdown expires, invitation validation decides whether the attempt is
+`Expired`/terminal; if it is still `In Progress`, the countdown is recalculated
+from the Backend deadline and recovery remains available. The timeout worker
+continues to run at its configured 60-second default. This describes current
+integration; the Issue #139 historical scope statement below is unchanged.
+
 Status: implemented by `backend/app/services/recording_interruption.py`.
 No schema change. No migration. No new enum value. No API endpoint.
 

@@ -136,12 +136,12 @@ def _worker_records(caplog):
 # ---------------------------------------------------------------------------
 
 
-def test_configuration_defaults_are_disabled_with_operational_interval():
-    """Disabled by default, 60s operational interval, Issue #138's batch bound."""
+def test_configuration_defaults_are_enabled_with_operational_interval():
+    """Enabled by default, 60s interval, and Issue #138's bounded batch."""
 
     config = load_assessment_timeout_worker_config({})
 
-    assert config.enabled is False
+    assert config.enabled is True
     assert config.poll_interval_seconds == 60.0
     assert config.batch_size == 25
 
@@ -178,13 +178,13 @@ def test_an_invalid_enable_flag_is_rejected():
 
 
 def test_the_worker_does_not_reuse_the_retention_enable_flag():
-    """A retention flag must not enable this worker, and vice versa."""
+    """Its default is independent from the separate retention worker flag."""
 
     config = load_assessment_timeout_worker_config(
         {"RETENTION_WORKER_ENABLED": "true", "RETENTION_WORKER_BATCH_SIZE": "3"}
     )
 
-    assert config.enabled is False
+    assert config.enabled is True
     assert config.batch_size == 25
 
 
@@ -1622,7 +1622,7 @@ def test_the_worker_is_not_wired_into_the_fastapi_application():
 
 
 def test_main_returns_zero_when_the_worker_is_disabled():
-    assert worker_module.main({}) == 0
+    assert worker_module.main({WORKER_ENABLED_ENV: "false"}) == 0
 
 
 def test_main_returns_two_on_invalid_configuration():

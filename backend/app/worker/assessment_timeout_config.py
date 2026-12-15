@@ -93,7 +93,7 @@ def _positive_float(environ: Mapping[str, str], name: str, default: float) -> fl
 def load_assessment_timeout_worker_config(
     environ: Mapping[str, str] | None = None,
 ) -> AssessmentTimeoutWorkerConfig:
-    """Validate and return worker settings, disabled by default.
+    """Validate and return worker settings, enabled by default.
 
     A malformed value is reported rather than silently replaced with the default,
     so a deployment that asks for an unbounded or zero interval is told the
@@ -102,7 +102,7 @@ def load_assessment_timeout_worker_config(
 
     source = os.environ if environ is None else environ
     return AssessmentTimeoutWorkerConfig(
-        enabled=_flag(source, WORKER_ENABLED_ENV),
+        enabled=_flag(source, WORKER_ENABLED_ENV, default=True),
         poll_interval_seconds=_positive_float(
             source, POLL_INTERVAL_ENV, DEFAULT_POLL_INTERVAL_SECONDS
         ),

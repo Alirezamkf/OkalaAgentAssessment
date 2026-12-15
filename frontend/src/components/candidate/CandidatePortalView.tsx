@@ -29,7 +29,7 @@ import {
   saveCandidateSession,
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
-import { isBackendTerminalOutcome } from './recoveryExpiry.mjs';
+import { isBackendTerminalOutcome, secondsUntilBackendDeadline } from './recoveryExpiry.mjs';
 import '@/styles/candidate/portal.css';
 
 type CandidateLoginPreview =
@@ -441,23 +441,23 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const startRealSource = async (source: 'webcam' | 'screen') => {
-    if (terminalConfirmed.current || recoveryExpiryBlocked || !invitationToken || !candidateSession || recorderRefs.current[source]) return;
+    if (terminalConfirmed.current || !invitationToken || !candidateSession || recorderRefs.current[source]) return;
     const stream = source === 'webcam'
       ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
       : await navigator.mediaDevices.getDisplayMedia({ video: true });
-    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+    if (terminalConfirmed.current) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
     streamRefs.current[source] = stream;
     await initializeCandidateRecording(invitationToken, candidateSession, source);
-    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+    if (terminalConfirmed.current) {
       stream.getTracks().forEach((track) => track.stop());
       streamRefs.current[source] = undefined;
       return;
     }
     await startCandidateRecordingSource(invitationToken, candidateSession, source, isResuming);
-    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+    if (terminalConfirmed.current) {
       stream.getTracks().forEach((track) => track.stop());
       streamRefs.current[source] = undefined;
       return;
@@ -501,9 +501,9 @@ export const CandidatePortalView: React.FC = () => {
     if (terminalConfirmed.current || recoveryExpiryBlocked || recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady) return;
     setRecordingBusy(true);
     try {
-      const start = await startCandidateAssessment(invitationToken, candidateSession);
+      const start = isResuming ? null : await startCandidateAssessment(invitationToken, candidateSession);
       if (terminalConfirmed.current || recoveryExpiryBlocked) return;
-      if (isResuming || start.outcome === 'Resumed') {
+      if (isResuming || start?.outcome === 'Resumed') {
         const recovery = await heartbeatCandidateAssessment(invitationToken, candidateSession);
         if (terminalConfirmed.current || recoveryExpiryBlocked) return;
         if (!recovery.interaction_permitted) {
@@ -511,7 +511,11 @@ export const CandidatePortalView: React.FC = () => {
         }
         setInteractionPermitted(true);
         setIsResuming(false);
+        if (start) {
+          setExamSecondsLeft(Math.max(0, Math.ceil((Date.parse(start.deadline_at) - Date.now()) / 1000)));
+        }
       } else {
+        if (!start) return;
         setExamSecondsLeft(Math.max(0, Math.ceil((Date.parse(start.deadline_at) - Date.now()) / 1000)));
         setInteractionPermitted(true);
       }
@@ -664,7 +668,14 @@ export const CandidatePortalView: React.FC = () => {
     void validateCandidateInvitation(invitationToken, controller.signal)
       .then((result) => {
         if (controller.signal.aborted || !componentMounted.current) return;
-        if (!isBackendTerminalOutcome(result.outcome)) return;
+        if (!isBackendTerminalOutcome(result.outcome)) {
+          const remaining = secondsUntilBackendDeadline(result.attempt_deadline_at);
+          if (remaining === null) return;
+          setExamSecondsLeft(remaining);
+          recoveryExpiryCheckStarted.current = false;
+          setRecoveryExpiryBlocked(false);
+          return;
+        }
         terminalConfirmed.current = true;
         setInteractionPermitted(false);
         (['webcam', 'screen'] as const).forEach((source) => {
