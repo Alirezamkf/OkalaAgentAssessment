@@ -30,12 +30,12 @@ router = APIRouter(prefix="/api/v1/hr", tags=["hr-recording-access"])
     status_code=status.HTTP_200_OK,
 )
 def get_hr_attempt_recording_access(
+    response: Response,
     exam_id: int = Path(ge=1),
     attempt_id: int = Path(ge=1),
     actor: AuthenticatedHR = Depends(get_authenticated_hr),
     db: Session = Depends(get_db),
     storage: RecordingResourceStorage = Depends(get_recording_resource_storage),
-    response: Response = None,
 ) -> HRAttemptRecordingAccessResponse:
     """Return safe source-level availability without granting media delivery."""
 
@@ -64,8 +64,7 @@ def get_hr_attempt_recording_access(
             detail="Recording availability could not be retrieved",
         ) from None
 
-    if response is not None:
-        response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "no-store"
 
     return HRAttemptRecordingAccessResponse(
         exam_id=exam_id,
