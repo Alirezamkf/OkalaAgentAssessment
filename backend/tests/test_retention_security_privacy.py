@@ -1036,6 +1036,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # includes only the explicit HR-safe metadata contract and excludes
         # question/option content, answers, keys, credentials, and storage refs.
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
+        # Issue #177: authenticated metadata-only recording availability; it
+        # returns no media bytes, storage references, or provider locations.
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
         # Issue #162: the HR attempt decision route. It accepts a decision only
         # and returns the attempt id, the decision, the deciding HR user's id, and
         # the server instant. It exposes no candidate identity, question, option,
@@ -1058,16 +1061,14 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
-    # The recording-named routes are the metadata-only session route (Issue #117)
-    # and the two media routes (Issue #142). The session route touches metadata
-    # only; the media routes accept bytes inbound and return a fixed
-    # acknowledgement, never media content, a storage path, or a storage
-    # reference. Any further recording route could expose media or storage
-    # details, so the set is exact.
+    # Recording routes are limited to the candidate metadata/chunk/finalize
+    # lifecycle and the authenticated HR metadata-only availability endpoint.
+    # The latter never delivers media bytes or provider-specific locations.
     assert {path for path in paths if "recording" in path.lower()} == {
         "/api/v1/candidates/recording-session",
         "/api/v1/candidates/recording-chunk",
         "/api/v1/candidates/recording-finalize",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
     }
     # Only the explicitly approved attempt routes are permitted: the exam attempt
     # listing, exam-scoped HR attempt details, the HR event summary, and the HR
@@ -1077,6 +1078,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }
