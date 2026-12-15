@@ -208,6 +208,13 @@ def get_finalized_recording_content(
             "Recording content could not be retrieved"
         ) from None
 
+    try:
+        iter(stored.body)
+    except TypeError:
+        raise RecordingContentStorageFailureError(
+            "Recording content could not be retrieved"
+        ) from None
+
     if (
         not isinstance(stored.content_type, str)
         or not stored.content_type.lower().startswith("video/")
@@ -224,7 +231,11 @@ def get_finalized_recording_content(
         or stored.range_end >= stored.total_length
         or stored.content_length != stored.range_end - stored.range_start + 1
         or expected_length is not None and stored.total_length != expected_length
-        or not iter(stored.body)
+        or start is not None and stored.range_start != start
+        or end is not None and stored.range_end != end
+        or start is None and stored.range_start != 0
+        or end is None and stored.range_end != stored.total_length - 1
+        or stored.content_type.lower().split(";", 1)[0] != recording.media_type.lower().split(";", 1)[0]
     ):
         raise RecordingContentStorageFailureError(
             "Recording content could not be retrieved"
