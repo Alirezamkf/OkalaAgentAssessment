@@ -57,6 +57,12 @@ DDL = (
     "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
     "event_type VARCHAR(50) NOT NULL, occurred_at DATETIME NOT NULL, "
     "duration_seconds INTEGER, event_metadata TEXT NOT NULL DEFAULT '{}')",
+    # Issue #163 reads recording metadata for the completeness classification, so
+    # the harness needs the table. The route contract itself is unchanged.
+    "CREATE TABLE recording_metadata ("
+    "id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL, "
+    "source VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL, "
+    "storage_reference VARCHAR(500))",
 )
 
 
@@ -321,7 +327,12 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
     headers = make_user(db, "hr-delegate", HRRole.HR)
     captured = {}
 
-    from app.services.exam_attempt_listing import AttemptListingItem
+    from app.services.exam_attempt_listing import (
+        AttemptEventCounts,
+        AttemptListingItem,
+        RecordingCompleteness,
+    )
+    from app.models.assessment_attempt import HRDecision
     from datetime import datetime, timezone
 
     def stub(db_session, *, exam_id, status=None, now_fn=None):
@@ -344,6 +355,20 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
                 net_duration_seconds=None,
                 official_score=None,
                 max_score=None,
+                # Issue #163 fields. The route's response model still exposes only
+                # the Issue #158 contract, which is what this test pins.
+                recording_completeness=RecordingCompleteness.NONE,
+                event_counts=AttemptEventCounts(
+                    total_event_count=0,
+                    tab_hidden_count=0,
+                    tab_visible_count=0,
+                    copy_attempt_count=0,
+                    paste_attempt_count=0,
+                    idle_count=0,
+                ),
+                hr_decision=HRDecision.UNSET,
+                hr_decided_by=None,
+                hr_decision_updated_at=None,
             )
         ]
 
