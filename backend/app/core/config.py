@@ -17,6 +17,12 @@ DEFAULT_AGENT_SERVICE_REQUEST_TIMEOUT_SECONDS = 35.0
 DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS = 3.0
 HEALTH_CHECK_TIMEOUT_SECONDS_ENV = "HEALTH_CHECK_TIMEOUT_SECONDS"
 
+# How many recent operational events the in-process diagnostics buffer keeps.
+# Engineering default, not an approved product requirement: the PRD specifies no
+# retention size for operational events. Change via the environment setting.
+DEFAULT_OPERATIONAL_EVENT_BUFFER_SIZE = 500
+OPERATIONAL_EVENT_BUFFER_SIZE_ENV = "OPERATIONAL_EVENT_BUFFER_SIZE"
+
 # Keep the existing setting name so Technical Support session behavior and
 # deployments remain unchanged. It currently configures both independent stores.
 DEFAULT_HR_SESSION_LIFETIME_SECONDS = 900
@@ -165,6 +171,19 @@ def load_health_check_timeout_seconds(
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{HEALTH_CHECK_TIMEOUT_SECONDS_ENV} must be a positive number")
     return value
+
+
+def load_operational_event_buffer_size(
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    """Load the positive bound on recent operational events kept in memory."""
+
+    source = os.environ if environ is None else environ
+    return _positive_setting(
+        source,
+        OPERATIONAL_EVENT_BUFFER_SIZE_ENV,
+        DEFAULT_OPERATIONAL_EVENT_BUFFER_SIZE,
+    )
 
 
 def load_agent_service_timeouts(

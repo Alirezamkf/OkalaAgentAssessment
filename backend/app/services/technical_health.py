@@ -27,6 +27,7 @@ exception text, host names, connection strings, or stack traces.
 """
 
 import asyncio
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -40,10 +41,12 @@ from app.integrations.agents.agent_client import (
 )
 from app.schemas.technical import (
     HealthDetail,
+    OperationalService,
     ServiceHealth,
     ServiceStatus,
     TechnicalServiceHealth,
 )
+from app.services.operational_events import record_operational_event
 
 # Engineering defaults, not approved product requirements: the PRD specifies no
 # latency bound for health. A probe that answers but exceeds these bounds is
@@ -273,6 +276,92 @@ class HealthSnapshot:
     services: TechnicalServiceHealth
 
 
+# Last observed status per probed dependency. Used only to detect transitions,
+# so a dependency that stays down does not add an event on every health request.
+_last_observed_status: dict[str, ServiceStatus] = {}
+_transition_lock = threading.Lock()
+
+
+def reset_availability_transitions() -> None:
+    """Forget the last observed statuses. Used by tests, not by the API."""
+
+    with _transition_lock:
+        _last_observed_status.clear()
+
+
+def _record_availability_transition(
+    *,
+    service: OperationalService,
+    category: str,
+    status: ServiceStatus,
+    detail: HealthDetail | None,
+) -> None:
+    """Record an event only when a dependency's status actually changed.
+
+    The first observation of a non-healthy dependency counts as a transition,
+    because nothing had been observed before and a problem should be visible.
+    The first observation of a healthy dependency does not: nothing changed,
+    and a fresh process should not open with a "recovered" event. A dependency
+    that stays in the same state adds nothing, so polling the health route
+    cannot flood the event buffer.
+    """
+
+    with _transition_lock:
+        previous = _last_observed_status.get(service)
+        if previous == status:
+            return
+        _last_observed_status[service] = status
+
+    if previous is None and status == "healthy":
+        return
+
+    if status == "healthy":
+        message = f"{service} recovered to healthy"
+        severity = "info"
+    elif status == "degraded":
+        message = f"{service} became degraded: {detail or 'dependency_degraded'}"
+        severity = "warning"
+    else:
+        message = f"{service} became unhealthy: {detail or 'dependency_unavailable'}"
+        severity = "error"
+
+    record_operational_event(
+        category=category,  # type: ignore[arg-type]
+        severity=severity,  # type: ignore[arg-type]
+        service=service,
+        message=message,
+        error_type=detail,
+    )
+
+
+def record_health_transitions(services: TechnicalServiceHealth) -> None:
+    """Record availability transitions for the probed dependencies."""
+
+    _record_availability_transition(
+        service="postgresql",
+        category="database_error",
+        status=services.postgresql.status,
+        detail=services.postgresql.detail,
+    )
+    # The Agent Service and the Backend-to-Agent connection are one dependency
+    # from the Backend's point of view. Report the worse of the two so a missing
+    # credential is not hidden by an otherwise healthy Agent Service.
+    agent_status = services.agent_service.status
+    agent_detail = services.agent_service.detail
+    if services.agent_connection.status == "unhealthy" and agent_status != "unhealthy":
+        agent_status = "unhealthy"
+        agent_detail = services.agent_connection.detail
+    elif services.agent_connection.status == "degraded" and agent_status == "healthy":
+        agent_status = "degraded"
+        agent_detail = services.agent_connection.detail
+    _record_availability_transition(
+        service="agent_service",
+        category="agent_service_error",
+        status=agent_status,
+        detail=agent_detail,
+    )
+
+
 async def collect_health(
     engine: Engine | Connection,
     agent_client: AgentServiceClient | None,
@@ -297,6 +386,7 @@ async def collect_health(
         agent_service=agent_outcome.as_service_health(),
         agent_connection=connection_outcome.as_service_health(),
     )
+    record_health_transitions(services)
     return HealthSnapshot(
         status=overall_status(services),
         checked_at=datetime.now(timezone.utc),

@@ -69,14 +69,56 @@ class TechnicalHealthResponse(StrictModel):
     services: TechnicalServiceHealth
 
 
+OperationalSeverity = Literal["info", "warning", "error"]
+
+OperationalService = Literal["backend", "postgresql", "agent_service"]
+
+OperationalCategory = Literal[
+    "application_error",
+    "database_error",
+    "agent_service_error",
+    "authentication_failure",
+    "authorization_failure",
+    "availability_transition",
+]
+
+
+class OperationalEventModel(StrictModel):
+    """One recorded operational event, safe for Technical Support.
+
+    Every field is a fixed code, a bounded message chosen by the call site, or
+    a scalar. There is no free-form log text, no request body, no header, no
+    stack trace, and no identifier of a candidate, exam, or HR record.
+    """
+
+    event_id: str
+    timestamp: datetime
+    severity: OperationalSeverity
+    service: OperationalService
+    category: OperationalCategory
+    message: str
+    correlation_fingerprint: str | None = None
+    http_status: int | None = None
+    error_type: str | None = None
+
+
+class OperationalEventsPage(StrictModel):
+    """One page of operational events, newest first."""
+
+    events: list[OperationalEventModel]
+    total: int
+    limit: int
+    offset: int
+
+
 class TechnicalDiagnosticsResponse(StrictModel):
     """Bounded, non-sensitive operational diagnostics.
 
-    It carries the same live probe results as the health route plus the fixed
-    ``diagnostics_scope`` marker the route has always returned. There are no
-    free-form strings, no database identifiers, no counts of candidate or exam
-    records, and no log content, so no sensitive information can be returned
-    through this contract.
+    It carries the same live probe results as the health route, the fixed
+    ``diagnostics_scope`` marker the route has always returned, and one page of
+    recent operational events. There are no free-form strings, no database
+    identifiers, no counts of candidate or exam records, and no log content, so
+    no sensitive information can be returned through this contract.
     """
 
     service: Literal["backend"]
@@ -85,3 +127,4 @@ class TechnicalDiagnosticsResponse(StrictModel):
     checked_at: datetime
     duration_ms: float
     services: TechnicalServiceHealth
+    events: OperationalEventsPage

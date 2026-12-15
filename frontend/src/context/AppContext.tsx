@@ -1,27 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   INITIAL_ATTEMPTS,
-  INITIAL_DIAGNOSTIC_EVENTS,
   INITIAL_EXAM_REPORTS,
   INITIAL_HR_ACCOUNTS,
-  INITIAL_OPERATIONAL_ERRORS,
-  INITIAL_TECH_SERVICES,
-  INITIAL_TECHNICAL_LOGS,
 } from '../data/seedData';
 import type {
-  DiagnosticEventItem,
   ExamAttempt,
   ExamReportSummary,
-  HealthPreset,
   HrAccount,
   HrDecision,
   HrExamSection,
-  OperationalErrorItem,
   PortalRoute,
   StaffUser,
-  TechnicalLogItem,
   TechOpsTab,
-  TechServiceInfo,
   ToastItem,
   UserRole,
 } from '../types';
@@ -44,10 +35,6 @@ interface PersistedState {
   hrAccounts: HrAccount[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
-  healthPreset: HealthPreset;
-  operationalErrors: OperationalErrorItem[];
-  diagnosticEvents: DiagnosticEventItem[];
-  technicalLogs: TechnicalLogItem[];
 }
 
 export type AppRouteSnapshot = Pick<
@@ -65,10 +52,6 @@ function buildInitialState(): PersistedState {
     hrAccounts: INITIAL_HR_ACCOUNTS,
     examReports: INITIAL_EXAM_REPORTS,
     attempts: INITIAL_ATTEMPTS,
-    healthPreset: 'agent-lag',
-    operationalErrors: INITIAL_OPERATIONAL_ERRORS,
-    diagnosticEvents: INITIAL_DIAGNOSTIC_EVENTS,
-    technicalLogs: INITIAL_TECHNICAL_LOGS,
   };
 }
 
@@ -80,6 +63,16 @@ function loadState(): PersistedState {
       currentUser?: unknown;
     };
     delete parsed.currentUser;
+    // Drop TechOps mock state persisted by earlier builds. Operational data is
+    // now fetched live, so these keys must never be restored as if they were real.
+    for (const legacyKey of [
+      'healthPreset',
+      'operationalErrors',
+      'diagnosticEvents',
+      'technicalLogs',
+    ]) {
+      delete (parsed as Record<string, unknown>)[legacyKey];
+    }
     const defaults = buildInitialState();
     return {
       ...defaults,
@@ -87,75 +80,10 @@ function loadState(): PersistedState {
       hrAccounts: parsed.hrAccounts?.length ? parsed.hrAccounts : defaults.hrAccounts,
       examReports: parsed.examReports?.length ? parsed.examReports : defaults.examReports,
       attempts: parsed.attempts?.length ? parsed.attempts : defaults.attempts,
-      operationalErrors: parsed.operationalErrors?.length ? parsed.operationalErrors : defaults.operationalErrors,
-      diagnosticEvents: parsed.diagnosticEvents?.length ? parsed.diagnosticEvents : defaults.diagnosticEvents,
-      technicalLogs: parsed.technicalLogs?.length ? parsed.technicalLogs : defaults.technicalLogs,
     };
   } catch {
     return buildInitialState();
   }
-}
-
-function applyPresetToServices(preset: HealthPreset): TechServiceInfo[] {
-  const base = INITIAL_TECH_SERVICES.map((s) => ({
-    ...s,
-    dependencies: s.dependencies.map((d) => ({ ...d })),
-    recentHealthErrors: s.recentHealthErrors.map((e) => ({ ...e })),
-  }));
-
-  if (preset === 'all-healthy') {
-    return base.map((s) => {
-      if (s.id === 'agent') {
-        return {
-          ...s,
-          status: 'healthy',
-          statusText: 'سالم',
-          subtext: 'پایپ‌لاین ارزیابی بدون تاخیر فعال است',
-          metric1Label: 'زمان پاسخ‌دهی (Lag):',
-          metric1Value: '۹۲ میلی‌ثانیه',
-          metric3Value: '۰ پردازش در انتظار',
-          dependencies: s.dependencies.map((d) => ({
-            ...d,
-            status: 'پایدار',
-            statusTone: 'success' as const,
-            fillPct: 97,
-          })),
-        };
-      }
-      return { ...s, status: 'healthy', statusText: 'سالم' };
-    });
-  }
-
-  if (preset === 'backend-down') {
-    return base.map((s) => {
-      if (s.id === 'backend') {
-        return {
-          ...s,
-          status: 'down',
-          statusText: 'عدم دسترسی / بحرانی',
-          subtext: 'خطای ارتباط گیت‌وی هسته (503 Service Unavailable)',
-          metric1Value: 'Timeout (۵۰۰۰ms)',
-          metric3Value: '۰ اتصال فعال',
-          dependencies: s.dependencies.map((d, idx) =>
-            idx === 2
-              ? { ...d, status: 'قطع ارتباط', statusTone: 'error' as const, latency: 'Timeout', fillPct: 18 }
-              : { ...d, status: 'پاسخ‌گو با خطا', statusTone: 'warning' as const, fillPct: 52 },
-          ),
-        };
-      }
-      if (s.id === 'agent') {
-        return {
-          ...s,
-          status: 'warning',
-          statusText: 'با مشکل / هشدار',
-          subtext: 'وابستگی گیت‌وی مرکزی دچار اختلال است',
-        };
-      }
-      return s;
-    });
-  }
-
-  return base;
 }
 
 interface AppContextValue {
@@ -168,11 +96,6 @@ interface AppContextValue {
   hrAccounts: HrAccount[];
   examReports: ExamReportSummary[];
   attempts: ExamAttempt[];
-  healthPreset: HealthPreset;
-  techServices: TechServiceInfo[];
-  operationalErrors: OperationalErrorItem[];
-  diagnosticEvents: DiagnosticEventItem[];
-  technicalLogs: TechnicalLogItem[];
   toasts: ToastItem[];
   navigate: (route: PortalRoute, options?: { hrExamSection?: HrExamSection; examReportId?: string; techOpsTab?: TechOpsTab; candidateToken?: string }) => void;
   setHrExamSection: (section: HrExamSection, examReportId?: string) => void;
@@ -190,9 +113,6 @@ interface AppContextValue {
     tabExitCount: number;
     copyCount: number;
   }) => ExamAttempt;
-  setHealthPreset: (preset: HealthPreset) => void;
-  updateOperationalErrorStatus: (id: string, status: OperationalErrorItem['status']) => void;
-  updateDiagnosticStatus: (id: string, status: DiagnosticEventItem['investigationStatus']) => void;
   showToast: (message: string, tone?: ToastItem['tone']) => void;
   dismissToast: (id: string) => void;
   resetDemoData: () => void;
@@ -484,44 +404,6 @@ export const AppProvider: React.FC<{
     [state.examReports, showToast],
   );
 
-  const setHealthPreset = useCallback(
-    (preset: HealthPreset) => {
-      setState((prev) => ({ ...prev, healthPreset: preset }));
-      const label =
-        preset === 'all-healthy'
-          ? 'همه سرویس‌ها سالم'
-          : preset === 'agent-lag'
-            ? 'تاخیر سرویس Agent'
-            : 'قطع کامل Backend';
-      showToast(`حالت شبیه‌ساز زیرساخت: ${label}`, preset === 'all-healthy' ? 'success' : 'warning');
-    },
-    [showToast],
-  );
-
-  const updateOperationalErrorStatus = useCallback(
-    (id: string, status: OperationalErrorItem['status']) => {
-      setState((prev) => ({
-        ...prev,
-        operationalErrors: prev.operationalErrors.map((e) => (e.id === id ? { ...e, status } : e)),
-      }));
-      showToast(`وضعیت خطای ${id} به «${status}» تغییر یافت.`, 'success');
-    },
-    [showToast],
-  );
-
-  const updateDiagnosticStatus = useCallback(
-    (id: string, investigationStatus: DiagnosticEventItem['investigationStatus']) => {
-      setState((prev) => ({
-        ...prev,
-        diagnosticEvents: prev.diagnosticEvents.map((e) =>
-          e.id === id ? { ...e, investigationStatus } : e,
-        ),
-      }));
-      showToast(`وضعیت پیگیری ${id} به‌روزرسانی شد.`, 'success');
-    },
-    [showToast],
-  );
-
   const resetDemoData = useCallback(() => {
     clearStaffSessionToken();
     setCurrentUser(null);
@@ -529,8 +411,6 @@ export const AppProvider: React.FC<{
     setState(fresh);
     showToast('داده‌های سامانه به وضعیت اولیه بازنشانی شد.', 'info');
   }, [showToast]);
-
-  const techServices = useMemo(() => applyPresetToServices(state.healthPreset), [state.healthPreset]);
 
   const value: AppContextValue = {
     route: state.route,
@@ -542,11 +422,6 @@ export const AppProvider: React.FC<{
     hrAccounts: state.hrAccounts,
     examReports: state.examReports,
     attempts: state.attempts,
-    healthPreset: state.healthPreset,
-    techServices,
-    operationalErrors: state.operationalErrors,
-    diagnosticEvents: state.diagnosticEvents,
-    technicalLogs: state.technicalLogs,
     toasts,
     navigate,
     setHrExamSection,
@@ -557,9 +432,6 @@ export const AppProvider: React.FC<{
     createHrAccount,
     updateAttemptDecision,
     submitCandidateAttempt,
-    setHealthPreset,
-    updateOperationalErrorStatus,
-    updateDiagnosticStatus,
     showToast,
     dismissToast,
     resetDemoData,

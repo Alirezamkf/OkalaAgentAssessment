@@ -31,6 +31,7 @@ from app.integrations.agents.hr_reporting_contracts import (
     reporting_request_payload,
     validate_natural_language_reporting_output,
 )
+from app.services.operational_events import record_operational_event
 
 
 ATTEMPT_EVENT_SUMMARY_PATH = "/api/v1/workflows/attempt-event-summary"
@@ -101,6 +102,33 @@ class AgentServiceHTTPError(RuntimeError):
             ("agent_service_error", "Agent Service could not complete the request."),
         )
         super().__init__(message)
+
+
+def _record_agent_service_failure(
+    failure_category: str,
+    *,
+    http_status: int | None = None,
+) -> None:
+    """Record one operational event for a failed Agent Service call.
+
+    Only the fixed failure category and the upstream HTTP status are recorded.
+    The request payload, the response body, the shared credential, and the
+    exception text are never passed here.
+    """
+
+    record_operational_event(
+        category="agent_service_error",
+        severity="error" if failure_category in {
+            "agent_service_unavailable",
+            "agent_service_timeout",
+            "agent_authentication_failed",
+            "agent_service_auth_not_configured",
+        } else "warning",
+        service="agent_service",
+        message=f"Agent Service call failed: {failure_category}",
+        http_status=http_status,
+        error_type=failure_category,
+    )
 
 
 class AgentServiceClient:
@@ -266,6 +294,10 @@ class AgentServiceClient:
                         "failure_category": failure_category,
                     },
                 )
+            _record_agent_service_failure(
+                failure_category,
+                http_status=getattr(exc, "http_status_code", None),
+            )
             raise
 
         if _log_operation:
@@ -337,6 +369,10 @@ class AgentServiceClient:
                     "failure_category": failure_category,
                 },
             )
+            _record_agent_service_failure(
+                failure_category,
+                http_status=getattr(exc, "http_status_code", None),
+            )
             if isinstance(exc, (ValueError, TypeError)):
                 raise AgentServiceResponseError() from None
             raise
@@ -406,6 +442,10 @@ class AgentServiceClient:
                     "outcome": "failure",
                     "failure_category": failure_category,
                 },
+            )
+            _record_agent_service_failure(
+                failure_category,
+                http_status=getattr(exc, "http_status_code", None),
             )
             if isinstance(exc, (ValueError, TypeError)):
                 raise AgentServiceResponseError() from None

@@ -24,7 +24,10 @@ from app.api.v1.hr_attempt_event_summary import router as hr_attempt_event_summa
 from app.api.v1.hr_exam_score_statistics import router as hr_exam_score_statistics_router
 from app.api.v1.technical import router as technical_router
 from app.core.correlation import CorrelationIdMiddleware
-from app.core.exceptions import request_validation_exception_handler
+from app.core.exceptions import (
+    request_validation_exception_handler,
+    unhandled_exception_handler,
+)
 from app.core.config import settings
 from app.integrations.agents.agent_client import AgentServiceClient
 
@@ -68,6 +71,9 @@ app.add_middleware(CorrelationIdMiddleware)
 app.add_exception_handler(
     RequestValidationError, request_validation_exception_handler
 )
+# Technical Support operational visibility: an unexpected error is recorded as
+# an event (type name and route only) and still answered with a bare 500.
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 app.include_router(auth_router)

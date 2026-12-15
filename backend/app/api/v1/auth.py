@@ -16,6 +16,7 @@ from app.services.staff_password import (
     change_staff_password,
 )
 from app.services.staff_login import authenticate_staff
+from app.services.operational_events import record_operational_event
 from app.services.user_session import AuthenticatedHR
 
 
@@ -44,6 +45,17 @@ def staff_login(
         return response
     except HRAuthenticationError:
         db.rollback()
+        # A staff login failure is operationally relevant (a locked-out or
+        # misconfigured account looks like this), but the submitted username,
+        # password, and any token are never recorded: only the fixed reason.
+        record_operational_event(
+            category="authentication_failure",
+            severity="warning",
+            service="backend",
+            message="Staff login failed: invalid_credentials",
+            http_status=status.HTTP_401_UNAUTHORIZED,
+            error_type="invalid_credentials",
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",

@@ -29,6 +29,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.services.operational_events import record_operational_event
+
 # The one key in a Pydantic error dict that reproduces a submitted value.
 _SUBMITTED_VALUE_KEY = "input"
 
@@ -66,4 +68,30 @@ async def request_validation_exception_handler(
                 [_without_submitted_value(error) for error in exc.errors()]
             )
         },
+    )
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Record an unexpected application error and answer with a bare 500.
+
+    The event carries only the exception's type name and the request's method
+    and path. The exception message, its arguments, and its traceback are not
+    recorded: an unexpected error can carry a query fragment, a row value, a
+    credential, or a path, and none of that belongs in an operational log.
+
+    The response body is the same bare 500 the application already returned, so
+    nothing new reaches the client.
+    """
+
+    record_operational_event(
+        category="application_error",
+        severity="error",
+        service="backend",
+        message=f"Unhandled application error on {request.method} {request.url.path}",
+        http_status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        error_type=type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal Server Error"},
     )
