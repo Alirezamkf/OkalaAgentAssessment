@@ -1,6 +1,7 @@
 """Endpoint and workbook tests for the HR attempt Excel export API."""
 
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from io import BytesIO
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.api.v1 import hr_exam_attempt_export as export_api
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus, HRDecision
+from app.models.attempt_event import AttemptEventType
 from app.schemas.exam_attempt_listing import RecordingCompleteness
 from app.services.exam_attempt_export import (
     ExamAttemptExportData,
@@ -28,7 +30,7 @@ from app.services.exam_attempt_listing import (
 
 
 URL = "/api/v1/hr/exams/{exam_id}/attempts/export"
-TEHRAN = timezone.utc
+TEHRAN = ZoneInfo("Asia/Tehran")
 
 
 def export_item(**overrides):
@@ -59,12 +61,12 @@ def export_item(**overrides):
         hr_decision_updated_at=datetime(2026, 12, 1, 9, 0, tzinfo=TEHRAN),
         events=(
             ExportEventDetail(
-                event_type="TabHidden",
+                event_type=AttemptEventType.TAB_HIDDEN,
                 occurred_at=datetime(2026, 12, 1, 8, 1, tzinfo=TEHRAN),
                 duration_seconds=0,
             ),
             ExportEventDetail(
-                event_type="TabVisible",
+                event_type=AttemptEventType.TAB_VISIBLE,
                 occurred_at=datetime(2026, 12, 1, 8, 2, tzinfo=TEHRAN),
                 duration_seconds=None,
             ),
