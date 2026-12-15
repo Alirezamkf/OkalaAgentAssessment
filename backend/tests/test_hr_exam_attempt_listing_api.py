@@ -200,7 +200,7 @@ def test_all_hr_roles_can_list_attempts(client, db, role):
     assert row["status"] == "Submitted"
     assert row["official_score"] == "8.50"
     assert row["max_score"] == "10.00"
-    assert len(row) == 12
+    assert len(row) == 22
     assert not {
         "token", "token_hash", "answers", "answer_key",
         "questions", "recording", "storage_reference",
@@ -335,11 +335,21 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
     from app.models.assessment_attempt import HRDecision
     from datetime import datetime, timezone
 
-    def stub(db_session, *, exam_id, status=None, now_fn=None):
+    def stub(
+        db_session,
+        *,
+        exam_id,
+        status=None,
+        recording_completeness=None,
+        hr_decision=None,
+        now_fn=None,
+    ):
         captured.update(
             db=db_session,
             exam_id=exam_id,
             status=status,
+            recording_completeness=recording_completeness,
+            hr_decision=hr_decision,
         )
         return [
             AttemptListingItem(
@@ -385,3 +395,104 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
     assert captured["db"] is db
     assert captured["exam_id"] == 42
     assert captured["status"].value == "In Progress"
+    assert captured["recording_completeness"] is None
+    assert captured["hr_decision"] is None
+
+
+
+# Issue #164: recording/decision response fields and filters.
+
+
+def seed_extended_listing_world(db):
+    from app.models.assessment_attempt import HRDecision
+
+    seed_exam(db)
+    seed_candidate(db, 1)
+    seed_candidate(db, 2)
+    seed_candidate(db, 3)
+    seed_attempt(db, 11, 1, status="Submitted")
+    seed_attempt(db, 12, 2, status="Timed Out")
+    seed_attempt(db, 13, 3, status="Interrupted")
+    db.execute(
+        text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) "
+             "VALUES (1, 11, 'webcam', 'Completed', 'private-ref'), "
+             "(2, 11, 'screen', 'Completed', 'private-ref'), "
+             "(3, 12, 'webcam', 'Failed', 'private-ref')")
+    )
+    db.execute(
+        text("UPDATE assessment_attempts SET hr_decision='Accepted', "
+             "hr_decided_by_id=NULL, hr_decision_updated_at='2026-03-01 10:00:00' "
+             "WHERE id=11")
+    )
+    db.execute(
+        text("UPDATE assessment_attempts SET hr_decision='Rejected', "
+             "hr_decided_by_id=NULL, hr_decision_updated_at='2026-03-01 10:01:00' "
+             "WHERE id=13")
+    )
+    db.execute(
+        text("INSERT INTO attempt_events (id, attempt_id, event_type, occurred_at) "
+             "VALUES (1, 11, 'TabHidden', '2026-03-01 09:01:00'), "
+             "(2, 11, 'TabVisible', '2026-03-01 09:02:00'), "
+             "(3, 11, 'CopyAttempt', '2026-03-01 09:03:00'), "
+             "(4, 11, 'PasteAttempt', '2026-03-01 09:04:00'), "
+             "(5, 11, 'Idle', '2026-03-01 09:05:00')")
+    )
+    db.commit()
+
+
+def test_listing_exposes_recording_decision_and_all_event_counts(client, db):
+    headers = make_user(db, "hr-extended-response", HRRole.HR)
+    seed_extended_listing_world(db)
+
+    response = client.get(URL.format(exam_id=100), headers=headers)
+
+    assert response.status_code == 200
+    rows = {row["attempt_id"]: row for row in response.json()}
+    complete = rows[11]
+    assert complete["recording_completeness"] == "Complete"
+    assert complete["total_event_count"] == 5
+    assert complete["tab_hidden_count"] == 1
+    assert complete["tab_visible_count"] == 1
+    assert complete["copy_attempt_count"] == 1
+    assert complete["paste_attempt_count"] == 1
+    assert complete["idle_count"] == 1
+    assert complete["hr_decision"] == "Accepted"
+    assert complete["hr_decided_by"] is None
+    assert complete["hr_decision_updated_at"] is not None
+    assert rows[12]["recording_completeness"] == "Incomplete"
+    assert rows[12]["hr_decision"] == "Unset"
+    assert rows[12]["total_event_count"] == 0
+    assert rows[13]["recording_completeness"] == "None"
+    assert rows[13]["hr_decision"] == "Rejected"
+    assert "storage_reference" not in response.text
+    assert "private-ref" not in response.text
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        ({"recording_completeness": "Complete"}, [11]),
+        ({"recording_completeness": "Incomplete"}, [12]),
+        ({"recording_completeness": "None"}, [13]),
+        ({"hr_decision": "Accepted"}, [11]),
+        ({"hr_decision": "Unset"}, [12]),
+        ({"hr_decision": "Rejected"}, [13]),
+        ({"status": "Submitted", "recording_completeness": "Complete",
+          "hr_decision": "Accepted"}, [11]),
+        ({"status": "Interrupted", "recording_completeness": "Complete"}, []),
+    ],
+)
+def test_recording_and_decision_filters_compose(client, db, params, expected):
+    headers = make_user(db, "hr-combined-" + str(len(params)) + str(expected), HRRole.HR)
+    seed_extended_listing_world(db)
+
+    response = client.get(URL.format(exam_id=100), params=params, headers=headers)
+
+    assert response.status_code == 200
+    assert [row["attempt_id"] for row in response.json()] == expected
+def test_invalid_recording_and_decision_filters_return_422(client, db):
+    headers = make_user(db, "hr-invalid-extended-filter", HRRole.HR)
+    for params in ({"recording_completeness": "Partial"}, {"hr_decision": "Passed"}):
+        response = client.get(URL.format(exam_id=100), params=params, headers=headers)
+        assert response.status_code == 422
+
