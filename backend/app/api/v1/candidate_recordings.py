@@ -300,12 +300,19 @@ def update_candidate_recording_session(
         # The same ``session_id`` arrives on the webcam request, the screen
         # request, and every retry of either, which is exactly why those are
         # treated as one browser session rather than as competing ones.
-        claim = establish_session(
+        #
+        # ``generation`` is passed into the same call rather than checked by a
+        # second ``require_active_session``: ``establish_session`` already holds
+        # the attempt row lock for the whole ownership decision, so a second
+        # locked read of the same row in the same transaction would add no
+        # protection -- only a redundant round trip. The generation fence is
+        # enforced under that one lock.
+        establish_session(
             db,
             attempt.id,
             request.session_id,
+            generation=request.session_generation,
         )
-        require_active_session(db, attempt.id, request.session_id, request.session_generation)
 
         if request.status is None:
             initialize_source(

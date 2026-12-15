@@ -38,13 +38,21 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.sqltypes import BigInteger
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from app.database.base import Base  # noqa: E402
+from app.models import AttemptEvent, ExamQuestionOption  # noqa: E402
+from app.models.exam_template_question_option import ExamTemplateQuestionOption  # noqa: E402
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
+from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
 from app.models.exam_template import ExamTemplate  # noqa: E402
 from app.models.exam_template_question import ExamTemplateQuestion  # noqa: E402
 from app.services.exam_publication import (  # noqa: E402
@@ -61,70 +69,53 @@ from app.services.exam_publication_validation import (  # noqa: E402
 AVAILABLE_FROM = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
 AVAILABLE_UNTIL = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 
-SCHEMA_DDL = (
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), is_system_account BOOLEAN NOT NULL DEFAULT 0, role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE exam_templates ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
-    "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
-    "created_at DATETIME, updated_at DATETIME, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
-    "CREATE TABLE exam_template_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_id INTEGER NOT NULL, "
-    "question_text TEXT NOT NULL, position INTEGER NOT NULL, score INTEGER NOT NULL, "
-    "image_reference VARCHAR(500), created_at DATETIME, updated_at DATETIME, "
-    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id) ON DELETE CASCADE, "
-    "UNIQUE(exam_template_id, position))",
-    "CREATE TABLE exam_template_question_options ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_template_question_id INTEGER NOT NULL, "
-    "option_text TEXT NOT NULL, position INTEGER NOT NULL, is_correct BOOLEAN NOT NULL, "
-    "created_at DATETIME, updated_at DATETIME, "
-    "FOREIGN KEY(exam_template_question_id) REFERENCES exam_template_questions(id) "
-    "ON DELETE CASCADE, UNIQUE(exam_template_question_id, position))",
-    "CREATE TABLE exams ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL UNIQUE, "
-    "exam_template_id INTEGER, status VARCHAR(20) NOT NULL DEFAULT 'Created', "
-    "duration_minutes INTEGER NOT NULL DEFAULT 25, available_from DATETIME NOT NULL, "
-    "available_until DATETIME NOT NULL, created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
-    "CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-    "CREATE TABLE exam_invitations ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
-    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
-    "expires_at DATETIME NOT NULL, failed_identity_attempts INTEGER NOT NULL DEFAULT 0, "
-    "identity_locked_until DATETIME, "
-    # Issue #96: the successful identity-verification timestamp.
-    "identity_verified_at DATETIME, "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
-    "CHECK(failed_identity_attempts >= 0))",
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
-    "completed_at DATETIME, deadline_at DATETIME NOT NULL, "
-    "current_question_position INTEGER, official_score NUMERIC(10,2), "
-    "max_score NUMERIC(10,2), hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "UNIQUE(exam_invitation_id))",
-)
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
 
 
-@pytest.fixture
-def db():
-    """Yield a session over an in-memory SQLite database with explicit DDL."""
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
 
-    engine = create_engine("sqlite+pysqlite:///:memory:")
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine, *, relax_constraints=()):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared.
+
+    ``relax_constraints`` drops named CHECK constraints for one test. Several
+    tests here deliberately persist a row that violates a FR-08 rule -- a
+    non-positive score, an out-of-range duration, an inverted window -- to prove
+    the publish service refuses it. The real schema forbids those rows, which is
+    the point of the constraints, so a test that needs a corrupt stored row
+    cannot insert one while they are in place. This is the same accommodation
+    ``test_hr_attempt_event_summary_api`` and
+    ``test_assessment_startup_orchestration_service`` make: every other
+    constraint on the table still applies, and each constraint itself is proven
+    by its own model-level test.
+
+    This replaces the hand-written DDL this file used to carry. That DDL was
+    generated from the metadata once and then drifted: it ended at
+    ``active_session_id_hash``, and Issue #144's follow-up added
+    ``previous_session_id_hash`` and ``session_generation``. The ORM selects
+    every mapped column, so the service's own read failed with ``no such
+    column``. Building from ``Base.metadata`` means a new column arrives in the
+    test database without anyone remembering to edit a DDL string.
+    """
 
     @event.listens_for(engine, "connect")
     def enable_foreign_keys(dbapi_connection, _connection_record):
@@ -132,14 +123,65 @@ def db():
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    # Both "at most one correct option per question" indexes are partial in
+    # PostgreSQL (``postgresql_where``) and carry no ``sqlite_where``, so SQLite
+    # would compile each as a full unique index on the question id and reject
+    # every question's second option. They are set aside for the duration of
+    # ``create_all`` and restored afterwards.
+    partial_indexes = [
+        index
+        for table in (ExamQuestionOption, ExamTemplateQuestionOption)
+        for index in table.__table__.indexes
+        if index.name
+        in {
+            "uq_exam_question_options_one_correct",
+            "uq_exam_template_question_options_one_correct",
+        }
+    ]
+    relaxed = [
+        constraint
+        for table in (Exam, ExamTemplateQuestion)
+        for constraint in table.__table__.constraints
+        if constraint.name in set(relax_constraints)
+    ]
+    metadata_column.server_default = None
+    for index in partial_indexes:
+        index.table.indexes.discard(index)
+    for constraint in relaxed:
+        constraint.table.constraints.discard(constraint)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        for index in partial_indexes:
+            index.table.indexes.add(index)
+        for constraint in relaxed:
+            constraint.table.constraints.add(constraint)
+
+
+@pytest.fixture
+def db(request):
+    """Yield a session over the real ORM schema.
+
+    ``db`` can be parametrized indirectly to relax named CHECK constraints for a
+    test that needs a deliberately invalid row; see ``_create_schema``.
+    """
+
+    relax_constraints = tuple(getattr(request, "param", ()) or ())
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    _create_schema(engine, relax_constraints=relax_constraints)
+
     with engine.begin() as connection:
-        for statement in SCHEMA_DDL:
-            connection.exec_driver_sql(statement)
         connection.exec_driver_sql(
             "INSERT INTO users (id, username, password_hash, first_name, "
             "last_name, position) VALUES (1, 'hr1', 'hash', 'A', 'B', 'Recruiter')"
         )
-        connection.exec_driver_sql("INSERT INTO candidates (id) VALUES (1)")
+        connection.exec_driver_sql(
+            "INSERT INTO candidates (id, first_name, last_name) "
+            "VALUES (1, 'Sara', 'Ahmadi')"
+        )
 
     session = Session(engine)
     try:
@@ -477,7 +519,21 @@ def test_blank_option_text_is_not_published(db) -> None:
     assert reload_exam(db, exam.id).status is ExamStatus.CREATED
 
 
+@pytest.mark.parametrize(
+    "db",
+    [("ck_exam_template_questions_score_positive",)],
+    indirect=True,
+    ids=["relaxed-score-check"],
+)
 def test_non_positive_score_is_not_published(db) -> None:
+    """A zero score is refused by the service, not silently accepted.
+
+    The real schema forbids this row with
+    ``ck_exam_template_questions_score_positive``, so that one constraint is
+    relaxed for this test to reach the validation path that must refuse it. The
+    constraint itself is proven by the model tests.
+    """
+
     exam = make_exam(db)
     make_question(db, exam, score=0)
 
@@ -489,7 +545,20 @@ def test_non_positive_score_is_not_published(db) -> None:
     assert reload_exam(db, exam.id).status is ExamStatus.CREATED
 
 
+@pytest.mark.parametrize(
+    "db",
+    [("ck_exams_duration_minutes_range",)],
+    indirect=True,
+    ids=["relaxed-duration-check"],
+)
 def test_out_of_range_duration_is_not_published(db) -> None:
+    """A 19-minute duration is refused by the service, not silently accepted.
+
+    ``ck_exams_duration_minutes_range`` is relaxed for this test so the
+    out-of-range row can be persisted; the constraint itself is proven by the
+    model tests.
+    """
+
     exam = make_valid_exam(db, duration_minutes=19)
 
     with pytest.raises(ExamPublishValidationFailedError) as excinfo:
@@ -500,7 +569,19 @@ def test_out_of_range_duration_is_not_published(db) -> None:
     assert reload_exam(db, exam.id).status is ExamStatus.CREATED
 
 
+@pytest.mark.parametrize(
+    "db",
+    [("ck_exams_availability_order",)],
+    indirect=True,
+    ids=["relaxed-window-check"],
+)
 def test_invalid_window_is_not_published(db) -> None:
+    """An inverted window is refused by the service, not silently accepted.
+
+    ``ck_exams_availability_order`` is relaxed for this test so the inverted
+    window can be persisted; the constraint itself is proven by the model tests.
+    """
+
     exam = make_exam(db, available_from=AVAILABLE_UNTIL, available_until=AVAILABLE_FROM)
     make_question(db, exam)
 
@@ -512,8 +593,24 @@ def test_invalid_window_is_not_published(db) -> None:
     assert reload_exam(db, exam.id).status is ExamStatus.CREATED
 
 
+@pytest.mark.parametrize(
+    "db",
+    [
+        (
+            "ck_exams_duration_minutes_range",
+            "ck_exam_template_questions_score_positive",
+        )
+    ],
+    indirect=True,
+    ids=["relaxed-duration-and-score-checks"],
+)
 def test_validation_failure_reports_every_violation(db) -> None:
-    """FR-08 shows the errors to HR, who needs the whole list in one pass."""
+    """FR-08 shows the errors to HR, who needs the whole list in one pass.
+
+    Two CHECK constraints are relaxed for this test so the invalid duration and
+    the zero score can be persisted together; the constraints themselves are
+    proven by the model tests.
+    """
 
     exam = make_exam(db, duration_minutes=19)
     make_question(db, exam, text_value="   ", score=0, options=[("4", False)])
@@ -767,10 +864,26 @@ def test_publication_creates_no_invitation(db) -> None:
 
 def test_publication_does_not_change_an_existing_attempt(db) -> None:
     exam = make_valid_exam(db)
+    # The real ``assessment_attempts`` carries the composite foreign key
+    # ``(exam_invitation_id, candidate_id, exam_id) -> exam_invitations``, so the
+    # attempt needs a matching invitation row. The hand-written DDL this file
+    # used to carry omitted that constraint and let the fixture point at an
+    # invitation that did not exist.
+    invitation = ExamInvitation(
+        candidate_id=1,
+        exam_id=exam.id,
+        token_hash="1" * 64,
+        status=InvitationStatus.ACCEPTED,
+        created_at=AVAILABLE_FROM,
+        expires_at=AVAILABLE_UNTIL,
+    )
+    db.add(invitation)
+    db.flush()
+
     attempt = AssessmentAttempt(
         exam_id=exam.id,
         candidate_id=1,
-        exam_invitation_id=1,
+        exam_invitation_id=invitation.id,
         status=AttemptStatus.NOT_STARTED,
         deadline_at=AVAILABLE_UNTIL,
     )

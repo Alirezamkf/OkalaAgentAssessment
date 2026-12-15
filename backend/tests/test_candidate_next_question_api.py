@@ -96,7 +96,10 @@ from app.models import (  # noqa: E402
     InvitationStatus,
 )
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
-from app.schemas.invitation_validation import InvitationValidationRequest  # noqa: E402
+from app.schemas.invitation_validation import (  # noqa: E402
+    CandidateSessionRequest,
+    InvitationValidationRequest,
+)
 from app.services import (
     candidate_next_question_navigation as navigation_service,  # noqa: E402
 )
@@ -909,7 +912,21 @@ def test_a_client_supplied_field_is_rejected(client, db, extra):
 
 
 def test_a_supplied_position_cannot_reach_the_navigation_service(client, db, monkeypatch):
-    """Even bypassing the schema, the route has no position to pass on."""
+    """Even bypassing the schema, the route has no position to pass on.
+
+    The schema already blocks this at the HTTP boundary, so this test bypasses it
+    and calls the route function directly with a ``position`` attribute set on the
+    request object. It proves the handler reads the position from the attempt and
+    never from the request, which is the guarantee that survives a future schema
+    change.
+
+    The request is built as the current contract's ``CandidateSessionRequest``,
+    which is what the route actually accepts: the token plus the session
+    ownership credentials. It carries the owning session, because the handler
+    calls ``require_active_session`` before it navigates -- a request without
+    valid credentials would be refused before the position was ever consulted,
+    and the test would prove nothing about position handling.
+    """
 
     world = seed(db, position=1)
     seen = {}
@@ -925,11 +942,13 @@ def test_a_supplied_position_cannot_reach_the_navigation_service(client, db, mon
 
     monkeypatch.setattr(candidates_module, "navigate_to_next_question", spy)
 
-    request = InvitationValidationRequest(token=world.token)
+    request = CandidateSessionRequest(
+        token=world.token,
+        session_id=TEST_SESSION_ID,
+        session_generation=1,
+    )
     # Smuggle a position onto the request object the schema would have rejected.
     object.__setattr__(request, "position", 3)
-
-    from app.database.connection import get_db
 
     result = candidates_module.navigate_to_next_question_endpoint(request, db)
 

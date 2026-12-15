@@ -43,9 +43,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.sql.sqltypes import BigInteger
 
 # Backend settings require DATABASE_URL at import time. These tests never use the
 # configured database, so provide an inert placeholder when the environment has
@@ -54,9 +58,11 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.api.v1 import exams as exams_module  # noqa: E402
 from app.core.password import hash_password  # noqa: E402
+from app.database.base import Base  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import AttemptEvent, ExamQuestionOption  # noqa: E402
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
 from app.models.candidate import Candidate  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
@@ -86,76 +92,68 @@ EXAM_RESPONSE_FIELDS = {
     "status",
 }
 
-DDL = [
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
-    "is_system_account BOOLEAN NOT NULL DEFAULT 0, "
-    "role VARCHAR(32) CHECK (role IS NULL OR role IN "
-    "('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE user_sessions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "token_digest VARCHAR(64) NOT NULL UNIQUE, user_id INTEGER NOT NULL, "
-    "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME)",
-    "CREATE TABLE candidates ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "first_name VARCHAR(100) NOT NULL, last_name VARCHAR(100) NOT NULL, "
-    "email VARCHAR(320), phone VARCHAR(50))",
-    "CREATE TABLE exams ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL UNIQUE, "
-    "exam_template_id INTEGER, status VARCHAR(20) NOT NULL DEFAULT 'Created', "
-    "duration_minutes INTEGER NOT NULL DEFAULT 25, "
-    "available_from DATETIME NOT NULL, available_until DATETIME NOT NULL, "
-    "created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
-    "CHECK(length(trim(name)) >= 1), "
-    "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
-    "CHECK(available_until > available_from))",
-    "CREATE TABLE exam_invitations ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
-    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
-    "expires_at DATETIME NOT NULL, failed_identity_attempts INTEGER NOT NULL DEFAULT 0, "
-    "identity_locked_until DATETIME, identity_verified_at DATETIME, "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
-    "CHECK(failed_identity_attempts >= 0))",
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
-    "completed_at DATETIME, deadline_at DATETIME, "
-    "current_question_position INTEGER, official_score NUMERIC(10,2), "
-    "max_score NUMERIC(10,2), hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
-    "FOREIGN KEY(exam_invitation_id, candidate_id, exam_id) "
-    "REFERENCES exam_invitations(id, candidate_id, exam_id), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "FOREIGN KEY(hr_decided_by_id) REFERENCES users(id), "
-    "UNIQUE(exam_invitation_id), UNIQUE(id, exam_invitation_id), "
-    "CHECK(current_question_position IS NULL OR current_question_position >= 1), "
-    "CHECK((hr_decision = 'Unset' AND hr_decided_by_id IS NULL "
-    "AND hr_decision_updated_at IS NULL) OR (hr_decision <> 'Unset' "
-    "AND hr_decided_by_id IS NOT NULL AND hr_decision_updated_at IS NOT NULL)))",
-    "CREATE TABLE recording_metadata ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "source VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL, "
-    "started_at DATETIME, ended_at DATETIME, file_size_bytes BIGINT, "
-    "media_type VARCHAR(100), storage_reference VARCHAR(1024), "
-    "FOREIGN KEY(attempt_id) REFERENCES assessment_attempts(id), "
-    "UNIQUE(attempt_id, source), "
-    "CHECK(file_size_bytes IS NULL OR file_size_bytes >= 0), "
-    "CHECK(ended_at IS NULL OR started_at IS NULL OR ended_at >= started_at), "
-    "CHECK(source IN ('webcam', 'screen')), "
-    "CHECK(status IN ('Pending', 'Starting', 'Recording', 'Interrupted', "
-    "'Failed', 'Completed')))",
-]
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
+
+
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
+
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared.
+
+    This replaces the hand-written DDL this file used to carry. That DDL was
+    generated from the metadata once and then drifted: it ended at
+    ``active_session_id_hash``, and Issue #144's follow-up added
+    ``previous_session_id_hash`` and ``session_generation``. The ORM selects
+    every mapped column, so the service's own read failed with ``no such
+    column``. Building from ``Base.metadata`` means a new column arrives in the
+    test database without anyone remembering to edit a DDL string.
+    """
+
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    partial_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    metadata_column.server_default = None
+    if partial_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(partial_index)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        if partial_index is not None:
+            ExamQuestionOption.__table__.indexes.add(partial_index)
 
 
 @pytest.fixture
@@ -165,16 +163,7 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-
-    @event.listens_for(engine, "connect")
-    def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    with engine.begin() as connection:
-        for statement in DDL:
-            connection.exec_driver_sql(statement)
+    _create_schema(engine)
 
     # ``expire_on_commit=False`` mirrors ``SessionLocal`` in
     # ``app.database.connection``. With the SQLAlchemy default the route's commit

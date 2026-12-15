@@ -27,14 +27,21 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.sql.sqltypes import BigInteger
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from app.database.base import Base  # noqa: E402
+from app.models import AttemptEvent, ExamQuestionOption  # noqa: E402
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
 from app.models.exam import Exam, ExamStatus  # noqa: E402
+from app.models.exam_invitation import ExamInvitation, InvitationStatus  # noqa: E402
 from app.schemas.exam import ExamUpdateRequest  # noqa: E402
 from app.services.exam_update import (  # noqa: E402
     ENTRY_PROVING_STATUSES,
@@ -49,49 +56,68 @@ from app.services.exam_update import (  # noqa: E402
 AVAILABLE_FROM = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 AVAILABLE_UNTIL = datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc)
 
-DDL = [
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), is_system_account BOOLEAN NOT NULL DEFAULT 0, role VARCHAR(32) CHECK (role IS NULL OR role IN ('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-    "CREATE TABLE exams ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "name VARCHAR(200) NOT NULL UNIQUE, "
-    "exam_template_id INTEGER, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Created', "
-    "duration_minutes INTEGER NOT NULL DEFAULT 25, "
-    "available_from DATETIME NOT NULL, "
-    "available_until DATETIME NOT NULL, "
-    "created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
-    "CHECK(length(trim(name)) >= 1), "
-    "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
-    "CHECK(available_until > available_from))",
-    # Mirrors every mapped column so the ORM can select and insert, with the
-    # foreign keys that matter for this service.
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-    "exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, "
-    "exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-    "started_at DATETIME, "
-    "completed_at DATETIME, "
-    "deadline_at DATETIME NOT NULL, "
-    "current_question_position INTEGER, "
-    "official_score NUMERIC(10,2), "
-    "max_score NUMERIC(10,2), "
-    "hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, "
-    "hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "UNIQUE(exam_invitation_id))",
-]
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
+
+
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
+
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared.
+
+    This replaces the hand-written DDL this file used to carry. That DDL was
+    generated from the metadata once and then drifted: it ended at
+    ``active_session_id_hash``, and Issue #144's follow-up added
+    ``previous_session_id_hash`` and ``session_generation``. The ORM selects
+    every mapped column, so the service's own read failed with ``no such
+    column``. Building from ``Base.metadata`` means a new column arrives in the
+    test database without anyone remembering to edit a DDL string.
+    """
+
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    partial_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    metadata_column.server_default = None
+    if partial_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(partial_index)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        if partial_index is not None:
+            ExamQuestionOption.__table__.indexes.add(partial_index)
 
 
 @pytest.fixture
@@ -101,21 +127,17 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-
-    @event.listens_for(engine, "connect")
-    def enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+    _create_schema(engine)
 
     with engine.begin() as connection:
-        for statement in DDL:
-            connection.exec_driver_sql(statement)
         connection.exec_driver_sql(
             "INSERT INTO users (id, username, password_hash, first_name, "
             "last_name, position) VALUES (1, 'hr1', 'hash', 'A', 'B', 'Recruiter')"
         )
-        connection.exec_driver_sql("INSERT INTO candidates (id) VALUES (1)")
+        connection.exec_driver_sql(
+            "INSERT INTO candidates (id, first_name, last_name) "
+            "VALUES (1, 'Sara', 'Ahmadi')"
+        )
 
     # ``expire_on_commit=False`` and ``autoflush=False`` mirror ``SessionLocal``
     # in production. Autoflush matters here: with it on, the reads below would
@@ -159,6 +181,23 @@ def make_attempt(
     status: AttemptStatus = AttemptStatus.NOT_STARTED,
     started_at: datetime | None = None,
 ) -> AssessmentAttempt:
+    # The real ``assessment_attempts`` carries the composite foreign key
+    # ``(exam_invitation_id, candidate_id, exam_id) -> exam_invitations``, so the
+    # attempt needs a matching invitation row. The hand-written DDL this file
+    # used to carry omitted that constraint and let the fixture point at an
+    # invitation that did not exist.
+    invitation = ExamInvitation(
+        id=attempt_id,
+        candidate_id=1,
+        exam_id=exam.id,
+        token_hash=f"{attempt_id:064d}",
+        status=InvitationStatus.ACCEPTED,
+        created_at=AVAILABLE_FROM,
+        expires_at=AVAILABLE_UNTIL,
+    )
+    db.add(invitation)
+    db.flush()
+
     attempt = AssessmentAttempt(
         id=attempt_id,
         exam_id=exam.id,

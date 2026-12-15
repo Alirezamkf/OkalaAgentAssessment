@@ -1,24 +1,27 @@
 """Service tests for the Issue #154 exam cancellation service.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
-the established exam-service test pattern: the schema is created from explicit
-DDL that mirrors the ORM constraints, foreign keys are enforced, and the ORM
-models are used for every read and write. Nothing about the cancellation decision
-is simulated.
+the established exam-service test pattern: the schema is created from the real
+ORM metadata, foreign keys are enforced, and the ORM models are used for every
+read and write. Nothing about the cancellation decision is simulated.
 
-Why the DDL is written by hand
-------------------------------
-``Base.metadata.create_all()`` must not be used here, for the reason recorded in
+Why the schema comes from the models
+------------------------------------
+This file used to carry hand-written DDL, for the reason recorded in
 ``test_exam_publication.py``: the production schema enforces "at most one correct
 option per question" with a **partial** unique index, and SQLite compiles that
 index without its ``WHERE`` clause, turning it into a full unique index on
-``exam_question_id`` that would reject every question's second option. The DDL
-below mirrors the existing snapshot tests and omits that index.
+``exam_question_id`` that would reject every question's second option.
 
-The DDL is otherwise the real thing: it was generated from the ORM metadata
-compiled for the SQLite dialect, so the column types, the check constraints, the
-composite foreign keys, and the ``recording_metadata`` status check all match
-what the models declare. The tables this service does not touch are omitted.
+That obstacle is handled by ``_create_schema`` below, which sets the partial
+index aside for the duration of ``create_all`` and restores it afterwards -- the
+same accommodation ``test_assessment_startup_orchestration_service`` and the HR
+decision suites make. The hand-written copy is gone because it drifted: it ended
+at ``active_session_id_hash``, and Issue #144's follow-up added
+``previous_session_id_hash`` and ``session_generation``. The ORM selects every
+mapped column, so the service's own read failed with ``no such column``. Building
+from ``Base.metadata`` means a new column arrives in the test database without
+anyone remembering to edit a DDL string.
 
 What these tests do and do not prove
 ------------------------------------
@@ -58,11 +61,17 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, event, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import IntegrityError, PendingRollbackError, SQLAlchemyError
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.sqltypes import BigInteger
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from app.database.base import Base  # noqa: E402
+from app.models import AttemptEvent  # noqa: E402
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus  # noqa: E402
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
 from app.models.candidate_answer import CandidateAnswer  # noqa: E402
@@ -93,115 +102,42 @@ AVAILABLE_UNTIL = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
 DEADLINE = NOW + timedelta(minutes=20)
 
-SCHEMA_DDL = (
-    "CREATE TABLE users ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(100) NOT NULL UNIQUE, "
-    "password_hash VARCHAR(255) NOT NULL, first_name VARCHAR(100) NOT NULL, "
-    "last_name VARCHAR(100) NOT NULL, position VARCHAR(150) NOT NULL, "
-    "display_name VARCHAR(255), profile_image_reference VARCHAR(500), "
-    "is_system_account BOOLEAN NOT NULL DEFAULT 0, "
-    "role VARCHAR(32) CHECK (role IS NULL OR role IN "
-    "('HR', 'HRAdmin', 'HRManagement', 'TechnicalSupport', 'candidate')))",
-    "CREATE TABLE exam_templates ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL, "
-    "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
-    "created_at DATETIME, updated_at DATETIME, "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id))",
-    "CREATE TABLE exams ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL UNIQUE, "
-    "exam_template_id INTEGER, status VARCHAR(20) NOT NULL DEFAULT 'Created', "
-    "duration_minutes INTEGER NOT NULL DEFAULT 25, available_from DATETIME NOT NULL, "
-    "available_until DATETIME NOT NULL, created_by_hr_user_id INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_template_id) REFERENCES exam_templates(id), "
-    "FOREIGN KEY(created_by_hr_user_id) REFERENCES users(id), "
-    "CHECK(length(trim(name)) >= 1), "
-    "CHECK(duration_minutes >= 20 AND duration_minutes <= 25), "
-    "CHECK(available_until > available_from))",
-    "CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-    "CREATE TABLE exam_invitations ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL, "
-    "exam_id INTEGER NOT NULL, token_hash VARCHAR(64) NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Pending', created_at DATETIME NOT NULL, "
-    "expires_at DATETIME NOT NULL, failed_identity_attempts INTEGER NOT NULL DEFAULT 0, "
-    "identity_locked_until DATETIME, identity_verified_at DATETIME, "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "UNIQUE(token_hash), UNIQUE(id, candidate_id, exam_id), UNIQUE(id, exam_id), "
-    "CHECK(failed_identity_attempts >= 0))",
-    "CREATE TABLE exam_questions ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_invitation_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, score INTEGER NOT NULL, image_reference VARCHAR(500), "
-    "FOREIGN KEY(exam_invitation_id) REFERENCES exam_invitations(id) ON DELETE CASCADE, "
-    "UNIQUE(exam_invitation_id, id), CHECK(score > 0))",
-    "CREATE TABLE exam_question_options ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_question_id INTEGER NOT NULL, "
-    "exam_invitation_id INTEGER NOT NULL, "
-    "text TEXT NOT NULL, is_correct BOOLEAN NOT NULL, position INTEGER NOT NULL, "
-    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
-    "REFERENCES exam_questions(exam_invitation_id, id) ON DELETE CASCADE, "
-    "UNIQUE(exam_question_id, position), UNIQUE(id, exam_question_id), "
-    "CHECK(position >= 1))",
-    "CREATE TABLE assessment_attempts ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL, "
-    "candidate_id INTEGER NOT NULL, exam_invitation_id INTEGER NOT NULL, "
-    "status VARCHAR(20) NOT NULL DEFAULT 'Not Started', "
-    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at DATETIME, "
-    "completed_at DATETIME, deadline_at DATETIME, "
-    "current_question_position INTEGER, official_score NUMERIC(10,2), "
-    "max_score NUMERIC(10,2), hr_decision VARCHAR(20) NOT NULL DEFAULT 'Unset', "
-    "hr_decided_by_id INTEGER, hr_decision_updated_at DATETIME, "
-    "active_session_id_hash VARCHAR(64), "
-    "FOREIGN KEY(exam_invitation_id, candidate_id, exam_id) "
-    "REFERENCES exam_invitations(id, candidate_id, exam_id), "
-    "FOREIGN KEY(exam_id) REFERENCES exams(id), "
-    "FOREIGN KEY(candidate_id) REFERENCES candidates(id), "
-    "FOREIGN KEY(hr_decided_by_id) REFERENCES users(id), "
-    "UNIQUE(exam_invitation_id), UNIQUE(id, exam_invitation_id), "
-    "CHECK(current_question_position IS NULL OR current_question_position >= 1), "
-    "CHECK((hr_decision = 'Unset' AND hr_decided_by_id IS NULL "
-    "AND hr_decision_updated_at IS NULL) OR (hr_decision <> 'Unset' "
-    "AND hr_decided_by_id IS NOT NULL AND hr_decision_updated_at IS NOT NULL)))",
-    "CREATE TABLE attempt_question_orders ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "exam_invitation_id INTEGER NOT NULL, exam_question_id INTEGER NOT NULL, "
-    "position INTEGER NOT NULL, "
-    "FOREIGN KEY(attempt_id, exam_invitation_id) "
-    "REFERENCES assessment_attempts(id, exam_invitation_id), "
-    "FOREIGN KEY(exam_invitation_id, exam_question_id) "
-    "REFERENCES exam_questions(exam_invitation_id, id), "
-    "UNIQUE(attempt_id, position), UNIQUE(attempt_id, exam_question_id), "
-    "CHECK(position >= 1))",
-    "CREATE TABLE candidate_answers ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "exam_question_id INTEGER NOT NULL, selected_option_id INTEGER, "
-    "submitted_at DATETIME, "
-    "FOREIGN KEY(attempt_id, exam_question_id) "
-    "REFERENCES attempt_question_orders(attempt_id, exam_question_id), "
-    "FOREIGN KEY(selected_option_id, exam_question_id) "
-    "REFERENCES exam_question_options(id, exam_question_id), "
-    "FOREIGN KEY(attempt_id) REFERENCES assessment_attempts(id), "
-    "FOREIGN KEY(exam_question_id) REFERENCES exam_questions(id), "
-    "UNIQUE(attempt_id, exam_question_id))",
-    "CREATE TABLE recording_metadata ("
-    "id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL, "
-    "source VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL, "
-    "started_at DATETIME, ended_at DATETIME, file_size_bytes BIGINT, "
-    "media_type VARCHAR(100), storage_reference VARCHAR(1024), "
-    "FOREIGN KEY(attempt_id) REFERENCES assessment_attempts(id), "
-    "UNIQUE(attempt_id, source), "
-    "CHECK(file_size_bytes IS NULL OR file_size_bytes >= 0), "
-    "CHECK(ended_at IS NULL OR started_at IS NULL OR ended_at >= started_at), "
-    "CHECK(source IN ('webcam', 'screen')), "
-    "CHECK(status IN ('Pending', 'Starting', 'Recording', 'Interrupted', "
-    "'Failed', 'Completed')))",
-)
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite(type_, compiler, **kwargs):
+    """Render PostgreSQL ``JSONB`` as SQLite ``JSON`` so the real model creates."""
+
+    return "JSON"
 
 
-@pytest.fixture
-def db():
-    """Yield a session over an in-memory SQLite database with explicit DDL."""
+@compiles(BigInteger, "sqlite")
+def _bigint_as_sqlite(type_, compiler, **kwargs):
+    """Render ``BigInteger`` as ``INTEGER`` so SQLite autoincrements the id.
 
-    engine = create_engine("sqlite+pysqlite:///:memory:")
+    SQLite only generates a value for an ``INTEGER PRIMARY KEY``; a ``BIGINT``
+    primary key would be left without one. This is the same accommodation
+    ``test_assessment_startup_orchestration_service`` makes.
+    """
+
+    return compiler.visit_INTEGER(INTEGER(), **kwargs)
+
+
+def _create_schema(engine):
+    """Create the real ORM schema on SQLite with the two dialect accommodations.
+
+    Mirrors ``test_assessment_startup_orchestration_service._create_schema``:
+    the JSONB server default and the partial unique index on
+    ``exam_question_options`` are not expressible on SQLite, so both are set
+    aside for the duration of ``create_all`` and restored afterwards. The model
+    metadata is left exactly as declared.
+
+    This replaces the hand-written DDL this file used to carry. That DDL was
+    generated from the metadata once and then drifted: it ended at
+    ``active_session_id_hash``, and Issue #144's follow-up added
+    ``previous_session_id_hash`` and ``session_generation``. The ORM selects
+    every mapped column, so the service's own read failed with ``no such
+    column``. Building from ``Base.metadata`` means a new column arrives in the
+    test database without anyone remembering to edit a DDL string.
+    """
 
     @event.listens_for(engine, "connect")
     def enable_foreign_keys(dbapi_connection, _connection_record):
@@ -209,14 +145,43 @@ def db():
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+    metadata_column = AttemptEvent.__table__.c.event_metadata
+    original_default = metadata_column.server_default
+    partial_index = next(
+        (
+            index
+            for index in ExamQuestionOption.__table__.indexes
+            if index.name == "uq_exam_question_options_one_correct"
+        ),
+        None,
+    )
+    metadata_column.server_default = None
+    if partial_index is not None:
+        ExamQuestionOption.__table__.indexes.discard(partial_index)
+    try:
+        Base.metadata.create_all(engine)
+    finally:
+        metadata_column.server_default = original_default
+        if partial_index is not None:
+            ExamQuestionOption.__table__.indexes.add(partial_index)
+
+
+@pytest.fixture
+def db():
+    """Yield a session over an in-memory SQLite database built from the models."""
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    _create_schema(engine)
+
     with engine.begin() as connection:
-        for statement in SCHEMA_DDL:
-            connection.exec_driver_sql(statement)
         connection.exec_driver_sql(
             "INSERT INTO users (id, username, password_hash, first_name, "
             "last_name, position) VALUES (1, 'hr1', 'hash', 'A', 'B', 'Recruiter')"
         )
-        connection.exec_driver_sql("INSERT INTO candidates (id) VALUES (1)")
+        connection.exec_driver_sql(
+            "INSERT INTO candidates (id, first_name, last_name) "
+            "VALUES (1, 'Sara', 'Ahmadi')"
+        )
 
     session = Session(engine)
     try:

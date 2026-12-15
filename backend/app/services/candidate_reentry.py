@@ -352,6 +352,7 @@ def establish_session(
     attempt_id: int,
     session_id: object,
     *,
+    generation: int | None = None,
     now_fn=None,
 ) -> SessionClaim:
     """Hand ownership to the first browser session, or verify it for a returning one.
@@ -376,6 +377,17 @@ def establish_session(
     4. A matching ``session_id`` is idempotent: nothing is written, no new hash
        is persisted, and the attempt's clock, question order, position, and
        answers are untouched.
+    5. When ``generation`` is supplied, it must be the generation this call
+       leaves the attempt holding: the one the claim produces, or the one already
+       persisted. A stale generation is refused under the same row lock that
+       decided ownership, so a caller cannot act on a session that has since been
+       replaced.
+
+    The generation check lives here rather than in a second call because this
+    function already holds the attempt row lock for the whole decision. Callers
+    that need the fence pass ``generation`` and make one call; callers that do
+    not (the start handoff, which enforces its own first-generation rule) omit
+    it. Re-locking the same row in the same transaction would add no protection.
 
     No ``Reentered`` event is recorded here. This branch is reached by the
     webcam request, the screen request, and every retry of either, so recording
@@ -387,6 +399,8 @@ def establish_session(
         attempt_id: The attempt resolved from the validated invitation.
         session_id: The ``session_id`` the browser presented. Required to claim
             an unowned attempt and to keep an owned one.
+        generation: Optional fencing token. When given, the attempt's generation
+            after this call must equal it, or the call is refused.
         now_fn: Injectable server clock for deterministic tests.
 
     Returns:
@@ -397,7 +411,8 @@ def establish_session(
         SessionIdRejectedError: The attempt is unowned and no usable
             ``session_id`` was presented. Nothing is written, so the attempt
             stays unowned and claimable by a corrected request.
-        SessionClaimedError: Another browser session owns the attempt.
+        SessionClaimedError: Another browser session owns the attempt, or the
+            supplied ``generation`` is not the current one.
     """
 
     now = _as_utc((now_fn or _utc_now)())
@@ -424,8 +439,15 @@ def establish_session(
         # recorded, because nothing was blocked: there is no session for a
         # second browser to have been kept out of.
         owner_hash = hash_session_id(session_id)
+        next_generation = max(attempt.session_generation or 0, 0) + 1
+        if generation is not None and generation != next_generation:
+            # Refuse before writing anything. The caller's generation is not the
+            # one this claim would produce, so it is a stale or malformed view of
+            # the session; leaving the row untouched keeps it claimable by a
+            # request that presents the right one.
+            raise SessionClaimedError("Assessment attempt session is no longer active")
         attempt.active_session_id_hash = owner_hash
-        attempt.session_generation = max(attempt.session_generation or 0, 0) + 1
+        attempt.session_generation = next_generation
         db.flush()
         return SessionClaim(
             outcome=SessionOwnershipOutcome.CLAIMED,
@@ -441,6 +463,9 @@ def establish_session(
     if not session_id_matches_hash(session_id, attempt.active_session_id_hash):
         _append_event(db, attempt.id, AttemptEventType.CONCURRENT_SESSION_BLOCKED, now)
         raise SessionClaimedError("Assessment attempt already has an active session")
+
+    if generation is not None and attempt.session_generation != generation:
+        raise SessionClaimedError("Assessment attempt session is no longer active")
 
     return SessionClaim(
         outcome=SessionOwnershipOutcome.REENTERED,

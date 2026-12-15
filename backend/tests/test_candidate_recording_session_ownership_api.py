@@ -368,12 +368,23 @@ def test_the_webcam_and_screen_requests_share_one_session_id(api):
 
 
 def test_a_retry_claims_an_attempt_whose_hash_was_never_persisted(api):
-    """A lost response must not lock the owner out of its own attempt."""
+    """A lost response must not lock the owner out of its own attempt.
+
+    The first claim's transaction never committed, so the row is exactly as it
+    was before that request: no owner hash *and* the generation it had. Both
+    columns are written by the same claim, so a rollback reverts both -- clearing
+    only the hash would simulate a released-but-still-fenced row, which is not a
+    state the service can produce. The retry then claims from that pre-claim
+    state and the browser keeps its own attempt.
+    """
 
     attempt = FakeAttempt()
     client, _ = api(attempt)
     post(client)
-    attempt.active_session_id_hash = None  # the write never landed
+    # Stand in for the transaction that never committed: the row reverts to its
+    # pre-claim state, both the hash and the generation.
+    attempt.active_session_id_hash = None
+    attempt.session_generation = 0
 
     retry = post(client)
 
