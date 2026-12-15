@@ -989,7 +989,6 @@ export const CandidatePortalView: React.FC = () => {
                   <ul className="text-[12.5px] text-text-secondary space-y-2 list-disc pr-5 leading-relaxed">
                     <li>ثبت تصویر وب‌کم و صدای محیط جهت تأیید اصالت شرکت‌کننده</li>
                     <li>اشتراک‌گذاری صفحه نمایش (Screen Share) در طول جلسه</li>
-                    <li>ثبت رخدادهای خروج از تب آزمون و جلوگیری از کپی/پیست متن سؤالات</li>
                   </ul>
                 </div>
 
@@ -1000,7 +999,6 @@ export const CandidatePortalView: React.FC = () => {
                   </div>
                   <ul className="text-[12.5px] text-text-secondary space-y-2 list-disc pr-5 leading-relaxed">
                     <li>حضور فردی در محیط آرام و بدون حضور شخص ثالث</li>
-                    <li>عدم استفاده از ابزارهای هوش مصنوعی، گوشی یا منابع جانبی</li>
                     <li>در صورت قطع موقت اینترنت، تا بازه مجاز امکان ورود مجدد وجود دارد</li>
                   </ul>
                 </div>
