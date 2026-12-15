@@ -100,7 +100,7 @@ interface IssuedInvitation {
 }
 
 export const CandidatesView: React.FC = () => {
-  const { navigate, showToast } = useApp();
+  const { showToast } = useApp();
 
   // ---- Exams ---------------------------------------------------------------
 
@@ -692,18 +692,6 @@ export const CandidatesView: React.FC = () => {
                   content_copy
                 </span>
                 <span>کپی لینک</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate('candidate', { candidateToken: latestInvitation.token })
-                }
-                className="hr-candidates__preview-button"
-              >
-                <span className="material-symbols-outlined hr-candidates__small-action-icon">
-                  play_arrow
-                </span>
-                <span>اجرا در پورتال داوطلب</span>
               </button>
             </div>
           </div>
