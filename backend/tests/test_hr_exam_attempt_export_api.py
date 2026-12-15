@@ -83,7 +83,7 @@ def client(monkeypatch):
     app.dependency_overrides[get_authenticated_hr] = lambda: SimpleNamespace(
         hr_user=SimpleNamespace(id=1), role="HR"
     )
-    app.dependency_overrides[get_db] = lambda: object()
+    app.dependency_overrides[get_db] = lambda: SimpleNamespace(rollback=lambda: None)
     monkeypatch.setattr(
         export_api,
         "prepare_exam_attempt_export",
