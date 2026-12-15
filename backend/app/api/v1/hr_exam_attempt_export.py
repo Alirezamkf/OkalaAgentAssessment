@@ -164,7 +164,6 @@ def _build_workbook(items: tuple[ExportAttemptItem, ...]) -> bytes:
     },
 )
 def export_exam_attempts_route(
-    response: Response,
     exam_id: int = Path(ge=1),
     attempt_status: AttemptStatus | None = Query(default=None, alias="status"),
     recording_completeness: RecordingCompleteness | None = Query(default=None),
