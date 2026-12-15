@@ -8,21 +8,28 @@ identity comparison: resolving the invitation token to a Candidate, deciding
 whether the supplied identifiers match, counting failed attempts, and applying
 the lockout all belong to the verification service (Issue #85 and its siblings).
 
-The approved PRD governs this contract:
+The rules governing this contract:
 
-* FR-12 (page 7): HR records a name and at least one of email or phone for every
-  candidate, and the candidate must re-enter *all* contact identifiers that were
-  registered. Email is compared case-insensitively. The link alone does not
-  prove identity, and the error message must not say which field was wrong.
-* Section 5.2 step 3 (page 4): the candidate enters the same email or phone HR
-  registered, and if both were registered then both must match.
-* DD-04 (page 16): if either email or phone was filled in by HR, it must be
-  re-entered; when both were filled in, both are compared.
+* HR records a name and at least one of email or phone for every candidate. The
+  candidate re-enters at least one registered identifier. Any single registered
+  identifier is sufficient: email alone, phone alone, or either one of the two
+  when both were registered. If the candidate submits both and HR registered
+  both, both must match. Email is compared case-insensitively. The link alone
+  does not prove identity, and the error message must not say which field was
+  wrong.
 * Section 9 (page 12): an incorrect identity produces a generic "no match"
   message, and after five failures the link locks for fifteen minutes.
 * NFR-08 (page 13): support logs never contain the full link token.
 * NFR-10 (page 13): English status names live in data and reports only; the
   user-facing wording is Persian and belongs to the Frontend.
+
+Product-rule note: this contract intentionally departs from the stricter reading
+of FR-12 (page 7), section 5.2 step 3 (page 4) and DD-04 (page 16), which
+required every registered identifier to be re-entered and, when both were
+registered, required both to match. The current product requirement allows a
+candidate with both on record to sign in with either one alone, while still
+requiring every submitted identifier to match and still failing closed on
+unusable stored data.
 
 Why the token is not validated by a model-level validator
 ---------------------------------------------------------
@@ -97,9 +104,10 @@ class CandidateIdentityVerificationRequest(StrictModel):
     ``email`` / ``phone``
         The contact identifiers the candidate re-enters. Both are optional at
         this layer because the approved combinations depend on what HR actually
-        registered: email only, phone only, or both. FR-12 and DD-04 require at
-        least one, and require every registered identifier to match; the
-        "at least one" half is enforced by ``normalize_identity_contact``.
+        registered: email only, phone only, or both. At least one is required,
+        and any one registered identifier is sufficient to verify; when the
+        candidate submits both, both must match. The "at least one" half is
+        enforced by ``normalize_identity_contact``.
 
     ``phone_region``
         Optional ISO 3166-1 alpha-2 region, needed only for a national-format

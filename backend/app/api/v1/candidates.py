@@ -488,7 +488,9 @@ def verify_identity(
     Every outcome the PRD permits is a 200 carrying the single generic
     ``outcome`` field:
 
-    * ``Verified`` when every identifier HR registered matched.
+    * ``Verified`` when any one registered contact identifier matched and every
+      identifier the candidate submitted agrees with the record. A candidate who
+      has both email and phone on record may sign in with either one alone.
     * ``Mismatch`` for a wrong identifier, an invalid or unusable invitation, and
       an active lockout. These are deliberately indistinguishable, so the
       response cannot reveal which contact field was wrong (FR-12), whether a

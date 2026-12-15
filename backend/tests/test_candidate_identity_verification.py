@@ -4,8 +4,10 @@ The service is exercised against a real SQLAlchemy session with foreign keys
 enforced, so the invitation -> Candidate resolution is the production path and
 not a stub. No HTTP layer is involved: the endpoint is Issue #91.
 
-PRD rules under test: FR-12 (page 7), section 5.2 step 3 (page 4), section 5.3
-(page 5), section 9 (page 12), DD-04 (page 16), NFR-08 (page 13).
+Rules under test: any one registered contact identifier verifies (the current
+product requirement, which supersedes the stricter reading of FR-12, section 5.2
+step 3 and DD-04), every submitted identifier must match, section 5.3 (page 5),
+section 9 (page 12), NFR-08 (page 13).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -256,7 +258,7 @@ def test_phone_only_candidate_verifies_with_matching_phone(db):
 
 
 def test_dual_identifier_candidate_verifies_when_both_match(db):
-    """FR-12 and DD-04: both registered identifiers are supplied and match."""
+    """Both registered identifiers supplied and both match."""
 
     hr, exam, candidate, invitation, raw = seed_both(db)
 
@@ -267,30 +269,36 @@ def test_dual_identifier_candidate_verifies_when_both_match(db):
     assert result.response.outcome is Outcome.VERIFIED
 
 
-# ---------------------------------------------------------------------------
-# Missing or mismatched registered identifiers
-# ---------------------------------------------------------------------------
-
-
-def test_missing_registered_email_is_a_mismatch(db):
-    """FR-12: every registered identifier must be re-entered, not just one."""
+def test_dual_identifier_candidate_verifies_with_phone_alone(db):
+    """A candidate with both on record can sign in with the correct phone alone."""
 
     hr, exam, candidate, invitation, raw = seed_both(db)
 
     result = verify(db, make_request(raw, phone="+989121234567"))
 
-    assert result.response.outcome is Outcome.MISMATCH
+    assert result.response.outcome is Outcome.VERIFIED
+    assert result.verified is True
 
 
-def test_missing_registered_phone_is_a_mismatch(db):
+def test_dual_identifier_candidate_verifies_with_email_alone(db):
+    """A candidate with both on record can sign in with the correct email alone."""
+
     hr, exam, candidate, invitation, raw = seed_both(db)
 
     result = verify(db, make_request(raw, email="sara@example.com"))
 
-    assert result.response.outcome is Outcome.MISMATCH
+    assert result.response.outcome is Outcome.VERIFIED
+    assert result.verified is True
+
+
+# ---------------------------------------------------------------------------
+# Mismatched registered identifiers
+# ---------------------------------------------------------------------------
 
 
 def test_wrong_registered_email_is_a_mismatch(db):
+    """Both submitted, one wrong: the attempt fails even though the phone matches."""
+
     hr, exam, candidate, invitation, raw = seed_both(db)
 
     result = verify(
@@ -301,11 +309,43 @@ def test_wrong_registered_email_is_a_mismatch(db):
 
 
 def test_wrong_registered_phone_is_a_mismatch(db):
+    """Both submitted, one wrong: the attempt fails even though the email matches."""
+
     hr, exam, candidate, invitation, raw = seed_both(db)
 
     result = verify(
         db, make_request(raw, email="sara@example.com", phone="+989351112233")
     )
+
+    assert result.response.outcome is Outcome.MISMATCH
+
+
+def test_both_registered_identifiers_wrong_is_a_mismatch(db):
+    hr, exam, candidate, invitation, raw = seed_both(db)
+
+    result = verify(
+        db, make_request(raw, email="other@example.com", phone="+989351112233")
+    )
+
+    assert result.response.outcome is Outcome.MISMATCH
+
+
+def test_dual_identifier_candidate_wrong_email_alone_is_a_mismatch(db):
+    """A wrong email alone cannot verify, even though a phone is on record."""
+
+    hr, exam, candidate, invitation, raw = seed_both(db)
+
+    result = verify(db, make_request(raw, email="other@example.com"))
+
+    assert result.response.outcome is Outcome.MISMATCH
+
+
+def test_dual_identifier_candidate_wrong_phone_alone_is_a_mismatch(db):
+    """A wrong phone alone cannot verify, even though an email is on record."""
+
+    hr, exam, candidate, invitation, raw = seed_both(db)
+
+    result = verify(db, make_request(raw, phone="+989351112233"))
 
     assert result.response.outcome is Outcome.MISMATCH
 
@@ -473,7 +513,7 @@ def test_differently_formatted_but_equivalent_phone_verifies(db):
 
 
 def test_every_failure_mode_returns_the_same_outcome(db):
-    """FR-12 and section 9: one generic result, never which field was wrong."""
+    """Section 9: one generic result, never which field was wrong."""
 
     hr = make_hr(db)
     exam = make_exam(db, hr)
@@ -485,8 +525,8 @@ def test_every_failure_mode_returns_the_same_outcome(db):
         make_request(raw, email="wrong@example.com", phone="+989121234567"),
         make_request(raw, email="sara@example.com", phone="+989351112233"),
         make_request(raw, email="wrong@example.com", phone="+989351112233"),
-        make_request(raw, phone="+989121234567"),
-        make_request(raw, email="sara@example.com"),
+        make_request(raw, email="wrong@example.com"),
+        make_request(raw, phone="+989351112233"),
     ]
 
     outcomes = {verify(db, request).response.outcome for request in failures}
