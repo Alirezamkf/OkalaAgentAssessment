@@ -156,7 +156,7 @@ def test_missing_storage_reference_is_not_fabricated_or_playable(db):
 def test_storage_failure_fails_closed_without_exposing_provider_details(db):
     add_recording(db, recording_id=1, status="Completed")
     result = resolve(db, FakeStorage(fail=True))
-    assert result.sources[0].availability is RecordingAvailability.INCOMPLETE
+    assert result.sources[0].availability is RecordingAvailability.UNAVAILABLE
     assert "provider secret" not in repr(result)
     assert "private-ref" not in repr(result)
 
@@ -174,3 +174,28 @@ def test_result_never_contains_storage_reference_or_credentials(db):
     assert "private-ref" not in repr(result)
     assert "storage_reference" not in repr(result)
     assert "credentials" not in repr(result)
+
+
+
+def test_service_does_not_mutate_attempt_or_recording_metadata(db):
+    add_recording(db, recording_id=1, status="Completed")
+    before = db.execute(
+        text("SELECT status, storage_reference FROM recording_metadata WHERE id = 1")
+    ).one()
+
+    resolve(db, FakeStorage(finalized=True))
+
+    after = db.execute(
+        text("SELECT status, storage_reference FROM recording_metadata WHERE id = 1")
+    ).one()
+    assert after == before
+
+
+def test_untrusted_actor_object_is_rejected(db):
+    with pytest.raises(RecordingAccessForbiddenError):
+        get_attempt_recording_access(
+            db,
+            attempt_id=11,
+            actor="HR",
+            storage=FakeStorage(),
+        )
