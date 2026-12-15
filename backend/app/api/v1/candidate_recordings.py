@@ -137,7 +137,17 @@ def finalize_candidate_recording(
         recording = db.scalar(select(RecordingMetadata).where(
             RecordingMetadata.attempt_id == attempt.id,
             RecordingMetadata.source == source.value).with_for_update())
-        if recording is None or recording.status is not RecordingStatus.RECORDING:
+        if recording is None:
+            raise _invalid_transition()
+        if recording.status is RecordingStatus.COMPLETED:
+            # A repeat finalize for a source already completed is answered
+            # idempotently, the same way a repeat chunk upload and a repeat
+            # submission are: the caller's retry cannot tell a lost response
+            # from a first attempt, and the stored state is already the one it
+            # is asking for.
+            db.rollback()
+            return {"completed": True, "status": RecordingStatus.COMPLETED.value}
+        if recording.status is not RecordingStatus.RECORDING:
             raise _invalid_transition()
         transition_source(db, attempt.id, source, RecordingStatus.COMPLETED)
         db.commit()

@@ -474,7 +474,13 @@ export const CandidatePortalView: React.FC = () => {
       const upload = (uploadChains.current[source] ?? Promise.resolve())
         .then(() => uploadCandidateRecordingChunk(invitationToken, candidateSession, source, index, event.data))
         .then(() => { if (source === 'webcam') setCamReady(true); else setScreenReady(true); });
-      uploadChains.current[source] = upload.then(() => undefined);
+      // The chain is awaited later at finalization, so its rejection is
+      // handled there. Attaching a no-op handler here keeps the failure from
+      // surfacing as an unhandled rejection in the meantime; the promise still
+      // rejects for the finalization await.
+      const chain = upload.then(() => undefined);
+      void chain.catch(() => undefined);
+      uploadChains.current[source] = chain;
       void upload.catch(() => {
           recorder.stop();
           showToast('ارسال جریان ضبط انجام نشد.', 'error');
@@ -566,15 +572,25 @@ export const CandidatePortalView: React.FC = () => {
   const finalizeRecordings = async () => {
     const failures: string[] = [];
     for (const source of ['webcam', 'screen'] as const) {
-      const recorder = recorderRefs.current[source];
-      if (recorder && recorder.state !== 'inactive') {
-        await new Promise<void>((resolve) => {
-          const previous = recorder.onstop;
-          recorder.onstop = (event) => { previous?.call(recorder, event); resolve(); };
-          recorder.stop();
-        });
-      }
       try {
+        const recorder = recorderRefs.current[source];
+        if (recorder && recorder.state !== 'inactive') {
+          // Stop the recorder and wait for its stop event, which the
+          // specification dispatches after the final `dataavailable`. The wait
+          // is bounded: a recorder that never fires `stop` must not hang
+          // completion, because recording storage is never a prerequisite for
+          // submitting the assessment.
+          await new Promise<void>((resolve) => {
+            const previous = recorder.onstop;
+            const timer = window.setTimeout(resolve, 3000);
+            recorder.onstop = (event) => {
+              window.clearTimeout(timer);
+              previous?.call(recorder, event);
+              resolve();
+            };
+            recorder.stop();
+          });
+        }
         await (uploadChains.current[source] ?? Promise.resolve());
         if (!invitationToken || !candidateSession) throw new Error('missing session');
         await finalizeCandidateRecording(invitationToken, candidateSession, source);
@@ -598,6 +614,10 @@ export const CandidatePortalView: React.FC = () => {
       completionStarted.current = false;
       return;
     }
+    // Recording finalization runs before submission: the chunk and finalize
+    // endpoints only accept a live attempt, so once the attempt is Submitted
+    // the last chunk and the finalize call would both be refused.
+    await finalizeRecordings();
     try {
       await submitCandidateAssessment(invitationToken, candidateSession);
     } catch (error) {
@@ -621,7 +641,6 @@ export const CandidatePortalView: React.FC = () => {
       copyCount,
     });
     setSubmittedAttempt(attempt);
-    await finalizeRecordings();
     setIsSubmittingAssessment(false);
     setStep('submitted');
   };
