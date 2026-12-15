@@ -64,7 +64,7 @@ async function postCandidate<T>(path: string, body: unknown, signal?: AbortSigna
 }
 
 export interface CandidatePrepareResponse { attempt_id: number; status: "Not Started"; }
-export interface CandidateStartResponse { outcome: "Started" | "Resumed"; attempt_id: number; status: "In Progress"; started_at: string; deadline_at: string; remaining_seconds: number; }
+export interface CandidateStartResponse { outcome: "Started" | "Resumed"; attempt_id: number; status: "In Progress"; started_at: string; deadline_at: string; }
 export interface CandidateReentryResponse {
   outcome: "Initial" | "Resumed" | "Session Active" | "Terminal";
   status: string;

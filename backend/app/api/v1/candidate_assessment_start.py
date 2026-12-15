@@ -234,10 +234,6 @@ def start_candidate_assessment(
             status=startup.status,
             started_at=startup.started_at,
             deadline_at=startup.deadline_at,
-            remaining_seconds=max(
-                0,
-                int((startup.deadline_at - startup_orchestration._utc_now()).total_seconds()),
-            ),
         )
         db.commit()
         logger.info(

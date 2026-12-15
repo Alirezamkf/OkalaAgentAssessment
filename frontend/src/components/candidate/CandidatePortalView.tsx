@@ -29,6 +29,7 @@ import {
   saveCandidateSession,
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
+import { isBackendTerminalOutcome } from './recoveryExpiry.mjs';
 import '@/styles/candidate/portal.css';
 
 type CandidateLoginPreview =
@@ -152,6 +153,11 @@ export const CandidatePortalView: React.FC = () => {
   const [examSecondsLeft, setExamSecondsLeft] = useState(examDurationSeconds);
   const [isResuming, setIsResuming] = useState(false);
   const [interactionPermitted, setInteractionPermitted] = useState(false);
+  const [recoveryExpiryBlocked, setRecoveryExpiryBlocked] = useState(false);
+  const recoveryExpiryCheckStarted = useRef(false);
+  const recoveryExpiryAbort = useRef<AbortController | null>(null);
+  const componentMounted = useRef(true);
+  const terminalConfirmed = useRef(false);
   const [currentQIdx, setCurrentQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [isSavingAnswer, setIsSavingAnswer] = useState(false);
@@ -164,6 +170,14 @@ export const CandidatePortalView: React.FC = () => {
   const [tabExitCount, setTabExitCount] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
   const [submittedAttempt, setSubmittedAttempt] = useState<ExamAttempt | null>(null);
+
+  useEffect(() => {
+    componentMounted.current = true;
+    return () => {
+      componentMounted.current = false;
+      recoveryExpiryAbort.current?.abort();
+    };
+  }, []);
 
   // Live question, fetched from the candidate API once the attempt is running.
   const [currentQuestion, setCurrentQuestion] = useState<CandidateQuestionView | null>(null);
@@ -362,6 +376,11 @@ export const CandidatePortalView: React.FC = () => {
             return;
           }
           if (state.outcome === 'Resumed') {
+            recoveryExpiryCheckStarted.current = false;
+            terminalConfirmed.current = false;
+            setRecoveryExpiryBlocked(false);
+            setCamReady(false);
+            setScreenReady(false);
             setIsResuming(true);
             setInteractionPermitted(false);
             setExamSecondsLeft(state.remaining_seconds);
@@ -422,13 +441,27 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const startRealSource = async (source: 'webcam' | 'screen') => {
-    if (!invitationToken || !candidateSession || recorderRefs.current[source]) return;
+    if (terminalConfirmed.current || recoveryExpiryBlocked || !invitationToken || !candidateSession || recorderRefs.current[source]) return;
     const stream = source === 'webcam'
       ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
       : await navigator.mediaDevices.getDisplayMedia({ video: true });
+    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     streamRefs.current[source] = stream;
     await initializeCandidateRecording(invitationToken, candidateSession, source);
+    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+      stream.getTracks().forEach((track) => track.stop());
+      streamRefs.current[source] = undefined;
+      return;
+    }
     await startCandidateRecordingSource(invitationToken, candidateSession, source, isResuming);
+    if (terminalConfirmed.current || recoveryExpiryBlocked) {
+      stream.getTracks().forEach((track) => track.stop());
+      streamRefs.current[source] = undefined;
+      return;
+    }
     const mimeType = ['video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
     if (!mimeType) throw new Error('این مرورگر از ضبط ویدیو پشتیبانی نمی‌کند.');
     const recorder = new MediaRecorder(stream, { mimeType });
@@ -459,19 +492,21 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const handleStartRecordingAndExam = async () => {
-    if (recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady) return;
+    if (terminalConfirmed.current || recoveryExpiryBlocked || recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady) return;
     setRecordingBusy(true);
     try {
       const start = await startCandidateAssessment(invitationToken, candidateSession);
+      if (terminalConfirmed.current || recoveryExpiryBlocked) return;
       if (isResuming || start.outcome === 'Resumed') {
         const recovery = await heartbeatCandidateAssessment(invitationToken, candidateSession);
+        if (terminalConfirmed.current || recoveryExpiryBlocked) return;
         if (!recovery.interaction_permitted) {
           throw new Error('بازیابی دوربین و اشتراک صفحه هنوز از سوی سامانه تأیید نشده است.');
         }
         setInteractionPermitted(true);
         setIsResuming(false);
       } else {
-        setExamSecondsLeft(start.remaining_seconds);
+        setExamSecondsLeft(Math.max(0, Math.ceil((Date.parse(start.deadline_at) - Date.now()) / 1000)));
         setInteractionPermitted(true);
       }
       setStep('exam');
@@ -600,6 +635,36 @@ export const CandidatePortalView: React.FC = () => {
     // Completion is guarded by completionStarted, so the timer cannot duplicate explicit submission.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, examSecondsLeft]);
+
+  useEffect(() => {
+    if (step !== 'equipment' || !isResuming || examSecondsLeft !== 0 || recoveryExpiryCheckStarted.current) return;
+    recoveryExpiryCheckStarted.current = true;
+    setRecoveryExpiryBlocked(true);
+    const controller = new AbortController();
+    recoveryExpiryAbort.current = controller;
+    void validateCandidateInvitation(invitationToken, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !componentMounted.current) return;
+        if (!isBackendTerminalOutcome(result.outcome)) return;
+        terminalConfirmed.current = true;
+        setInteractionPermitted(false);
+        (['webcam', 'screen'] as const).forEach((source) => {
+          const recorder = recorderRefs.current[source];
+          if (recorder && recorder.state !== 'inactive') recorder.stop();
+          streamRefs.current[source]?.getTracks().forEach((track) => track.stop());
+          recorderRefs.current[source] = undefined;
+          streamRefs.current[source] = undefined;
+        });
+        setCamReady(false);
+        setScreenReady(false);
+        setStep('terminal');
+      })
+      .catch(() => {
+        // Keep the candidate blocked on equipment; do not infer terminal state from a network failure.
+      });
+    return () => controller.abort();
+    // This is a one-shot check for this resumed attempt; it must not poll.
+  }, [step, isResuming, examSecondsLeft, invitationToken]);
 
   const renderStepper = (currentIndex: 1 | 2 | 3 | 4) => {
     const steps = [

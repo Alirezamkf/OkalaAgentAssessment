@@ -829,6 +829,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # and delegates preparation/startup rules to existing services. Its
         # response omits questions, options, answers, scores, and the token.
         "/api/v1/candidates/assessment/start",
+        # Issue #247: heartbeat accepts the invitation and owning browser's
+        # session credentials. It only refreshes the session lease and returns
+        # lease expiry plus an interaction-permission boolean; it exposes no
+        # candidate, attempt, question, answer, recording, or retention data.
+        "/api/v1/candidates/assessment/heartbeat",
         # Issue #120 preparation: accepts the invitation token and the session
         # credentials, prepares or reuses the invitation's Attempt without
         # activating it, and returns only the attempt id and the Not Started
