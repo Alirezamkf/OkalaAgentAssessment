@@ -31,6 +31,8 @@ export const TechOpsView: React.FC = () => {
     setTechOpsTab('services');
   };
 
+  const handleSelectErrorsFromOverview = () => setTechOpsTab('errors');
+
   const overall = state.health.data?.status ?? null;
   const healthFailed = state.health.status === 'error';
   const sidebarStatusLabel = overall
@@ -153,6 +155,7 @@ export const TechOpsView: React.FC = () => {
               health={state.health}
               events={state.events}
               onSelectService={handleSelectServiceFromOverview}
+              onSelectErrors={handleSelectErrorsFromOverview}
               onRefresh={refresh}
               isRefreshing={isRefreshing}
             />
@@ -160,6 +163,7 @@ export const TechOpsView: React.FC = () => {
           {techOpsTab === 'services' && (
             <TechOpsServices
               health={state.health}
+              events={state.events}
               selectedServiceKey={selectedServiceKey}
               onSelectService={setSelectedServiceKey}
               onRefresh={refresh}

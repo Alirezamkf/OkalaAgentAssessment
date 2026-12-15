@@ -7,10 +7,13 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
 from app.models.assessment_attempt import AttemptStatus, HRDecision
-from app.schemas.exam_attempt_listing import ExamAttemptListingResponse
+from app.schemas.exam_attempt_listing import (
+    DecisionAdministratorResponse,
+    ExamAttemptListingResponse,
+    RecordingCompleteness,
+)
 from app.services.exam_attempt_listing import (
     ExamAttemptListingNotFoundError,
-    RecordingCompleteness,
     list_exam_attempts,
 )
 from app.services.user_session import AuthenticatedHR
@@ -63,7 +66,15 @@ def list_exam_attempts_route(
                 paste_attempt_count=item.event_counts.paste_attempt_count,
                 idle_count=item.event_counts.idle_count,
                 hr_decision=item.hr_decision,
-                hr_decided_by=item.hr_decided_by,
+                hr_decided_by=(
+                    DecisionAdministratorResponse(
+                        user_id=item.hr_decided_by.user_id,
+                        first_name=item.hr_decided_by.first_name,
+                        last_name=item.hr_decided_by.last_name,
+                    )
+                    if item.hr_decided_by is not None
+                    else None
+                ),
                 hr_decision_updated_at=item.hr_decision_updated_at,
             )
             for item in items

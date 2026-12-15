@@ -127,6 +127,36 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+const TEMPLATE_FAILURE_MESSAGES: Record<string, string> = {
+  Forbidden: "شما مجوز انجام این عملیات را ندارید.",
+  "Exam template not found": "قالب آزمون موردنظر پیدا نشد.",
+  "Exam template is invalid": "اطلاعات قالب آزمون معتبر نیست.",
+  "Exam template is still in use": "این قالب در یک آزمون استفاده شده و قابل حذف نیست.",
+  "Exam template could not be created": "ایجاد قالب آزمون انجام نشد.",
+  "Exam templates could not be listed": "دریافت فهرست قالب‌های آزمون انجام نشد.",
+  "Exam template could not be read": "دریافت اطلاعات قالب آزمون انجام نشد.",
+  "Exam template could not be updated": "به‌روزرسانی قالب آزمون انجام نشد.",
+  "Exam template could not be deleted": "حذف قالب آزمون انجام نشد.",
+  "Question image storage is unavailable": "فضای ذخیره‌سازی تصویر در دسترس نیست.",
+  "Question image not found": "تصویر سؤال پیدا نشد.",
+  "Image upload must not be empty": "فایل تصویر انتخاب نشده است.",
+  "Only PNG and JPEG images are supported": "فقط تصویرهای PNG یا JPEG مجاز هستند.",
+  "Image dimensions are invalid": "ابعاد تصویر معتبر نیست.",
+  "Image dimensions exceed the allowed limit": "ابعاد تصویر از حد مجاز بیشتر است.",
+  "Image content is invalid or unsupported": "محتوای تصویر معتبر نیست یا پشتیبانی نمی‌شود.",
+  "Image upload exceeds the size limit": "حجم تصویر از حد مجاز بیشتر است.",
+};
+
+const TEMPLATE_VALIDATION_MESSAGES: Record<string, string> = {
+  "Field required": "تکمیل این فیلد الزامی است.",
+  "Value error, Template name must not be blank": "نام قالب آزمون را وارد کنید.",
+  "Value error, name must not be null": "نام قالب آزمون را وارد کنید.",
+  "Value error, Question text must not be blank": "متن سؤال را وارد کنید.",
+  "Value error, Option text must not be blank": "متن گزینه را وارد کنید.",
+  "Value error, Question image reference must not be blank": "تصویر انتخاب‌شده معتبر نیست.",
+  "Value error, Exactly one option must be correct": "برای هر سؤال دقیقاً یک گزینه‌ی صحیح انتخاب کنید.",
+};
+
 /**
  * Turn a failed response into a message the UI can show.
  *
@@ -138,7 +168,9 @@ function isNonNegativeInteger(value: unknown): value is number {
 function describeFailure(payload: unknown, status: number): string {
   if (isRecord(payload) && "detail" in payload) {
     const detail = payload.detail;
-    if (typeof detail === "string" && detail.trim()) return detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return TEMPLATE_FAILURE_MESSAGES[detail] ?? `عملیات قالب آزمون انجام نشد (کد ${status}).`;
+    }
     if (Array.isArray(detail)) {
       const messages = detail
         .map((entry) => {
@@ -148,7 +180,24 @@ function describeFailure(payload: unknown, status: number): string {
             : "";
           const msg = typeof entry.msg === "string" ? entry.msg : null;
           if (!msg) return null;
-          return field ? `${field}: ${msg}` : msg;
+          const translated =
+            TEMPLATE_VALIDATION_MESSAGES[msg] ??
+            (msg.startsWith("Input should be ") || msg.startsWith("String should have ")
+              ? "مقدار واردشده با شرایط این فیلد مطابقت ندارد."
+              : "مقدار واردشده معتبر نیست.");
+          const fields: Record<string, string> = {
+            body: "اطلاعات واردشده",
+            name: "نام قالب",
+            description: "توضیحات قالب",
+            question_text: "متن سؤال",
+            score: "امتیاز سؤال",
+            image_reference: "تصویر سؤال",
+            position: "ترتیب سؤال یا گزینه",
+            options: "گزینه‌های سؤال",
+            option_text: "متن گزینه",
+            is_correct: "گزینه صحیح",
+          };
+          return field ? `${fields[field] ?? "اطلاعات واردشده"}: ${translated}` : translated;
         })
         .filter((message): message is string => Boolean(message));
       if (messages.length > 0) return messages.join(" | ");

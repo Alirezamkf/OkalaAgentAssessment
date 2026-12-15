@@ -410,9 +410,11 @@ def seed_extended_listing_world(db):
     seed_candidate(db, 1)
     seed_candidate(db, 2)
     seed_candidate(db, 3)
+    seed_candidate(db, 4)
     seed_attempt(db, 11, 1, status="Submitted")
     seed_attempt(db, 12, 2, status="Timed Out")
     seed_attempt(db, 13, 3, status="Interrupted")
+    seed_attempt(db, 14, 4, status="Submitted")
     db.execute(
         text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) "
              "VALUES (1, 11, 'webcam', 'Completed', 'private-ref'), "
@@ -428,6 +430,11 @@ def seed_extended_listing_world(db):
         text("UPDATE assessment_attempts SET hr_decision='Rejected', "
              "hr_decided_by_id=NULL, hr_decision_updated_at='2026-03-01 10:01:00' "
              "WHERE id=13")
+    )
+    db.execute(
+        text("UPDATE assessment_attempts SET hr_decision='Needs Review', "
+             "hr_decided_by_id=NULL, hr_decision_updated_at='2026-03-01 10:02:00' "
+             "WHERE id=14")
     )
     db.execute(
         text("INSERT INTO attempt_events (id, attempt_id, event_type, occurred_at) "
@@ -468,15 +475,43 @@ def test_listing_exposes_recording_decision_and_all_event_counts(client, db):
     assert "private-ref" not in response.text
 
 
+def test_listing_returns_only_the_decision_administrators_approved_identity(client, db):
+    headers = make_user(db, "hr-admin-identity", HRRole.HR)
+    seed_extended_listing_world(db)
+    administrator_id = db.execute(
+        text("SELECT id FROM users WHERE username='hr-admin-identity'")
+    ).scalar_one()
+    db.execute(
+        text(
+            "UPDATE assessment_attempts SET hr_decided_by_id=:administrator_id "
+            "WHERE id=11"
+        ),
+        {"administrator_id": administrator_id},
+    )
+    db.commit()
+
+    response = client.get(URL.format(exam_id=100), headers=headers)
+
+    administrator = {
+        "user_id": administrator_id,
+        "first_name": "Test",
+        "last_name": "User",
+    }
+    assert response.status_code == 200
+    assert response.json()[0]["hr_decided_by"] == administrator
+    assert "username" not in response.json()[0]["hr_decided_by"]
+
+
 @pytest.mark.parametrize(
     "params, expected",
     [
         ({"recording_completeness": "Complete"}, [11]),
         ({"recording_completeness": "Incomplete"}, [12]),
-        ({"recording_completeness": "None"}, [13]),
+        ({"recording_completeness": "None"}, [13, 14]),
         ({"hr_decision": "Accepted"}, [11]),
         ({"hr_decision": "Unset"}, [12]),
         ({"hr_decision": "Rejected"}, [13]),
+        ({"hr_decision": "Needs Review"}, [14]),
         ({"status": "Submitted", "recording_completeness": "Complete",
           "hr_decision": "Accepted"}, [11]),
         ({"status": "Interrupted", "recording_completeness": "Complete"}, []),

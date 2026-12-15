@@ -189,7 +189,6 @@ never commits, and never rolls back.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from enum import Enum
 from typing import Callable, Iterable
 
 from sqlalchemy import func, select
@@ -205,6 +204,7 @@ from app.models.candidate import Candidate
 from app.models.exam import Exam
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
 from app.models.user import User
+from app.schemas.exam_attempt_listing import RecordingCompleteness
 from app.schemas.recording_session import RECORDING_SOURCES
 
 __all__ = [
@@ -224,19 +224,6 @@ class ExamAttemptListingError(Exception):
 
 class ExamAttemptListingNotFoundError(ExamAttemptListingError):
     """No exam exists with the supplied id."""
-
-
-class RecordingCompleteness(str, Enum):
-    """FR-28's recording column: complete, incomplete, or none.
-
-    The three values are the PRD's own three values, and there is no fourth. This
-    is a *reading* of persisted recording metadata, never a stored state: nothing
-    in this module writes it back.
-    """
-
-    COMPLETE = "Complete"
-    INCOMPLETE = "Incomplete"
-    NONE = "None"
 
 
 # The event that opens a recording pause, mapped to the source it belongs to.

@@ -100,6 +100,20 @@ export class HrAccountApiError extends Error {
   }
 }
 
+const HR_ACCOUNT_FAILURE_MESSAGES: Record<string, string> = {
+  Forbidden: "شما مجوز انجام این عملیات را ندارید.",
+  Conflict: "این عملیات با وضعیت فعلی حساب سازگار نیست.",
+  "Invalid HR account request": "اطلاعات حساب منابع انسانی معتبر نیست.",
+  "Invalid TechnicalSupport account request": "اطلاعات حساب پشتیبانی فنی معتبر نیست.",
+  "Unable to create TechnicalSupport account": "ایجاد حساب پشتیبانی فنی انجام نشد.",
+  "Profile image storage is unavailable": "فضای ذخیره‌سازی تصویر پروفایل در دسترس نیست.",
+  "Profile image not found": "تصویر پروفایل پیدا نشد.",
+  "Profile image is in use": "این تصویر پروفایل در حال استفاده است.",
+  "Invalid HRAdmin grant request": "درخواست اعطای دسترسی مدیر منابع انسانی معتبر نیست.",
+  "HR account not found": "حساب منابع انسانی پیدا نشد.",
+  "Invalid HRAdmin revoke request": "درخواست لغو دسترسی مدیر منابع انسانی معتبر نیست.",
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -168,13 +182,16 @@ async function requestJson<T>(
   }
 
   if (!response.ok) {
-    const detail =
+    const backendDetail =
       typeof payload === "object" &&
       payload !== null &&
       "detail" in payload &&
       typeof payload.detail === "string"
         ? payload.detail
-        : `درخواست با خطای ${response.status} مواجه شد.`;
+        : null;
+    const detail = backendDetail
+      ? HR_ACCOUNT_FAILURE_MESSAGES[backendDetail] ?? `عملیات حساب کاربری انجام نشد (کد ${response.status}).`
+      : `درخواست با خطای ${response.status} مواجه شد.`;
     throw new HrAccountApiError(detail, response.status);
   }
 

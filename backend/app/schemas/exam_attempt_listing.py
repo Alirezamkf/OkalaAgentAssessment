@@ -2,10 +2,20 @@
 
 from datetime import datetime
 from decimal import Decimal
+from enum import Enum
+
+from pydantic import Field
 
 from app.models.assessment_attempt import AttemptStatus, HRDecision
 from app.schemas.base import StrictModel
-from app.services.exam_attempt_listing import RecordingCompleteness
+
+
+class RecordingCompleteness(str, Enum):
+    """Derived recording completeness values exposed by this API contract."""
+
+    COMPLETE = "Complete"
+    INCOMPLETE = "Incomplete"
+    NONE = "None"
 
 
 class DecisionAdministratorResponse(StrictModel):
@@ -34,12 +44,12 @@ class ExamAttemptListingResponse(StrictModel):
     official_score: Decimal | None
     max_score: Decimal | None
     recording_completeness: RecordingCompleteness
-    total_event_count: int
-    tab_hidden_count: int
-    tab_visible_count: int
-    copy_attempt_count: int
-    paste_attempt_count: int
-    idle_count: int
+    total_event_count: int = Field(ge=0)
+    tab_hidden_count: int = Field(ge=0)
+    tab_visible_count: int = Field(ge=0)
+    copy_attempt_count: int = Field(ge=0)
+    paste_attempt_count: int = Field(ge=0)
+    idle_count: int = Field(ge=0)
     hr_decision: HRDecision
     hr_decided_by: DecisionAdministratorResponse | None
     hr_decision_updated_at: datetime | None

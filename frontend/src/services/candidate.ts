@@ -277,7 +277,7 @@ export async function verifyCandidateIdentity(
     throw new CandidateApiError(
       response.status === 422
         ? "Ø§Ø·Ù„Ø§Ø¹Ø§Øª Ø§Ø­Ø±Ø§Ø² Ù‡ÙˆÛŒØª Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª."
-        : "Ø§Ø­Ø±Ø§Ø² Ù‡ÙˆÛŒØª Ø§Ù…Ú©Ø§Ù†â€ŒÙ¾Ø°ÛŒØ± Ù†ÛŒØ³Øª.",
+        : "احراز هویت امکان‌پذیر نیست.",
       response.status,
     );
   }

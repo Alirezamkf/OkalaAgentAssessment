@@ -261,8 +261,8 @@ export interface ServiceDescriptor {
 /** Static labels for the four checks the Backend reports. */
 export const SERVICE_DESCRIPTORS: Record<TechnicalServiceKey, ServiceDescriptor> = {
   backend: {
-    name: "Backend API",
-    faTitle: "سرویس اصلی Backend",
+    name: "رابط API بک‌اند",
+    faTitle: "سرویس اصلی بک‌اند",
     icon: "dns",
     description: "پاسخ‌دهی همین سرویس API که این گزارش را برمی‌گرداند.",
   },
@@ -273,17 +273,17 @@ export const SERVICE_DESCRIPTORS: Record<TechnicalServiceKey, ServiceDescriptor>
     description: "آزمون اتصال واقعی و اجرای پرس‌وجوی SELECT 1 روی پایگاه داده.",
   },
   agent_service: {
-    name: "Agent Service",
-    faTitle: "سرویس هوش مصنوعی Agent",
+    name: "سرویس عامل هوشمند",
+    faTitle: "سرویس هوش مصنوعی",
     icon: "smart_toy",
-    description: "آزمون سلامت عمومی سرویس Agent از طریق مسیر /health.",
+    description: "بررسی سلامت عمومی سرویس هوش مصنوعی از مسیر /health.",
   },
   agent_connection: {
-    name: "Backend ↔ Agent",
-    faTitle: "ارتباط Backend با Agent",
+    name: "ارتباط بک‌اند با عامل هوشمند",
+    faTitle: "ارتباط سرویس اصلی با سرویس هوش مصنوعی",
     icon: "sync_alt",
     description:
-      "بررسی پاسخ‌دهی Agent و آماده بودن اعتبارنامه ارتباط Backend با آن.",
+      "بررسی پاسخ‌دهی سرویس هوش مصنوعی و آماده بودن اعتبارنامه ارتباط با آن.",
   },
 };
 
@@ -315,14 +315,14 @@ const DETAIL_LABELS: Record<string, string> = {
   database_unavailable: "اتصال به پایگاه داده برقرار نشد.",
   database_timeout: "پایگاه داده در زمان مجاز پاسخ نداد.",
   database_slow: "پاسخ پایگاه داده کندتر از حد مجاز بود.",
-  agent_not_configured: "سرویس Agent در Backend پیکربندی نشده است.",
-  agent_unavailable: "سرویس Agent در دسترس نیست.",
-  agent_timeout: "سرویس Agent در زمان مجاز پاسخ نداد.",
-  agent_slow: "پاسخ سرویس Agent کندتر از حد مجاز بود.",
-  agent_unexpected_status: "سرویس Agent پاسخ غیرمنتظره داد.",
-  agent_invalid_response: "پاسخ سرویس Agent قابل تفسیر نبود.",
-  agent_not_healthy: "سرویس Agent وضعیت سالم گزارش نکرد.",
-  agent_auth_not_configured: "اعتبارنامه ارتباط Backend با Agent پیکربندی نشده است.",
+  agent_not_configured: "سرویس هوش مصنوعی در بک‌اند پیکربندی نشده است.",
+  agent_unavailable: "سرویس هوش مصنوعی در دسترس نیست.",
+  agent_timeout: "سرویس هوش مصنوعی در زمان مجاز پاسخ نداد.",
+  agent_slow: "پاسخ سرویس هوش مصنوعی کندتر از حد مجاز بود.",
+  agent_unexpected_status: "سرویس هوش مصنوعی پاسخ غیرمنتظره داد.",
+  agent_invalid_response: "پاسخ سرویس هوش مصنوعی قابل تفسیر نبود.",
+  agent_not_healthy: "سرویس هوش مصنوعی وضعیت سالم گزارش نکرد.",
+  agent_auth_not_configured: "اعتبارنامه ارتباط بک‌اند با سرویس هوش مصنوعی پیکربندی نشده است.",
   dependency_degraded: "وابستگی در وضعیت هشدار است.",
   dependency_unavailable: "وابستگی در دسترس نیست.",
 };
@@ -379,7 +379,7 @@ export function severityBadgeClass(severity: OperationalSeverity): string {
 const CATEGORY_LABELS: Record<string, string> = {
   application_error: "خطای برنامه",
   database_error: "خطای پایگاه داده",
-  agent_service_error: "خطای سرویس Agent",
+  agent_service_error: "خطای سرویس هوش مصنوعی",
   authentication_failure: "خطای احراز هویت",
   authorization_failure: "خطای مجوز دسترسی",
   availability_transition: "تغییر وضعیت دسترسی",
@@ -390,9 +390,9 @@ export function categoryLabelFa(category: string): string {
 }
 
 const EVENT_SERVICE_LABELS: Record<string, string> = {
-  backend: "Core Backend",
+  backend: "بک‌اند اصلی",
   postgresql: "PostgreSQL",
-  agent_service: "Agent Service",
+  agent_service: "سرویس هوش مصنوعی",
 };
 
 export function eventServiceLabelFa(service: string): string {

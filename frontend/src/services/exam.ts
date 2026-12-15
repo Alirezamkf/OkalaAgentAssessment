@@ -139,6 +139,58 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+const EXAM_FAILURE_MESSAGES: Record<string, string> = {
+  Conflict: "این عملیات با وضعیت فعلی آزمون سازگار نیست.",
+  Forbidden: "شما مجوز انجام این عملیات را ندارید.",
+  "Exam could not be created": "ایجاد آزمون انجام نشد.",
+  "Exam not found": "آزمون موردنظر پیدا نشد.",
+  "Exam template not found": "قالب آزمون موردنظر پیدا نشد.",
+  "Exam configuration is locked": "تنظیمات این آزمون دیگر قابل تغییر نیست.",
+  "Exam configuration is invalid": "تنظیمات آزمون معتبر نیست.",
+  "Exam could not be updated": "به‌روزرسانی آزمون انجام نشد.",
+  "Exam is not eligible for publication": "این آزمون شرایط انتشار را ندارد.",
+  "Exam could not be published": "انتشار آزمون انجام نشد.",
+  "Exam could not be cancelled": "لغو آزمون انجام نشد.",
+  "Candidate identity conflict": "اطلاعات این داوطلب با اطلاعات ثبت‌شده‌ی داوطلب دیگری تداخل دارد.",
+  "Candidate registration request is invalid": "اطلاعات ثبت داوطلب معتبر نیست.",
+  "Exam id in the request body does not match the path": "شناسه‌ی آزمون با آزمون انتخاب‌شده مطابقت ندارد.",
+  "Invitation could not be created": "صدور دعوت‌نامه انجام نشد.",
+  "Candidate could not be registered": "ثبت داوطلب انجام نشد.",
+  "Exam candidates could not be listed": "دریافت فهرست داوطلبان آزمون انجام نشد.",
+  "Exams could not be listed": "دریافت فهرست آزمون‌ها انجام نشد.",
+};
+
+const VALIDATION_MESSAGES: Record<string, string> = {
+  "Field required": "تکمیل این فیلد الزامی است.",
+  "Value error, Invalid phone number": "شماره تلفن واردشده معتبر نیست.",
+  "Invalid phone number": "شماره تلفن واردشده معتبر نیست.",
+  "value is not a valid email address": "نشانی ایمیل واردشده معتبر نیست.",
+  "value is not a valid email address: An email address must have an @-sign.": "نشانی ایمیل واردشده معتبر نیست.",
+  "Value error, At least one of email or phone is required": "وارد کردن شماره تلفن یا ایمیل الزامی است.",
+  "Value error, Name must not be blank": "نام و نام خانوادگی را وارد کنید.",
+  "Value error, Phone must not be blank": "شماره تلفن را وارد کنید.",
+  "Value error, Phone region requires a phone number": "برای تعیین کشور، ابتدا شماره تلفن را وارد کنید.",
+  "Value error, A phone region is required for national-format phone numbers": "برای شماره تلفن داخلی، کشور را مشخص کنید.",
+  "Value error, Phone region must be a two-letter country code": "کد کشور باید دو حرف داشته باشد.",
+  "Value error, Unsupported phone region": "کشور انتخاب‌شده پشتیبانی نمی‌شود.",
+  "Value error, Exam template question IDs must be unique": "سؤال تکراری در آزمون انتخاب شده است.",
+  "Value error, Template name must not be blank": "نام قالب آزمون را وارد کنید.",
+  "Value error, name must not be null": "نام قالب آزمون را وارد کنید.",
+  "Value error, Question text must not be blank": "متن سؤال را وارد کنید.",
+  "Value error, Option text must not be blank": "متن گزینه را وارد کنید.",
+  "Value error, Question image reference must not be blank": "تصویر انتخاب‌شده معتبر نیست.",
+  "Value error, Exactly one option must be correct": "برای هر سؤال دقیقاً یک گزینه‌ی صحیح انتخاب کنید.",
+};
+
+function localizeValidationMessage(message: string): string {
+  const known = VALIDATION_MESSAGES[message];
+  if (known) return known;
+  if (message.startsWith("Input should be ") || message.startsWith("String should have ")) {
+    return "مقدار واردشده با شرایط این فیلد مطابقت ندارد.";
+  }
+  return "مقدار واردشده معتبر نیست.";
+}
+
 const EXAM_STATUSES: readonly ExamStatus[] = ["Created", "Published", "Cancelled"];
 const INVITATION_STATUSES: readonly InvitationStatus[] = [
   "Pending",
@@ -166,7 +218,9 @@ const ATTEMPT_STATUSES: readonly AttemptStatus[] = [
 function describeFailure(payload: unknown, status: number): string {
   if (isRecord(payload) && "detail" in payload) {
     const detail = payload.detail;
-    if (typeof detail === "string" && detail.trim()) return detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return EXAM_FAILURE_MESSAGES[detail] ?? `عملیات آزمون انجام نشد (کد ${status}).`;
+    }
     if (Array.isArray(detail)) {
       const messages = detail
         .map((entry) => {
@@ -176,7 +230,22 @@ function describeFailure(payload: unknown, status: number): string {
             : "";
           const msg = typeof entry.msg === "string" ? entry.msg : null;
           if (!msg) return null;
-          return field ? `${field}: ${msg}` : msg;
+          const translated = localizeValidationMessage(msg);
+          const fields: Record<string, string> = {
+            body: "اطلاعات واردشده",
+            first_name: "نام",
+            last_name: "نام خانوادگی",
+            email: "ایمیل",
+            phone: "شماره تلفن",
+            phone_region: "کشور شماره تلفن",
+            exam_template_question_ids: "سؤال‌های آزمون",
+            exam_template_id: "قالب آزمون",
+            name: "نام آزمون",
+            duration_minutes: "مدت آزمون",
+            available_from: "زمان شروع",
+            available_until: "زمان پایان",
+          };
+          return field ? `${fields[field] ?? "اطلاعات واردشده"}: ${translated}` : translated;
         })
         .filter((message): message is string => Boolean(message));
       if (messages.length > 0) return messages.join(" | ");
