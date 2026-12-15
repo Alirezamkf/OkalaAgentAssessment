@@ -20,6 +20,7 @@ from app.api.v1.question_images import router as question_images_router
 from app.api.v1.hr_accounts import router as hr_accounts_router
 from app.api.v1.hr_attempt_decision import router as hr_attempt_decision_router
 from app.api.v1.hr_exam_attempt_listing import router as hr_exam_attempt_listing_router
+from app.api.v1.hr_exam_attempt_export import router as hr_exam_attempt_export_router
 from app.api.v1.hr_attempt_event_summary import router as hr_attempt_event_summary_router
 from app.api.v1.hr_assessment_attempt_details import router as hr_assessment_attempt_details_router
 from app.api.v1.hr_recording_access import router as hr_recording_access_router
@@ -82,6 +83,7 @@ app.include_router(auth_router)
 app.include_router(hr_accounts_router)
 app.include_router(hr_attempt_decision_router)
 app.include_router(hr_exam_attempt_listing_router)
+app.include_router(hr_exam_attempt_export_router)
 app.include_router(hr_attempt_event_summary_router)
 app.include_router(hr_assessment_attempt_details_router)
 app.include_router(hr_recording_access_router)
