@@ -1,8 +1,17 @@
 """HR-only, read-only recording access resolution for one attempt (Issue #176).
 
 The service classifies webcam and screen independently using the approved
-Issue #113 lifecycle. It never changes attempt or recording state, and never
-returns storage references, paths, URLs, credentials, or media bytes.
+Issue #113 lifecycle:
+
+* Recording -> available only when the provider confirms a live resource.
+* Completed -> available only when the provider confirms finalized playback.
+* Pending, Starting, Interrupted -> incomplete.
+* Failed -> unavailable.
+* Missing metadata -> absent.
+
+A missing storage reference never creates a resource. Provider lookup errors fail
+closed as unavailable. The service never changes attempt or recording state,
+and never returns storage references, paths, URLs, credentials, or media bytes.
 """
 
 from dataclasses import dataclass
