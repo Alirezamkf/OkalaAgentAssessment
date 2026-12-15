@@ -5,8 +5,11 @@ The endpoint is exercised through the real FastAPI app with the real Issue #85,
 that the route wires those services together correctly and maps their outcomes
 to HTTP without leaking anything.
 
-PRD rules under test: FR-09 and FR-12 (page 7), section 5.2 step 3 (page 4),
-section 9 (page 12), section 11.3 (page 13), NFR-08 (page 13), DD-04 (page 16).
+Rules under test: FR-09 (page 7), section 9 (page 12), section 11.3 (page 13),
+NFR-08 (page 13), and the current product rule that any one registered contact
+identifier verifies while every submitted identifier must match. That rule
+supersedes the stricter reading of FR-12 (page 7), section 5.2 step 3 (page 4)
+and DD-04 (page 16).
 
 Concurrency is not tested here. It is a property of the Issue #90 service and is
 proven against real PostgreSQL in ``test_candidate_identity_lockout_postgres.py``.
@@ -355,16 +358,57 @@ def test_wrong_phone_is_a_generic_mismatch(client, db):
     assert response.json() == {"outcome": "Mismatch"}
 
 
-def test_both_registered_identifiers_must_match(client, db):
-    """FR-12 and DD-04: when HR registered both, both must match."""
+def test_both_registered_identifiers_allow_either_one_alone(client, db):
+    """A candidate with both on record can sign in with email alone or phone alone."""
 
     exam, candidate, invitation, raw = seed(db)
 
     only_email = post(client, raw, email="sara@example.com")
     only_phone = post(client, raw, phone="+989121234567")
 
-    assert only_email.json() == {"outcome": "Mismatch"}
-    assert only_phone.json() == {"outcome": "Mismatch"}
+    assert only_email.json() == {"outcome": "Verified"}
+    assert only_phone.json() == {"outcome": "Verified"}
+
+
+def test_both_registered_identifiers_reject_a_single_wrong_one(client, db):
+    """Submitting both when both are registered requires both to be correct."""
+
+    exam, candidate, invitation, raw = seed(db)
+
+    wrong_email = post(client, raw, email="wrong@example.com", phone="+989121234567")
+    wrong_phone = post(client, raw, email="sara@example.com", phone="+989351112233")
+    both_wrong = post(client, raw, email="wrong@example.com", phone="+989351112233")
+
+    assert wrong_email.json() == {"outcome": "Mismatch"}
+    assert wrong_phone.json() == {"outcome": "Mismatch"}
+    assert both_wrong.json() == {"outcome": "Mismatch"}
+
+
+def test_dual_identifier_candidate_rejects_a_wrong_single_identifier(client, db):
+    """A wrong email alone or a wrong phone alone cannot verify."""
+
+    exam, candidate, invitation, raw = seed(db)
+
+    assert post(client, raw, email="wrong@example.com").json() == {
+        "outcome": "Mismatch"
+    }
+    assert post(client, raw, phone="+989351112233").json() == {
+        "outcome": "Mismatch"
+    }
+
+
+def test_national_and_international_phone_are_equivalent_for_a_dual_candidate(
+    client, db
+):
+    """A dual-identifier candidate verifies with either phone format alone."""
+
+    exam, candidate, invitation, raw = seed(db)
+
+    national = post(client, raw, phone="09121234567", phone_region="IR")
+    international = post(client, raw, phone="+989121234567")
+
+    assert national.json() == {"outcome": "Verified"}
+    assert international.json() == {"outcome": "Verified"}
 
 
 def test_wrong_email_and_wrong_phone_are_indistinguishable(client, db):

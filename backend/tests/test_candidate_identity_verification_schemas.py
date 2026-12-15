@@ -5,8 +5,10 @@ format validation, canonical phone normalization, and response privacy. No
 database, no candidate lookup, and no identity comparison is exercised here,
 because the schema does none of those things.
 
-The PRD rules under test are FR-12 (page 7), section 5.2 step 3 (page 4), DD-04
-(page 16), section 9 (page 12), and NFR-08 (page 13).
+Rules under test: at least one contact identifier is required, any one
+registered identifier verifies, section 9 (page 12), and NFR-08 (page 13). The
+"any one identifier" rule supersedes the stricter reading of FR-12 (page 7),
+section 5.2 step 3 (page 4) and DD-04 (page 16).
 """
 
 import json
@@ -66,7 +68,7 @@ def test_phone_only_is_accepted() -> None:
 
 
 def test_email_and_phone_together_are_accepted() -> None:
-    """FR-12 and DD-04: when both were registered, both are supplied."""
+    """Both identifiers may be supplied together; both are then compared."""
 
     request = build(email="sara@example.com", phone="+989121234567")
     contact = normalize_identity_contact(request)
@@ -82,7 +84,7 @@ def test_email_and_phone_together_are_accepted() -> None:
 
 
 def test_no_contact_identifier_is_rejected() -> None:
-    """FR-12/DD-04 require at least one identifier; the schema alone allows none."""
+    """At least one identifier is required; the schema alone allows none."""
 
     request = build(email=None, phone=None)
 
