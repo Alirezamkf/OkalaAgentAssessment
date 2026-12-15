@@ -335,11 +335,21 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
     from app.models.assessment_attempt import HRDecision
     from datetime import datetime, timezone
 
-    def stub(db_session, *, exam_id, status=None, now_fn=None):
+    def stub(
+        db_session,
+        *,
+        exam_id,
+        status=None,
+        recording_completeness=None,
+        hr_decision=None,
+        now_fn=None,
+    ):
         captured.update(
             db=db_session,
             exam_id=exam_id,
             status=status,
+            recording_completeness=recording_completeness,
+            hr_decision=hr_decision,
         )
         return [
             AttemptListingItem(
