@@ -74,6 +74,11 @@ services:
     environment:
       ENVIRONMENT: production
       AGENT_SERVICE_SHARED_SECRET: ${AGENT_SERVICE_SHARED_SECRET:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_ENDPOINT: ${LLM_API_ENDPOINT:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-30}
     ports:
       - "8001:8001"
     restart: unless-stopped
