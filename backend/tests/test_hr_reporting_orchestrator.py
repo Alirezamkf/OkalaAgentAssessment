@@ -152,36 +152,95 @@ def test_status_counts_are_exam_scoped_and_do_not_use_global_aggregate(db, monke
     global_aggregate.assert_not_called()
 
 
-def test_all_four_report_loaders_receive_selected_exam_id(db, monkeypatch):
-    calls = {"listing": [], "scores": [], "events": []}
-    monkeypatch.setattr(
-        orchestrator,
-        "list_exam_attempts",
-        lambda _db, *, exam_id: calls["listing"].append(exam_id) or [item()],
-    )
-    monkeypatch.setattr(
-        orchestrator,
-        "load_exam_score_statistics",
-        lambda _db, exam_id: calls["scores"].append(exam_id) or ExamScoreStatistics(
-            state="empty", eligible_finalized_score_count=0
+@pytest.mark.parametrize(
+    ("message", "category", "selected_value", "other_exam_value"),
+    [
+        (
+            "تعداد تلاش‌ها به تفکیک وضعیت",
+            "attempt_counts_by_status",
+            ("Submitted", 1),
+            ("Cancelled", 2),
         ),
-    )
-    monkeypatch.setattr(
-        orchestrator,
-        "load_highest_event_count_report",
-        lambda _db, *, exam_id: calls["events"].append(exam_id)
-        or HighestEventCountReport(state="empty"),
-    )
+        (
+            "میانگین نمره آزمون",
+            "exam_score_statistics",
+            ("average_score", "31.00"),
+            ("average_score", "91.00"),
+        ),
+        (
+            "بیشترین تعداد رخداد",
+            "attempts_with_highest_event_count",
+            ("maximum_recorded_event_count", 5),
+            ("maximum_recorded_event_count", 99),
+        ),
+        (
+            "ضبط ناقص",
+            "recording_completeness",
+            ("Complete", 1),
+            ("Incomplete", 2),
+        ),
+    ],
+)
+def test_each_category_contains_only_selected_exam_results(
+    db, monkeypatch, message, category, selected_value, other_exam_value
+):
+    def scoped_listing(_db, *, exam_id):
+        if exam_id == 10:
+            return [item(AttemptStatus.SUBMITTED, RecordingCompleteness.COMPLETE)]
+        return [
+            item(AttemptStatus.CANCELLED, RecordingCompleteness.INCOMPLETE),
+            item(AttemptStatus.CANCELLED, RecordingCompleteness.INCOMPLETE),
+        ]
 
-    for query in (
-        "تعداد تلاش‌ها به تفکیک وضعیت",
-        "میانگین نمره آزمون",
-        "بیشترین تعداد رخداد",
-        "ضبط ناقص",
-    ):
-        run(db, query)
+    def scoped_scores(_db, exam_id):
+        score = "31.00" if exam_id == 10 else "91.00"
+        return ExamScoreStatistics(
+            state="available",
+            eligible_finalized_score_count=1 if exam_id == 10 else 2,
+            average_score=Decimal(score),
+            minimum_score=Decimal(score),
+            maximum_score=Decimal(score),
+        )
 
-    assert calls == {"listing": [10, 10], "scores": [10], "events": [10]}
+    def scoped_events(_db, *, exam_id):
+        return HighestEventCountReport(
+            state="available",
+            maximum_recorded_event_count=5 if exam_id == 10 else 99,
+            tied_attempt_count=1 if exam_id == 10 else 2,
+            tied_attempt_ids=(991,) if exam_id == 10 else (881, 882),
+        )
+
+    monkeypatch.setattr(orchestrator, "list_exam_attempts", scoped_listing)
+    monkeypatch.setattr(orchestrator, "load_exam_score_statistics", scoped_scores)
+    monkeypatch.setattr(orchestrator, "load_highest_event_count_report", scoped_events)
+
+    prepared = run(db, message, exam_id=10)
+    payload = prepared.reporting_input.root.model_dump(mode="json")
+    assert payload["category"] == category
+
+    if category == "attempt_counts_by_status":
+        counts = {
+            row["status"]: row["count"]
+            for row in payload["result"]["data"]["status_counts"]
+        }
+        assert counts[selected_value[0]] == selected_value[1]
+        assert counts[other_exam_value[0]] == 0
+    elif category == "exam_score_statistics":
+        assert payload["result"]["data"][selected_value[0]] == selected_value[1]
+        assert payload["result"]["data"][selected_value[0]] != other_exam_value[1]
+    elif category == "attempts_with_highest_event_count":
+        assert payload["result"]["data"][selected_value[0]] == selected_value[1]
+        assert payload["result"]["data"][selected_value[0]] != other_exam_value[1]
+    else:
+        counts = {
+            row["status"]: row["count"]
+            for row in payload["result"]["data"]["recording_counts"]
+        }
+        assert counts[selected_value[0]] == selected_value[1]
+        assert counts[other_exam_value[0]] == 0
+
+    assert "881" not in str(payload)
+    assert "882" not in str(payload)
 
 
 def test_unsupported_and_ambiguous_are_controlled_without_report_payload(db, monkeypatch):

@@ -2,8 +2,8 @@
 
 These tests exercise only interfaces the application actually exposes. The
 backend currently has no HR attempt listing/details routes, no export routes,
-no recording-content routes, and no authorization dependency on any route, so this
-module does not invent endpoints or role checks. It verifies the boundaries
+no recording-content routes, and no new retention-specific authorization
+dependency, so this module does not invent endpoints or role checks. It verifies the boundaries
 that do exist: the fail-closed purge gate, the eligibility service, the
 internal worker's claim fence, the candidate invitation-validation response,
 diagnostic sanitization, and the storage abstraction.
@@ -1048,6 +1048,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
+        # AI-FR-04: authenticated reporting for exactly HR, HRAdmin, and
+        # HRManagement. The response is a controlled message or aggregate
+        # explanation; only Backend-computed category data reaches the Agent,
+        # never candidate/attempt identifiers, PII, answers, or recording data.
+        "/api/v1/assistant/chat",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",

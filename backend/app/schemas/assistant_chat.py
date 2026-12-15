@@ -1,12 +1,13 @@
 """Backend request and response schemas for stateless assistant chat."""
 
-from pydantic import Field, StrictStr, field_validator
+from pydantic import Field, StrictInt, StrictStr, field_validator
 
 from app.schemas.base import StrictModel
 
 
 class AssistantChatRequest(StrictModel):
     message: StrictStr = Field(min_length=1, max_length=8000)
+    exam_id: StrictInt = Field(gt=0)
 
     @field_validator("message")
     @classmethod

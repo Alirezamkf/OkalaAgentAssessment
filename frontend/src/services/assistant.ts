@@ -18,13 +18,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-export async function sendAssistantChatMessage(message: string): Promise<string> {
+export function resolveAssistantExamId(
+  value: string,
+  availableExamIds: readonly number[],
+): number | null {
+  if (!value) return null;
+  const examId = Number(value);
+  return Number.isSafeInteger(examId) &&
+    examId > 0 &&
+    availableExamIds.includes(examId)
+    ? examId
+    : null;
+}
+
+export async function sendAssistantChatMessage(
+  message: string,
+  examId: number,
+): Promise<string> {
+  if (!Number.isSafeInteger(examId) || examId < 1) {
+    throw new AssistantChatError("invalid-request");
+  }
+
   let response: Response;
   try {
     response = await authenticatedApiRequest("/api/v1/assistant/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, exam_id: examId }),
       cache: "no-store",
     });
   } catch {

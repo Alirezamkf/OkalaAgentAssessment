@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { AssistantChatError, sendAssistantChatMessage } from '../../services/assistant';
+import { AssistantChatError, resolveAssistantExamId, sendAssistantChatMessage } from '../../services/assistant';
 import { listExamResults, type ExamResultsRecord } from '../../services/examResults';
 import { toFa } from '../../utils/persian';
 import { AttemptReportModal, type AttemptReportSelection } from './AttemptReportModal';
@@ -13,10 +13,10 @@ interface ChatMessage {
 }
 
 const FAQ_CHIPS = [
-  'کمترین و بیشترین نمره کدام داوطلبان بوده؟',
-  'چند درصد شرکت‌کنندگان نمره بالای ۷۰ کسب کرده‌اند؟',
-  'آمار تخلفات و خروج از تب چگونه بوده است؟',
-  'آیا پویا فرهادی را استخدام کنیم؟',
+  'تلاش‌ها به تفکیک وضعیت چطور هستند؟',
+  'میانگین نمره آزمون چقدر است؟',
+  'بیشترین تعداد رخداد چقدر است؟',
+  'ضبط‌های ناقص چند مورد هستند؟',
 ];
 
 export const ResultsView: React.FC = () => {
@@ -25,6 +25,7 @@ export const ResultsView: React.FC = () => {
   const [dataState, setDataState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [expandedReportId, setExpandedReportId] = useState<string>('');
   const [selectedAttempt, setSelectedAttempt] = useState<AttemptReportSelection | null>(null);
+  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -40,6 +41,7 @@ export const ResultsView: React.FC = () => {
 
   const examReports = results.map((item) => item.report);
   const attempts = results.flatMap((item) => item.attempts);
+  const selectedExam = results.find((item) => item.exam.id === selectedExamId)?.exam;
 
   // Data-Bound LLM Assistant state
   const [chatInput, setChatInput] = useState('');
@@ -137,7 +139,7 @@ export const ResultsView: React.FC = () => {
 
   const handleSendQuery = async (customText?: string) => {
     const q = (customText ?? chatInput).trim();
-    if (!q || sendingChatRef.current) return;
+    if (!q || selectedExamId === null || sendingChatRef.current) return;
 
     sendingChatRef.current = true;
     setIsSendingChat(true);
@@ -150,7 +152,7 @@ export const ResultsView: React.FC = () => {
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const answer = await sendAssistantChatMessage(q);
+      const answer = await sendAssistantChatMessage(q, selectedExamId);
       setMessages((prev) => [
         ...prev,
         {
@@ -356,6 +358,36 @@ export const ResultsView: React.FC = () => {
           </span>
         </div>
 
+        <div className="hr-results__chat-controls">
+          <label htmlFor="assistant-exam-select">آزمون مورد تحلیل</label>
+          <select
+            id="assistant-exam-select"
+            value={selectedExamId ?? ''}
+            onChange={(event) => {
+              setSelectedExamId(
+                resolveAssistantExamId(
+                  event.target.value,
+                  results.map((result) => result.exam.id),
+                ),
+              );
+            }}
+            disabled={dataState !== 'ready' || isSendingChat}
+            className="hr-results__chat-input"
+          >
+            <option value="">ابتدا آزمون را انتخاب کنید</option>
+            {results.map(({ exam }) => (
+              <option key={exam.id} value={exam.id}>
+                {exam.name} (#{toFa(exam.id)})
+              </option>
+            ))}
+          </select>
+          <p role="status">
+            {selectedExam
+              ? `دستیار در حال تحلیل آزمون «${selectedExam.name}» با شناسه ${toFa(selectedExam.id)} است.`
+              : 'برای ارسال پرسش، ابتدا یک آزمون را انتخاب کنید.'}
+          </p>
+        </div>
+
         {/* Chat Log */}
         <div className="hr-results__chat-log" aria-busy={isSendingChat}>
           {messages.map((msg) => (
@@ -393,7 +425,7 @@ export const ResultsView: React.FC = () => {
                 key={chip}
                 type="button"
                 onClick={() => { void handleSendQuery(chip); }}
-                disabled={isSendingChat}
+                disabled={isSendingChat || selectedExamId === null}
                 className="hr-results__faq-chip"
               >
                 {chip}
@@ -417,7 +449,7 @@ export const ResultsView: React.FC = () => {
             />
             <button
               type="submit"
-              disabled={isSendingChat || !chatInput.trim()}
+              disabled={isSendingChat || selectedExamId === null || !chatInput.trim()}
               className="hr-results__chat-submit"
             >
               <span className="material-symbols-outlined hr-results__chat-submit-icon">send</span>
