@@ -200,7 +200,7 @@ def test_all_hr_roles_can_list_attempts(client, db, role):
     assert row["status"] == "Submitted"
     assert row["official_score"] == "8.50"
     assert row["max_score"] == "10.00"
-    assert len(row) == 12
+    assert len(row) == 22
     assert not {
         "token", "token_hash", "answers", "answer_key",
         "questions", "recording", "storage_reference",
@@ -385,6 +385,8 @@ def test_route_delegates_filter_to_service(client, db, monkeypatch):
     assert captured["db"] is db
     assert captured["exam_id"] == 42
     assert captured["status"].value == "In Progress"
+    assert captured["recording_completeness"] is None
+    assert captured["hr_decision"] is None
 
 
 
