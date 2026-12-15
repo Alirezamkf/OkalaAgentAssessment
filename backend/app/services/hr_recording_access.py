@@ -14,10 +14,8 @@ from sqlalchemy.orm import Session
 from app.domain.hr_roles import HRRole
 from app.models.assessment_attempt import AssessmentAttempt
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
-from app.storage.recording_access_storage import (
-    RecordingResourceStorage,
-    RecordingResourceStorageError,
-)
+from app.services.user_session import AuthenticatedHR
+from app.storage.recording_access_storage import RecordingResourceStorage
 
 RECORDING_SOURCES = ("webcam", "screen")
 
@@ -65,11 +63,15 @@ class AttemptRecordingAccess:
     sources: tuple[RecordingSourceAccess, RecordingSourceAccess]
 
 
-def _authorize_hr_role(role: HRRole | str) -> None:
-    """Fail closed unless the trusted role is one of the approved HR roles."""
+def _authorize_hr_actor(actor: AuthenticatedHR) -> None:
+    """Accept only the trusted identity returned by HR session validation."""
 
+    if not isinstance(actor, AuthenticatedHR):
+        raise RecordingAccessForbiddenError(
+            "Only authenticated HR administrators may access recordings"
+        )
     try:
-        HRRole(role)
+        HRRole(actor.role)
     except (TypeError, ValueError):
         raise RecordingAccessForbiddenError(
             "Only authenticated HR administrators may access recordings"
@@ -106,7 +108,7 @@ def _resolve_source(
         else:
             try:
                 available = storage.has_live_resource(reference)
-            except RecordingResourceStorageError:
+            except Exception:
                 available = False
             availability = (
                 RecordingAvailability.AVAILABLE
@@ -121,7 +123,7 @@ def _resolve_source(
         else:
             try:
                 finalized = storage.has_finalized_resource(reference)
-            except RecordingResourceStorageError:
+            except Exception:
                 finalized = False
             availability = (
                 RecordingAvailability.AVAILABLE
@@ -147,7 +149,7 @@ def get_attempt_recording_access(
     db: Session,
     *,
     attempt_id: int,
-    hr_role: HRRole | str,
+    actor: AuthenticatedHR,
     storage: RecordingResourceStorage,
 ) -> AttemptRecordingAccess:
     """Resolve webcam and screen availability for an authenticated HR caller.
@@ -157,7 +159,7 @@ def get_attempt_recording_access(
     to the requested attempt. The caller owns the read transaction.
     """
 
-    _authorize_hr_role(hr_role)
+    _authorize_hr_actor(actor)
 
     attempt_exists = db.scalar(
         select(AssessmentAttempt.id).where(AssessmentAttempt.id == attempt_id)
