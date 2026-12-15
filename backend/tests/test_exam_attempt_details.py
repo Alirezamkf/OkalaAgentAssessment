@@ -127,3 +127,21 @@ def test_event_duration_zero_and_null_are_preserved(db):
     db.commit()
     result = get_assessment_attempt_details(db, exam_id=100, attempt_id=11)
     assert [event.duration_seconds for event in result.events] == [0, None]
+
+
+def test_recording_pause_duration_is_measured_from_persisted_events(db):
+    seed_attempt(db, started_at=BASE, completed_at=BASE + timedelta(minutes=10))
+    db.execute(
+        text("INSERT INTO attempt_events VALUES (1, 11, 'CameraStopped', :at, NULL, '{}')"),
+        {"at": BASE + timedelta(minutes=2)},
+    )
+    db.execute(
+        text("INSERT INTO attempt_events VALUES (2, 11, 'RecordingGap', :at, 120, '{\"source\": \"webcam\"}')"),
+        {"at": BASE + timedelta(minutes=4)},
+    )
+    db.commit()
+
+    result = get_assessment_attempt_details(db, exam_id=100, attempt_id=11)
+
+    assert result.net_duration_seconds == 480
+    assert [event.duration_seconds for event in result.events] == [None, 120]
