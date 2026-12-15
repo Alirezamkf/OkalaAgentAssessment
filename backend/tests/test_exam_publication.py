@@ -1,26 +1,32 @@
 """Service tests for the Issue #76 exam publication service.
 
 These tests run against real SQLAlchemy sessions over in-memory SQLite, following
-the established exam-service test pattern: the schema is created from explicit
-DDL that mirrors the ORM constraints, foreign keys are enforced, and the ORM
-models are used for every read and write. Nothing about the lifecycle decision is
-simulated.
+the established exam-service test pattern: the schema is created from the ORM
+metadata, foreign keys are enforced, and the ORM models are used for every read
+and write. Nothing about the lifecycle decision is simulated.
 
-Why the DDL is written by hand
-------------------------------
-``Base.metadata.create_all()`` must not be used here, for the reason recorded in
-``test_exam_publication_validation.py``: the production schema enforces "at most
-one correct option per question" with a **partial** unique index, and SQLite
-compiles that index without its ``WHERE`` clause, turning it into a full unique
-index on ``exam_question_id`` that would reject every question's second option.
-The DDL below therefore mirrors the existing snapshot tests and omits that index.
+The schema comes from ``Base.metadata``
+---------------------------------------
+``_create_schema`` builds the real model schema with the two SQLite dialect
+accommodations the rest of the suite uses: ``JSONB`` renders as ``JSON``, and the
+partial unique index on ``exam_question_options`` is set aside for the duration
+of ``create_all`` because SQLite would compile it as a full unique index and
+reject every question's second option.
 
-A consequence worth stating plainly: the DDL also omits the ``CHECK(score > 0)``
-and ``CHECK(duration_minutes BETWEEN 20 AND 25)`` constraints, so an invalid
-score or duration is *insertable* here. The tests that assert such an exam cannot
-be published are therefore proving the **service's** behaviour through Issue #75's
-validator, not the database's constraints. That is the intent: publication must
-not rely on the database to catch invalid content.
+This file used to carry hand-written DDL instead. That DDL drifted: it ended at
+``active_session_id_hash``, and Issue #144's follow-up added
+``previous_session_id_hash`` and ``session_generation``, so the ORM's own read
+failed with ``no such column``. Building from the metadata means a new column
+arrives here without anyone remembering to edit a DDL string.
+
+A consequence worth stating plainly: the real schema forbids a non-positive
+score, an out-of-range duration, and an inverted window, so an invalid exam is
+*not* insertable. The tests that assert such an exam cannot be published
+therefore relax exactly the one CHECK constraint they need, through
+``relax_constraints``, to reach Issue #75's validator. That is the intent:
+publication must not rely on the database to catch invalid content. Each
+constraint itself is proven by its own model-level test, and every other
+constraint on the table still applies in the relaxed run.
 
 What these tests do and do not prove
 ------------------------------------
@@ -37,7 +43,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import Index, create_engine, event, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.sqlite import INTEGER
 from sqlalchemy.exc import SQLAlchemyError
@@ -130,8 +136,19 @@ def _create_schema(engine, *, relax_constraints=()):
     # would compile each as a full unique index on the question id and reject
     # every question's second option. They are set aside for the duration of
     # ``create_all`` and restored afterwards.
-    partial_indexes = [
-        index
+    #
+    # Each entry pairs the *owning* table with what is being set aside, and the
+    # discard/add always goes through that owning table. It cannot go through
+    # ``index.table`` or ``constraint.table``: those attributes are mutable
+    # shared state. ``test_recording_interruption_service._table_from`` builds a
+    # throwaway ``Table`` out of the production ``Exam`` constraint objects, and
+    # SQLAlchemy re-parents each one onto that new table. By the time this
+    # fixture runs, ``constraint.table`` is no longer ``Exam.__table__``, so
+    # discarding through it would remove the constraint from an unrelated
+    # throwaway table and leave the production one untouched -- which is exactly
+    # how these three tests failed only in a full-suite run and passed alone.
+    set_aside = [
+        (table.__table__, index)
         for table in (ExamQuestionOption, ExamTemplateQuestionOption)
         for index in table.__table__.indexes
         if index.name
@@ -139,26 +156,27 @@ def _create_schema(engine, *, relax_constraints=()):
             "uq_exam_question_options_one_correct",
             "uq_exam_template_question_options_one_correct",
         }
-    ]
-    relaxed = [
-        constraint
+    ] + [
+        (table.__table__, constraint)
         for table in (Exam, ExamTemplateQuestion)
         for constraint in table.__table__.constraints
         if constraint.name in set(relax_constraints)
     ]
     metadata_column.server_default = None
-    for index in partial_indexes:
-        index.table.indexes.discard(index)
-    for constraint in relaxed:
-        constraint.table.constraints.discard(constraint)
+    for owner, item in set_aside:
+        if isinstance(item, Index):
+            owner.indexes.discard(item)
+        else:
+            owner.constraints.discard(item)
     try:
         Base.metadata.create_all(engine)
     finally:
         metadata_column.server_default = original_default
-        for index in partial_indexes:
-            index.table.indexes.add(index)
-        for constraint in relaxed:
-            constraint.table.constraints.add(constraint)
+        for owner, item in set_aside:
+            if isinstance(item, Index):
+                owner.indexes.add(item)
+            else:
+                owner.constraints.add(item)
 
 
 @pytest.fixture

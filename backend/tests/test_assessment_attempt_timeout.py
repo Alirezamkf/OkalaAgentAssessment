@@ -18,6 +18,7 @@ therefore exercised as repeated sequential execution, which is what the dialect 
 actually demonstrate.
 """
 
+import copy
 import logging
 import os
 from contextlib import contextmanager
@@ -109,13 +110,23 @@ def _table_from(model, metadata, *, extra_constraints=()):
     ``INTEGER PRIMARY KEY``; the ORM's ``BigInteger`` would leave the column
     without a generated value on this dialect.
 
-    Every constraint except the foreign keys is carried over unchanged. The
-    foreign keys cannot be carried over: a ``ForeignKeyConstraint`` object is
-    already bound to the original table's columns, and re-parenting it into a new
-    ``Table`` is refused. The composite keys this suite depends on are therefore
-    declared explicitly in the fixture, with string targets resolved against the
-    shared metadata, so the database-level guarantees being tested are genuinely
-    enforced rather than assumed.
+    Every constraint except the foreign keys is carried over as an independent
+    copy. The copies matter: handing a production ``Constraint`` object to a new
+    ``Table`` makes SQLAlchemy re-parent it, rebinding ``constraint.table`` to
+    the throwaway table while the object stays in the production table's
+    constraint set. Anything that later reaches a constraint through
+    ``constraint.table`` -- as ``test_exam_publication`` does when it relaxes a
+    CHECK -- then edits the wrong table and the production constraint survives.
+    ``copy.copy`` gives each temporary table its own constraint objects, so the
+    production metadata is never touched. ``Constraint.copy()`` would do the
+    same but is deprecated since 1.4.
+
+    The foreign keys cannot be carried over: a ``ForeignKeyConstraint`` object
+    is already bound to the original table's columns, and re-parenting it into a
+    new ``Table`` is refused. The composite keys this suite depends on are
+    therefore declared explicitly in the fixture, with string targets resolved
+    against the shared metadata, so the database-level guarantees being tested
+    are genuinely enforced rather than assumed.
     """
 
     columns = [
@@ -130,8 +141,8 @@ def _table_from(model, metadata, *, extra_constraints=()):
         for column in model.__table__.columns
     ]
     constraints = [
-        constraint
-        for constraint in model.__table__.constraints
+        copy.copy(constraint)
+        for constraint in list(model.__table__.constraints)
         if not isinstance(constraint, PrimaryKeyConstraint)
         and constraint.__class__.__name__ != "ForeignKeyConstraint"
     ]

@@ -16,6 +16,7 @@ connects to it. Isolation comes from the private in-memory SQLite engine below,
 which is built from the real ORM metadata.
 """
 
+import copy
 import os
 import subprocess
 import sys
@@ -28,7 +29,15 @@ os.environ["DATABASE_URL"] = (
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import pytest  # noqa: E402
-from sqlalchemy import Column, MetaData, PrimaryKeyConstraint, Table, create_engine, event, select  # noqa: E402
+from sqlalchemy import (  # noqa: E402
+    Column,
+    MetaData,
+    PrimaryKeyConstraint,
+    Table,
+    create_engine,
+    event,
+    select,
+)
 from sqlalchemy.dialects.postgresql import JSONB  # noqa: E402
 from sqlalchemy.dialects.sqlite import INTEGER  # noqa: E402
 from sqlalchemy.ext.compiler import compiles  # noqa: E402
@@ -83,9 +92,19 @@ def _table_from(model, *, drop_foreign_keys):
 
     ``id`` is declared ``Integer`` because SQLite only autoincrements an
     ``INTEGER PRIMARY KEY``; the ORM's ``BigInteger`` would leave the column
-    without a generated value on this dialect. Constraints are carried over
-    unchanged unless ``drop_foreign_keys`` is set, which is needed for the parent
-    tables this suite does not create.
+    without a generated value on this dialect. Constraints are carried over as
+    independent copies unless ``drop_foreign_keys`` is set, which is needed for
+    the parent tables this suite does not create.
+
+    The copies matter. Handing a production ``Constraint`` object to a new
+    ``Table`` makes SQLAlchemy re-parent it: ``constraint.table`` is rebound to
+    the throwaway table while the object stays in the production table's
+    constraint set. Anything that later reaches a constraint through
+    ``constraint.table`` -- as ``test_exam_publication`` does when it relaxes a
+    CHECK -- then edits the wrong table and the production constraint survives.
+    ``copy.copy`` gives each temporary table its own constraint objects, so the
+    production metadata is never touched. ``Constraint.copy()`` would do the
+    same but is deprecated since 1.4.
     """
 
     columns = [
@@ -100,8 +119,8 @@ def _table_from(model, *, drop_foreign_keys):
         for column in model.__table__.columns
     ]
     constraints = [
-        constraint
-        for constraint in model.__table__.constraints
+        copy.copy(constraint)
+        for constraint in list(model.__table__.constraints)
         if not isinstance(constraint, PrimaryKeyConstraint)
         and not (
             drop_foreign_keys
