@@ -3,6 +3,7 @@ from app.services.telegram_linking import (
     issue_pairing_code,
     link_telegram_user,
     resolve_telegram_user,
+    linked_telegram_user,
     unlink_user,
 )
 
@@ -56,3 +57,4 @@ def test_link_replacement_removes_previous_mapping():
     link_telegram_user(redis, 200, 1)
     assert resolve_telegram_user(redis, 100) is None
     assert resolve_telegram_user(redis, 200) == 1
+    assert linked_telegram_user(redis, 1) == 200
