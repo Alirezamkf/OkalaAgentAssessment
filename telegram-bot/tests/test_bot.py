@@ -37,7 +37,20 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.backend_url, "http://backend:8000")
 
 
-class ParsingTests(unittest.TestCase):\n    def test_persian_candidate_request_extracts_full_name(self):\n        self.assertEqual(_parse_candidate_name("برای علی رضایی لینک آزمون بساز"), "علی رضایی")\n\n    def test_candidate_request_without_name_is_not_guessed(self):\n        self.assertIsNone(_parse_candidate_name("لطفاً لینک آزمون بساز"))\n\n    def test_contact_parser_accepts_email_and_iranian_phone(self):\n        self.assertEqual(_parse_contact("ali@example.com"), {"email": "ali@example.com"})\n        self.assertEqual(_parse_contact("+989121234567"), {"phone": "+989121234567"})\n        self.assertIsNone(_parse_contact("09121234567"))\n\n\nclass DispatcherTests(unittest.TestCase):
+class ParsingTests(unittest.TestCase):
+    def test_persian_candidate_request_extracts_full_name(self):
+        self.assertEqual(_parse_candidate_name("برای علی رضایی لینک آزمون بساز"), "علی رضایی")
+
+    def test_candidate_request_without_name_is_not_guessed(self):
+        self.assertIsNone(_parse_candidate_name("لطفاً لینک آزمون بساز"))
+
+    def test_contact_parser_accepts_email_and_iranian_phone(self):
+        self.assertEqual(_parse_contact("ali@example.com"), {"email": "ali@example.com"})
+        self.assertEqual(_parse_contact("+989121234567"), {"phone": "+989121234567"})
+        self.assertIsNone(_parse_contact("09121234567"))
+
+
+class DispatcherTests(unittest.TestCase):
     def setUp(self):
         self.dispatcher = create_dispatcher(
             Settings("test-token", "http://backend:8000", "test-secret")
