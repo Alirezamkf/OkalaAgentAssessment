@@ -141,7 +141,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
 
     @dispatcher.message(F.text)
     async def handle_text_message(message: Message) -> None:
-        await ask_assistant(message, message.text or "")
+        await message.answer("برای پرسش از دستیار، از /ask استفاده کنید. برای راهنما /help را ببینید.")
 
     @dispatcher.message()
     async def handle_unsupported_message(message: Message) -> None:
