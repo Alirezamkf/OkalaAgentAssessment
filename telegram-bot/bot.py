@@ -145,6 +145,59 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
             lines.extend(f"{item.get('id')}. {item.get('name')} — {item.get('status')}" for item in items)
             await message.answer("\n".join(lines))
             return
+        if command.startswith("/create_hr ") or command.startswith("/create_support "):
+            try:
+                await message.delete()
+            except TelegramAPIError:
+                pass
+            command_name, _, values = command.partition(" ")
+            parts = [part.strip() for part in values.split("|")]
+            if command_name == "/create_hr":
+                if len(parts) not in {5, 6}:
+                    await message.answer("قالب: /create_hr username|password|نام|نام‌خانوادگی|سمت|نقش اختیاری")
+                    return
+                payload = {"username": parts[0], "password": parts[1], "first_name": parts[2], "last_name": parts[3], "position": parts[4]}
+                if len(parts) == 6 and parts[5]:
+                    payload["role"] = parts[5]
+                endpoint = "accounts/hr"
+            else:
+                if len(parts) != 5:
+                    await message.answer("قالب: /create_support username|password|نام|نام‌خانوادگی|سمت")
+                    return
+                payload = {"username": parts[0], "password": parts[1], "first_name": parts[2], "last_name": parts[3], "position": parts[4]}
+                endpoint = "accounts/technical-support"
+            try:
+                result = await asyncio.to_thread(_api_request, config.backend_api_url, endpoint, key, method="POST", payload=payload)
+            except RuntimeError:
+                await message.answer("ساخت حساب انجام نشد؛ مجوز، نام کاربری و اطلاعات را بررسی کنید.")
+                return
+            await message.answer(f"حساب ساخته شد: {result.get('username')}\nنقش: {result.get('role')}\nکلید دائمی (فقط یک‌بار):\n{result.get('telegram_access_key')}")
+            return
+
+        if command.startswith("/invite "):
+            try:
+                await message.delete()
+            except TelegramAPIError:
+                pass
+            parts = [part.strip() for part in command.partition(" ")[2].split("|")]
+            if len(parts) != 7:
+                await message.answer("قالب: /invite exam_id|نام|نام‌خانوادگی|email یا خالی|تلفن یا خالی|کد کشور یا خالی|شناسه سؤال‌ها با کاما")
+                return
+            try:
+                exam_id = int(parts[0])
+                question_ids = [int(value.strip()) for value in parts[6].split(",") if value.strip()]
+            except ValueError:
+                await message.answer("شناسه آزمون و سؤال‌ها باید عدد باشند.")
+                return
+            payload = {"exam_id": exam_id, "first_name": parts[1], "last_name": parts[2], "email": parts[3] or None, "phone": parts[4] or None, "phone_region": parts[5] or None, "exam_template_question_ids": question_ids}
+            try:
+                result = await asyncio.to_thread(_api_request, config.backend_api_url, f"exams/{exam_id}/invitations", key, method="POST", payload=payload)
+            except RuntimeError:
+                await message.answer("دعوت‌نامه ساخته نشد؛ اطلاعات، آزمون و شناسه سؤال‌ها را بررسی کنید.")
+                return
+            await message.answer(f"دعوت‌نامه برای {result.get('candidate_name')} ساخته شد.\nتوکن دعوت (لینک نیست؛ برای ارسال دستی):\n{result.get('invitation_token')}")
+            return
+
         await message.answer("حساب شما متصل است. برای مشاهده قالب‌ها /templates را ارسال کنید.")
 
     @dispatcher.message()
