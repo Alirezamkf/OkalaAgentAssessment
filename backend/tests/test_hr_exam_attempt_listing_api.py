@@ -27,6 +27,9 @@ from app.services.user_session import issue_session  # noqa: E402
 PASSWORD = "a-very-strong-password"
 URL = "/api/v1/exams/{exam_id}/attempts"
 EVENT_EXPORT_URL = "/api/v1/hr/exams/{exam_id}/events/export"
+ATTEMPT_EVENT_EXPORT_URL = (
+    "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export"
+)
 
 DDL = (
     "CREATE TABLE users ("
@@ -285,6 +288,113 @@ def test_event_excel_contains_every_event_for_only_the_selected_exam(client, db)
         "2026-03-01T12:32:00+03:30",
     }
     assert {row[0]: row[7] for row in rows} == {"101": "12", "102": ""}
+
+
+def test_attempt_event_excel_contains_all_events_only_for_selected_candidate_and_exam(
+    client, db
+):
+    headers = make_user(db, "hr-attempt-event-export", HRRole.HR)
+    seed_exam(db, 100)
+    seed_exam(db, 200)
+    seed_candidate(db, 1, "Sara", "One")
+    seed_candidate(db, 2, "Reza", "Two")
+    seed_candidate(db, 3, "Nima", "Three")
+    seed_attempt(db, 11, 1, exam_id=100)
+    seed_attempt(db, 12, 2, exam_id=100)
+    seed_attempt(db, 21, 3, exam_id=200)
+
+    event_rows = [
+        {
+            "id": event_id,
+            "attempt_id": 11,
+            "event_type": ("TabHidden", "TabVisible", "CopyAttempt")[event_id % 3],
+            "occurred_at": f"2026-03-01 09:{event_id % 60:02}:00",
+            "duration_seconds": event_id,
+            "event_metadata": '{"private":"must-not-export"}',
+        }
+        for event_id in range(100, 135)
+    ]
+    event_rows.extend(
+        [
+            {
+                "id": 201,
+                "attempt_id": 12,
+                "event_type": "CopyAttempt",
+                "occurred_at": "2026-03-01 10:00:00",
+                "duration_seconds": 1,
+                "event_metadata": "{}",
+            },
+            {
+                "id": 301,
+                "attempt_id": 21,
+                "event_type": "TabHidden",
+                "occurred_at": "2026-03-01 11:00:00",
+                "duration_seconds": 1,
+                "event_metadata": "{}",
+            },
+        ]
+    )
+    db.execute(
+        text(
+            "INSERT INTO attempt_events "
+            "(id, attempt_id, event_type, occurred_at, duration_seconds, event_metadata) "
+            "VALUES (:id, :attempt_id, :event_type, :occurred_at, "
+            ":duration_seconds, :event_metadata)"
+        ),
+        event_rows,
+    )
+    db.commit()
+
+    response = client.get(
+        ATTEMPT_EVENT_EXPORT_URL.format(exam_id=100, attempt_id=11),
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert "exam-100-attempt-11-events.xlsx" in response.headers["content-disposition"]
+    with ZipFile(BytesIO(response.content)) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+    namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    rows = []
+    for row in sheet.findall(".//x:sheetData/x:row", namespace)[1:]:
+        values = []
+        for cell in row.findall("x:c", namespace):
+            if cell.get("t") == "inlineStr":
+                values.append("".join(cell.itertext()))
+            else:
+                values.append(cell.findtext("x:v", namespaces=namespace))
+        rows.append(values)
+
+    assert len(rows) == 35
+    assert {row[0] for row in rows} == {str(event_id) for event_id in range(100, 135)}
+    assert {row[1] for row in rows} == {"100"}
+    assert {row[2] for row in rows} == {"11"}
+    assert {row[3] for row in rows} == {"1"}
+    assert {row[4] for row in rows} == {"Sara One"}
+    assert {row[5] for row in rows} == {"TabHidden", "TabVisible", "CopyAttempt"}
+    assert all("private" not in value for row in rows for value in row)
+
+
+def test_attempt_event_export_validates_exam_attempt_pair_and_hr_access(client, db):
+    seed_exam(db, 100)
+    seed_exam(db, 200)
+    seed_candidate(db, 1)
+    seed_candidate(db, 2)
+    seed_attempt(db, 11, 1, exam_id=100)
+    seed_attempt(db, 21, 2, exam_id=200)
+    db.commit()
+    url = ATTEMPT_EVENT_EXPORT_URL.format(exam_id=100, attempt_id=11)
+
+    assert client.get(url).status_code == 401
+    technical_headers = make_user(db, "technical-attempt-export", "TechnicalSupport")
+    assert client.get(url, headers=technical_headers).status_code == 401
+    assert (
+        client.get(
+            ATTEMPT_EVENT_EXPORT_URL.format(exam_id=100, attempt_id=21),
+            headers=make_user(db, "hr-wrong-attempt-pair", HRRole.HR),
+        ).status_code
+        == 404
+    )
 
 
 @pytest.mark.parametrize(

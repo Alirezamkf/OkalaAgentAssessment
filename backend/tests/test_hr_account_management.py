@@ -5,6 +5,7 @@ existing #82 session services. Role and target identity always come from
 persisted state; the client never supplies an actor role.
 """
 
+from datetime import timedelta
 import logging
 from io import BytesIO
 
@@ -22,7 +23,7 @@ from app.main import app
 from app.models.user_session import UserSession
 from app.domain.hr_roles import HRRole
 from app.models.user import User
-from app.services.user_session import issue_session
+from app.services.user_session import issue_session, revoke_session
 from app.storage.filesystem_question_image_storage import (
     FileSystemQuestionImageStorage,
 )
@@ -515,7 +516,19 @@ def test_profile_image_upload_attach_and_authorized_retrieval(
     assert (
         client.get(item["profile_image_url"], headers=auth_header(db, "plain.hr"))
         .status_code
-        == 403
+        == 200
+    )
+    make_hr(db, "admin.hr", HRRole.HR_ADMIN)
+    assert (
+        client.get(item["profile_image_url"], headers=auth_header(db, "admin.hr"))
+        .status_code
+        == 200
+    )
+    make_technical(db, "other.tech")
+    assert (
+        client.get(item["profile_image_url"], headers=auth_header(db, "other.tech"))
+        .status_code
+        == 200
     )
     assert (
         client.delete(item["profile_image_url"], headers=manager_headers).status_code
@@ -578,7 +591,7 @@ def test_profile_image_upload_validates_content_and_size(
         assert response.status_code == 422
 
 
-def test_profile_image_and_upload_require_management_role(client, db) -> None:
+def test_profile_image_upload_requires_management_role(client, db) -> None:
     make_hr(db, "plain.hr", HRRole.HR)
     headers = auth_header(db, "plain.hr")
     assert (
@@ -590,9 +603,43 @@ def test_profile_image_and_upload_require_management_role(client, db) -> None:
         == 403
     )
     assert (
-        client.get(
+        client.delete(
             "/api/v1/hr/profile-images/opaque-reference-1234567890",
             headers=headers,
         ).status_code
         == 403
+    )
+
+
+def test_profile_image_requires_valid_active_session(client, db, tmp_path) -> None:
+    user = make_hr(db, "image.reader", HRRole.HR)
+    image_service = QuestionImageService(
+        FileSystemQuestionImageStorage(tmp_path / "profile-images")
+    )
+    stored = image_service.store(BytesIO(_png_bytes()))
+    app.dependency_overrides[get_profile_image_service] = lambda: image_service
+    url = f"/api/v1/hr/profile-images/{stored.identifier}"
+
+    assert client.get(url).status_code == 401
+    assert (
+        client.get(url, headers={"Authorization": "Bearer invalid-token"}).status_code
+        == 401
+    )
+
+    expired = issue_session(db, user.id)
+    expired.session.expires_at -= timedelta(days=1)
+    db.commit()
+    assert (
+        client.get(url, headers={"Authorization": f"Bearer {expired.raw_token}"})
+        .status_code
+        == 401
+    )
+
+    revoked = issue_session(db, user.id)
+    revoke_session(db, revoked.raw_token)
+    db.commit()
+    assert (
+        client.get(url, headers={"Authorization": f"Bearer {revoked.raw_token}"})
+        .status_code
+        == 401
     )

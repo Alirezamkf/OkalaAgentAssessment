@@ -15,8 +15,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus, HRDecision
 from app.models.attempt_event import AttemptEvent, AttemptEventType
-from app.models.assessment_attempt import AttemptStatus, HRDecision
+from app.models.candidate import Candidate
 from app.services.exam_attempt_listing import (
     DecisionAdministrator,
     ExamAttemptListingNotFoundError,
@@ -72,6 +73,18 @@ class ExamAttemptExportData:
 
     exam_id: int
     attempts: tuple[ExportAttemptItem, ...]
+
+
+@dataclass(frozen=True)
+class ExamAttemptEventsExportData:
+    """Approved events for exactly one attempt within its exam context."""
+
+    exam_id: int
+    attempt_id: int
+    candidate_id: int
+    first_name: str
+    last_name: str
+    events: tuple[ExportEventDetail, ...]
 
 
 def _to_export_timezone(value: datetime | None) -> datetime | None:
@@ -199,10 +212,50 @@ def prepare_exam_attempt_export(
     return ExamAttemptExportData(exam_id=exam_id, attempts=rows)
 
 
+def prepare_attempt_events_export(
+    db: Session,
+    *,
+    exam_id: int,
+    attempt_id: int,
+) -> ExamAttemptEventsExportData:
+    """Return all approved event fields for one validated exam/attempt pair."""
+
+    attempt = db.execute(
+        select(
+            AssessmentAttempt.id,
+            AssessmentAttempt.exam_id,
+            AssessmentAttempt.candidate_id,
+            Candidate.first_name,
+            Candidate.last_name,
+        )
+        .join(Candidate, Candidate.id == AssessmentAttempt.candidate_id)
+        .where(
+            AssessmentAttempt.exam_id == exam_id,
+            AssessmentAttempt.id == attempt_id,
+        )
+    ).one_or_none()
+    if attempt is None:
+        raise ExamAttemptListingNotFoundError(
+            f"Attempt {attempt_id} does not exist in exam {exam_id}"
+        )
+
+    events = _event_details_by_attempt(db, (attempt.id,)).get(attempt.id, ())
+    return ExamAttemptEventsExportData(
+        exam_id=attempt.exam_id,
+        attempt_id=attempt.id,
+        candidate_id=attempt.candidate_id,
+        first_name=attempt.first_name,
+        last_name=attempt.last_name,
+        events=events,
+    )
+
+
 __all__ = [
+    "ExamAttemptEventsExportData",
     "ExamAttemptExportData",
     "ExportAttemptItem",
     "ExportEventDetail",
     "ExamAttemptListingNotFoundError",
+    "prepare_attempt_events_export",
     "prepare_exam_attempt_export",
 ]

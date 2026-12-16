@@ -3,6 +3,7 @@ import {
   canRecordDecision,
   decisionAdministratorName,
   decisionIneligibilityReason,
+  downloadAttemptEventsExcel,
   formatDecisionTimestamp,
   getAttemptDetails,
   getAttemptRecordingMedia,
@@ -79,6 +80,10 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
   const [savingDecisionKey, setSavingDecisionKey] = useState('');
   const [decisionError, setDecisionError] = useState<{ key: string; message: string } | null>(null);
   const [decisionSuccess, setDecisionSuccess] = useState<{ key: string; message: string } | null>(null);
+  const [eventExportState, setEventExportState] = useState<{
+    key: string;
+    status: 'loading' | 'success' | 'error';
+  } | null>(null);
   const [pendingDecision, setPendingDecision] = useState<{ key: string; decision: RecordableDecision } | null>(null);
   const [recordingView, setRecordingView] = useState<{ key: string; loading: boolean; message: string | null; statuses: Record<string, string>; urls: Partial<Record<'webcam' | 'screen', string>> }>({ key: '', loading: false, message: null, statuses: {}, urls: {} });
   const savingRef = useRef(false);
@@ -149,6 +154,18 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
     setDecisionError(null);
     setDecisionSuccess(null);
     setPendingDecision({ key: requestKey, decision });
+  };
+
+  const handleExportAttemptEvents = async () => {
+    if (!selection || !currentDetail) return;
+    const key = requestKey;
+    setEventExportState({ key, status: 'loading' });
+    try {
+      await downloadAttemptEventsExcel(selection.examId, selection.attemptId);
+      setEventExportState({ key, status: 'success' });
+    } catch {
+      setEventExportState({ key, status: 'error' });
+    }
   };
 
   const cancelPendingDecision = () => {
@@ -300,7 +317,28 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
               </section>
 
               <section className="hr-attempt-modal__events">
-                <h3>رخدادها ({toFa(currentDetail.eventCounts.total_event_count)})</h3>
+                <div className="hr-attempt-modal__events-header">
+                  <h3 className="hr-attempt-modal__events-title">
+                    رخدادها ({toFa(currentDetail.eventCounts.total_event_count)})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAttemptEvents()}
+                    disabled={eventExportState?.key === requestKey && eventExportState.status === 'loading'}
+                    className="hr-attempt-modal__print-button"
+                  >
+                    <span className="material-symbols-outlined hr-attempt-modal__print-icon" aria-hidden="true">table_view</span>
+                    {eventExportState?.key === requestKey && eventExportState.status === 'loading'
+                      ? 'در حال آماده‌سازی…'
+                      : 'خروجی Excel'}
+                  </button>
+                </div>
+                {eventExportState?.key === requestKey && eventExportState.status === 'success' && (
+                  <p className="px-4 pt-2 text-xs text-success" role="status">فایل رویدادهای این تلاش دانلود شد.</p>
+                )}
+                {eventExportState?.key === requestKey && eventExportState.status === 'error' && (
+                  <p className="px-4 pt-2 text-xs text-error" role="alert">دریافت فایل رویدادهای این تلاش ناموفق بود.</p>
+                )}
                 <ul className="flex flex-wrap gap-x-5 gap-y-2 py-2 text-sm text-slate-700" aria-label="خلاصه شمارش رخدادها">
                   <li>خروج از تب: {toFa(currentDetail.eventCounts.tab_hidden_count)}</li>
                   <li>بازگشت به تب: {toFa(currentDetail.eventCounts.tab_visible_count)}</li>

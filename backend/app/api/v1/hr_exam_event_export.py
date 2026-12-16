@@ -13,6 +13,7 @@ from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
 from app.services.exam_attempt_export import (
     ExamAttemptListingNotFoundError,
+    prepare_attempt_events_export,
     prepare_exam_attempt_export,
 )
 from app.services.user_session import AuthenticatedHR
@@ -144,6 +145,57 @@ def export_exam_events(
         media_type=XLSX_MEDIA_TYPE,
         headers={
             "Content-Disposition": f'attachment; filename="exam-{exam_id}-events.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/exams/{exam_id}/attempts/{attempt_id}/events/export",
+    response_class=Response,
+    status_code=status.HTTP_200_OK,
+)
+def export_attempt_events(
+    exam_id: int = Path(ge=1),
+    attempt_id: int = Path(ge=1),
+    _actor: AuthenticatedHR = Depends(get_authenticated_hr),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download all approved events for one attempt in the requested exam."""
+
+    try:
+        attempt = prepare_attempt_events_export(
+            db, exam_id=exam_id, attempt_id=attempt_id
+        )
+        rows = [
+            (
+                event.event_id,
+                attempt.exam_id,
+                attempt.attempt_id,
+                attempt.candidate_id,
+                f"{attempt.first_name} {attempt.last_name}".strip(),
+                event.event_type.value,
+                event.occurred_at.isoformat(),
+                event.duration_seconds,
+            )
+            for event in attempt.events
+        ]
+        content = _events_workbook(rows)
+    except ExamAttemptListingNotFoundError:
+        raise HTTPException(status_code=404, detail="Attempt not found") from None
+    except (SQLAlchemyError, ValueError):
+        db.rollback()
+        raise HTTPException(
+            status_code=500, detail="Attempt events could not be exported"
+        ) from None
+
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="exam-{exam_id}-attempt-{attempt_id}-events.xlsx"'
+            ),
             "Cache-Control": "no-store",
         },
     )

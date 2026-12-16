@@ -241,6 +241,34 @@ export async function downloadExamEventsExcel(examId: number): Promise<void> {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function downloadAttemptEventsExcel(
+  examId: number,
+  attemptId: number,
+): Promise<void> {
+  if (
+    !Number.isSafeInteger(examId) || examId < 1 ||
+    !Number.isSafeInteger(attemptId) || attemptId < 1
+  ) {
+    throw new ExamResultsApiError("شناسه آزمون یا تلاش معتبر نیست.", 422);
+  }
+  const response = await authenticatedApiRequest(
+    `/api/v1/hr/exams/${examId}/attempts/${attemptId}/events/export`,
+    { cache: "no-store" },
+  );
+  if (!response.ok) {
+    throw new ExamResultsApiError("دریافت فایل رویدادهای این تلاش ناموفق بود.", response.status);
+  }
+  const file = await response.blob();
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `exam-${examId}-attempt-${attemptId}-events.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export type RecordingSourceAvailability = {
   source: "webcam" | "screen";
   status: string | null;
