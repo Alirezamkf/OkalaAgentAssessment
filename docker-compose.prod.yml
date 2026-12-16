@@ -99,6 +99,7 @@ services:
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_SHARED_SECRET: ${TELEGRAM_BOT_SHARED_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       BACKEND_URL: http://backend:8000
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
