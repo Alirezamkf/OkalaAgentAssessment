@@ -76,7 +76,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_dispatcher_registers_command_and_fallback_handlers(self):
         self.assertTrue(self.dispatcher.resolve_used_update_types())
-        self.assertEqual(len(self.dispatcher.message.handlers), 12)
+        self.assertEqual(len(self.dispatcher.message.handlers), 13)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
     def test_text_fallback_returns_linking_hint(self):
@@ -252,6 +252,20 @@ class DispatcherTests(unittest.TestCase):
         post = self.run_async(invoke())
         post.assert_not_awaited()
         message.answer.assert_awaited_once_with("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+
+
+    def test_voice_message_requires_speech_api_key(self):
+        message = AsyncMock()
+        message.voice = SimpleNamespace(file_size=100, file_id="voice-id")
+        dispatcher = create_dispatcher(Settings("test-token", "http://backend:8000", "test-secret"))
+        handler = next(
+            item.callback
+            for item in dispatcher.message.handlers
+            if item.callback.__name__ == "handle_voice_message"
+        )
+        self.run_async(handler(message))
+        message.answer.assert_awaited_once()
+        self.assertIn("OPENAI_API_KEY", message.answer.await_args.args[0])
 
 
 if __name__ == "__main__":
