@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from bot import Settings, create_dispatcher, load_settings
+from bot import Settings, _parse_candidate_name, _parse_contact, create_dispatcher, load_settings
 
 
 class SettingsTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.backend_url, "http://backend:8000")
 
 
-class DispatcherTests(unittest.TestCase):
+class ParsingTests(unittest.TestCase):\n    def test_persian_candidate_request_extracts_full_name(self):\n        self.assertEqual(_parse_candidate_name("برای علی رضایی لینک آزمون بساز"), "علی رضایی")\n\n    def test_candidate_request_without_name_is_not_guessed(self):\n        self.assertIsNone(_parse_candidate_name("برای داوطلب لینک آزمون بساز"))\n\n    def test_contact_parser_accepts_email_and_iranian_phone(self):\n        self.assertEqual(_parse_contact("ali@example.com"), {"email": "ali@example.com"})\n        self.assertEqual(_parse_contact("09121234567"), {"phone": "09121234567", "phone_region": "IR"})\n\n\nclass DispatcherTests(unittest.TestCase):
     def setUp(self):
         self.dispatcher = create_dispatcher(
             Settings("test-token", "http://backend:8000", "test-secret")
@@ -45,14 +45,14 @@ class DispatcherTests(unittest.TestCase):
 
     def test_dispatcher_registers_command_and_fallback_handlers(self):
         self.assertTrue(self.dispatcher.resolve_used_update_types())
-        self.assertEqual(len(self.dispatcher.message.handlers), 9)
+        self.assertEqual(len(self.dispatcher.message.handlers), 12)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
     def test_text_fallback_returns_linking_hint(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[7].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[10].callback(message))
         message.answer.assert_awaited_once_with(
             "برای پرسش از دستیار، از /ask استفاده کنید. برای راهنما /help را ببینید."
         )
@@ -61,7 +61,7 @@ class DispatcherTests(unittest.TestCase):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[8].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[11].callback(message))
         message.answer.assert_awaited_once_with(
             "این نوع پیام پشتیبانی نمی‌شود. /help"
         )
