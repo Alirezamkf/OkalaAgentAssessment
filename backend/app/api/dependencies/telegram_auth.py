@@ -34,18 +34,13 @@ def get_telegram_staff_user(
         )
 
     digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
-    user = db.scalar(
-        select(User).where(User.telegram_access_key_hash.is_not(None))
+    matched_user = db.scalar(
+        select(User).where(User.telegram_access_key_hash == digest)
     )
-    # Iterate over all provisioned keys so account existence is not exposed by
-    # an early lookup. Compare every stored digest in constant time.
-    matched_user = None
-    candidates = db.scalars(
-        select(User).where(User.telegram_access_key_hash.is_not(None))
-    ).all()
-    for candidate in candidates:
-        if hmac.compare_digest(candidate.telegram_access_key_hash or "", digest):
-            matched_user = candidate
+    if matched_user is not None and not hmac.compare_digest(
+        matched_user.telegram_access_key_hash or "", digest
+    ):
+        matched_user = None
 
     if matched_user is None or matched_user.role not in {
         "HR", "HRAdmin", "HRManagement", "TechnicalSupport"
