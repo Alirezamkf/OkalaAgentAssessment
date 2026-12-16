@@ -88,6 +88,18 @@ def confirm_pairing(
         client.close()
 
 
+@router.get("/link")
+def get_pairing_status(authenticated=Depends(get_authenticated_hr)) -> dict[str, bool]:
+    client = _redis()
+    try:
+        from app.services.telegram_linking import linked_telegram_user
+        return {"linked": linked_telegram_user(client, authenticated.hr_user.id) is not None}
+    except RedisError:
+        raise HTTPException(status_code=503, detail="Telegram linking unavailable") from None
+    finally:
+        client.close()
+
+
 @router.delete("/link", status_code=status.HTTP_204_NO_CONTENT)
 def remove_pairing(authenticated=Depends(get_authenticated_hr)) -> None:
     client = _redis()
