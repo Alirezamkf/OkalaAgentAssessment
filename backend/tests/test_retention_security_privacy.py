@@ -801,7 +801,7 @@ def test_anonymize_candidate_preserves_primary_key(db_engine):
 
 
 def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
-    """The deployed route table has no retention or export surface.
+    """The deployed route table exposes only the approved HR event export route.
 
     The candidate recording-session route exposes recording metadata only, not
     media content or storage references. The route table also carries the
@@ -1043,6 +1043,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #37: HR event summary contains only event types, server start
         # times, and durations; no recording bytes or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        # Issue #185: one authenticated, exam-scoped export of approved event
+        # metadata. The workbook excludes answers, answer keys, and recordings.
+        "/api/v1/hr/exams/{exam_id}/events/export",
         # Issue #171: authenticated exam-scoped attempt details. The response
         # includes only the explicit HR-safe metadata contract and excludes
         # question/option content, answers, keys, credentials, and storage refs.
