@@ -801,7 +801,7 @@ def test_anonymize_candidate_preserves_primary_key(db_engine):
 
 
 def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
-    """The deployed route table has no retention or export surface.
+    """The deployed route table exposes only the approved HR event export route.
 
     The candidate recording-session route exposes recording metadata only, not
     media content or storage references. The route table also carries the
@@ -1043,6 +1043,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #37: HR event summary contains only event types, server start
         # times, and durations; no recording bytes or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
+        # Issue #185: one authenticated, exam-scoped export of approved event
+        # metadata. The workbook excludes answers, answer keys, and recordings.
+        "/api/v1/hr/exams/{exam_id}/events/export",
         # Issue #171: authenticated exam-scoped attempt details. The response
         # includes only the explicit HR-safe metadata contract and excludes
         # question/option content, answers, keys, credentials, and storage refs.
@@ -1075,6 +1078,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/telegram/confirm",
         "/api/v1/telegram/link",
         "/api/v1/telegram/resolve",
+        # Telegram assessment template listing and invitation creation are
+        # bot-secret protected and resolve the linked HR account server-side.
+        # The template response contains only id/name/count; invitation creation
+        # returns the one-time candidate URL to the authorized HR bot and never
+        # returns question content, options, answer keys, or scores.
+        "/api/v1/telegram/assessment/templates",
+        "/api/v1/telegram/assessment/invitations",
         # The Telegram assistant proxy resolves an existing HR account and
         # delegates to the existing allowlisted assistant contract only.
         "/api/v1/assistant/telegram-chat",
@@ -1088,9 +1098,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/redoc",
     } | registered_route_paths()
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
-    # management routes above. Retention, purge, and export surfaces remain banned.
-    for forbidden in ("retention", "purge", "export"):
+    # management routes above. Retention and purge surfaces remain banned.
+    for forbidden in ("retention", "purge"):
         assert not any(forbidden in path.lower() for path in paths)
+
+    # Issue #185 explicitly approves one authenticated, exam-scoped HR event
+    # export endpoint. Do not ban that approved route, but fail closed if any
+    # additional export surface is registered.
+    assert {path for path in paths if "export" in path.lower()} == {
+        "/api/v1/hr/exams/{exam_id}/events/export",
+    }
     # Recording routes are limited to candidate metadata/chunk/finalize and
     # authenticated HR metadata/playback endpoints. Playback is scoped to the
     # requested attempt and source; no provider locations are returned.

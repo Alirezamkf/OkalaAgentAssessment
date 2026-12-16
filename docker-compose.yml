@@ -121,10 +121,13 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_SHARED_SECRET: ${TELEGRAM_BOT_SHARED_SECRET:-}
       BACKEND_URL: http://backend:8000
+      REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     restart: unless-stopped
     depends_on:
       backend:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks: [okala]
 

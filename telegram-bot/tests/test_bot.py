@@ -1,9 +1,10 @@
 """Focused tests for the standalone Telegram worker."""
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from bot import Settings, create_dispatcher, load_settings
+from bot import Settings, _parse_candidate_name, _parse_contact, create_dispatcher, load_settings
 
 
 class SettingsTests(unittest.TestCase):
@@ -37,31 +38,53 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.backend_url, "http://backend:8000")
 
 
+class ParsingTests(unittest.TestCase):
+    def test_persian_candidate_request_extracts_full_name(self):
+        self.assertEqual(_parse_candidate_name("برای علی رضایی لینک آزمون بساز"), "علی رضایی")
+
+    def test_candidate_request_without_name_is_not_guessed(self):
+        self.assertIsNone(_parse_candidate_name("لطفاً لینک آزمون بساز"))
+
+    def test_contact_parser_accepts_email_and_iranian_phone(self):
+        self.assertEqual(_parse_contact("ali@example.com"), {"email": "ali@example.com"})
+        self.assertEqual(_parse_contact("+989121234567"), {"phone": "+989121234567"})
+        self.assertEqual(_parse_contact("09121234567"), {"phone": "09121234567", "phone_region": "IR"})
+
+
 class DispatcherTests(unittest.TestCase):
     def setUp(self):
+        self.redis = AsyncMock()
+        self.redis.get.return_value = None
+        self.redis.set.return_value = True
+        self.redis.delete.return_value = 1
+        self.redis_patcher = patch("bot.Redis.from_url", return_value=self.redis)
+        self.redis_patcher.start()
+        self.addCleanup(self.redis_patcher.stop)
         self.dispatcher = create_dispatcher(
             Settings("test-token", "http://backend:8000", "test-secret")
         )
 
     def test_dispatcher_registers_command_and_fallback_handlers(self):
         self.assertTrue(self.dispatcher.resolve_used_update_types())
-        self.assertEqual(len(self.dispatcher.message.handlers), 9)
+        self.assertEqual(len(self.dispatcher.message.handlers), 12)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
     def test_text_fallback_returns_linking_hint(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[7].callback(message))
+        message.from_user = SimpleNamespace(id=12345)
+        message.text = "hello"
+        asyncio.run(self.dispatcher.message.handlers[10].callback(message))
         message.answer.assert_awaited_once_with(
-            "برای پرسش از دستیار، از /ask استفاده کنید. برای راهنما /help را ببینید."
+            "برای ساخت لینک آزمون /new_exam را بزنید یا درخواستتان را مانند «برای علی رضایی لینک آزمون بساز» بنویسید."
         )
 
     def test_unsupported_message_fallback_returns_help_hint(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[8].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[11].callback(message))
         message.answer.assert_awaited_once_with(
             "این نوع پیام پشتیبانی نمی‌شود. /help"
         )
