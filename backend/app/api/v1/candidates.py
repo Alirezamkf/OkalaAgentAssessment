@@ -72,7 +72,11 @@ from app.services.candidate_assessment_submission import (
     AttemptExpiredError,
     InconsistentSubmissionStateError,
     SubmissionNotAllowedError,
-    submit_candidate_assessment,
+)
+from app.services.assessment_submission_scoring_orchestration import (
+    AttemptResolutionError,
+    ScoreCalculationFailedError,
+    submit_and_score_assessment,
 )
 from app.services.candidate_pre_submission_review import (
     CandidatePreSubmissionReviewError,
@@ -1125,8 +1129,9 @@ def submit_assessment(
     ``/invitations/validate``, ``/identity-verification``, ``/consent``,
     ``/current-question``, ``/answer``, and ``/next-question``.
 
-    This route owns no business rule. Issue #133's ``submit_candidate_assessment``
-    is the entire submission decision:
+    This route owns no business rule. Issue #136's orchestration calls Issue
+    #133's ``submit_candidate_assessment`` for the authoritative submission and
+    then Issue #135's score calculation in its own transaction:
 
     * it validates the token under lock (Issue #85) and resolves the attempt
       strictly through the invitation, so no caller-named attempt is reachable;
@@ -1146,9 +1151,8 @@ def submit_assessment(
       ``AttemptQuestionOrder`` snapshot, so a question never presented counts
       exactly like one the candidate skipped, and a cleared answer
       (``selected_option_id IS NULL``) counts as unanswered;
-    * it writes no ``CandidateAnswer`` row, no order row, and no score, so
-      previously saved answers and the question snapshot survive untouched
-      (FR-19, NFR-04).
+    * it writes no ``CandidateAnswer`` row or order row, so previously saved
+      answers and the question snapshot survive untouched (FR-19, NFR-04).
 
     Reaching the final question never submits the attempt (FR-07, FR-22). This
     route is only ever reached by an explicit candidate request; the
@@ -1162,16 +1166,12 @@ def submit_assessment(
     correctness flag, no ``official_score`` or ``max_score``, and no per-question
     detail is representable in it (FR-03, FR-13, DD-19).
 
-    Transaction ownership follows the established convention: the service flushes
-    and never commits, rolls back, or begins, and this route commits once after a
-    successful return. The commit is required, because the status transition and
-    the completion instant *are* the submission: a response confirming a
-    submission the database never accepted would be a lie, and the next request
-    would find the attempt still ``In Progress``. Every failure path rolls back
-    explicitly, so a refused or failed request cannot leave the attempt
-    half-submitted.
+    Transaction ownership belongs to the orchestration: it commits the submission
+    before scoring, then commits the score separately. A scoring failure leaves
+    the attempt durably ``Submitted`` and permits a safe retry. The response still
+    contains only the submission facts, never either score column.
 
-    Three failure classes are mapped, and the mapping is the whole of this route's
+    Four failure classes are mapped, and the mapping is the whole of this route's
     error policy:
 
     * ``SubmissionNotAllowedError`` and ``AttemptExpiredError`` are ordinary
@@ -1181,6 +1181,9 @@ def submit_assessment(
       contradict each other, so there is no correct answer to give the candidate
       and nothing they could do about it. It is the generic 500, which is also what
       a persistence failure returns, so the two cannot be told apart from outside.
+    * ``AttemptResolutionError`` and ``ScoreCalculationFailedError`` mean the
+      submission is durable but the official score was not committed. They receive
+      the same generic 500, and a repeated request can safely retry scoring.
     * Any other exception is not translated at all: it propagates unchanged after
       the rollback, and the server's own error handling decides what the client
       sees.
@@ -1197,11 +1200,14 @@ def submit_assessment(
         if validation.attempt is None:
             raise _submission_not_allowed()
         require_active_session(db, validation.attempt.id, request.session_id, request.session_generation)
-        response = submit_candidate_assessment(db, request.token)
-        # The service flushed but did not commit; the route owns the commit. This
-        # persists the transition and the completion instant the response is
-        # confirming.
-        db.commit()
+        result = submit_and_score_assessment(db, request.token)
+        # The orchestration commits submission and scoring in separate units.
+        # Keep the candidate response contract unchanged: it excludes score data.
+        response = CandidateAssessmentSubmissionResponse(
+            status=result.status,
+            submitted_at=result.submitted_at,
+            unanswered_question_count=result.unanswered_question_count,
+        )
     except SessionClaimedError:
         db.rollback()
         raise _submission_not_allowed() from None
@@ -1220,6 +1226,11 @@ def submit_assessment(
         # That is a corrupt state, not a refusal, so it must not be reported as a
         # 409 the candidate could act on. It shares the generic 500 with a
         # persistence failure, and its detail is never exposed.
+        db.rollback()
+        raise _submission_failed() from None
+    except (AttemptResolutionError, ScoreCalculationFailedError):
+        # Submission is durable if scoring fails; return a generic server error
+        # so the candidate can safely retry the idempotent orchestration.
         db.rollback()
         raise _submission_failed() from None
     except SQLAlchemyError:

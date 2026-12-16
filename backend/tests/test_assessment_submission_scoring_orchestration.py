@@ -1607,23 +1607,20 @@ def test_the_orchestration_source_logs_no_score_field():
 # ---------------------------------------------------------------------------
 
 
-def test_the_result_is_not_reachable_from_any_candidate_route():
-    """No API module imports this orchestration or its result.
+def test_candidate_route_uses_orchestration_without_exposing_its_result():
+    """The route triggers scoring but keeps its response on Issue #132's schema."""
 
-    Issue #136 adds no endpoint and modifies none, so the internal result cannot
-    reach a candidate by construction. This asserts the construction.
-    """
+    from app.api.v1 import candidates
+    from app.schemas.candidate_assessment_submission import (
+        CandidateAssessmentSubmissionResponse,
+    )
 
-    import pathlib
-
-    api_root = pathlib.Path(orchestration.__file__).resolve().parents[1] / "api"
-    offenders = []
-    for path in api_root.rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        if "assessment_submission_scoring_orchestration" in text:
-            offenders.append(str(path))
-
-    assert offenders == []
+    assert candidates.submit_and_score_assessment is orchestration.submit_and_score_assessment
+    assert set(CandidateAssessmentSubmissionResponse.model_fields) == {
+        "status",
+        "submitted_at",
+        "unanswered_question_count",
+    }
 
 
 def test_the_candidate_submission_response_still_carries_no_score():

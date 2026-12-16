@@ -27,8 +27,8 @@ What the suite is built to prove
 * Nothing is disclosed. The response carries exactly ``status``, ``submitted_at``,
   and ``unanswered_question_count``: no identifier, no score, no answer key, no
   per-question detail. The raw token never reaches the log or an error body.
-* Submitting changes nothing but the ending. The persisted answers, the order
-  rows, the current position, and the score columns are compared before and after.
+* Submitting preserves answers, order rows, and current position while scoring
+  persists only the official score columns outside the candidate response.
 
 Isolation
 ---------
@@ -116,6 +116,8 @@ from app.models import (  # noqa: E402
 from app.models.attempt_question_order import AttemptQuestionOrder  # noqa: E402
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus  # noqa: E402
 from app.services import candidate_assessment_submission as submission_service  # noqa: E402
+from app.services import assessment_submission_scoring_orchestration as scoring_orchestration  # noqa: E402
+from app.services import official_score_calculation as scoring_service  # noqa: E402
 from app.services import candidate_next_question_navigation as navigation_service  # noqa: E402
 from app.services import invitation_validation as validation_service  # noqa: E402
 from app.services import recording_interruption as interruption_service  # noqa: E402
@@ -313,6 +315,7 @@ def client(db, isolated_database, monkeypatch):
     # not a property of the code under test.
     monkeypatch.setattr(submission_service, "_utc_now", lambda: NOW)
     monkeypatch.setattr(validation_service, "_utc_now", lambda: NOW)
+    monkeypatch.setattr(scoring_orchestration, "_utc_now", lambda: NOW)
     monkeypatch.setattr(navigation_service, "_utc_now", lambda: NOW)
     monkeypatch.setattr(interruption_service, "_utc_now", lambda: NOW)
 
@@ -982,12 +985,38 @@ def test_the_current_position_is_not_advanced(client, db):
     assert position == 2
 
 
-def test_no_score_is_written(client, db):
+def test_submission_scores_and_persists_result_without_disclosing_it(client, db):
     world = seed_world(db)
     answer(db, world, 0)
 
-    post_submission(client, world.token)
+    response = post_submission(client, world.token)
 
+    row = db.execute(
+        select(AssessmentAttempt.official_score, AssessmentAttempt.max_score).where(
+            AssessmentAttempt.id == world.attempt.id
+        )
+    ).one()
+    assert str(row.official_score) == "0.00"
+    assert str(row.max_score) == "33.00"
+    assert "official_score" not in response.json()
+    assert "max_score" not in response.json()
+
+
+def test_submission_retry_recovers_a_failed_score_calculation(
+    client, db, monkeypatch
+):
+    world = seed_world(db)
+    answer(db, world, 0, option_index=0)
+
+    def fail_scoring(*args, **kwargs):
+        raise scoring_service.AttemptNotScorableError("injected scoring failure")
+
+    monkeypatch.setattr(scoring_orchestration, "calculate_official_score", fail_scoring)
+    failed = post_submission(client, world.token)
+
+    assert failed.status_code == 500
+    assert stored_status(db, world.attempt.id) is AttemptStatus.SUBMITTED
+    assert stored_completed_at(db, world.attempt.id) == NOW
     row = db.execute(
         select(AssessmentAttempt.official_score, AssessmentAttempt.max_score).where(
             AssessmentAttempt.id == world.attempt.id
@@ -995,6 +1024,22 @@ def test_no_score_is_written(client, db):
     ).one()
     assert row.official_score is None
     assert row.max_score is None
+
+    monkeypatch.setattr(
+        scoring_orchestration,
+        "calculate_official_score",
+        scoring_service.calculate_official_score,
+    )
+    retried = post_submission(client, world.token)
+
+    assert retried.status_code == 200
+    row = db.execute(
+        select(AssessmentAttempt.official_score, AssessmentAttempt.max_score).where(
+            AssessmentAttempt.id == world.attempt.id
+        )
+    ).one()
+    assert str(row.official_score) == "10.00"
+    assert str(row.max_score) == "33.00"
 
 
 # ---------------------------------------------------------------------------
@@ -1145,7 +1190,9 @@ def test_an_inconsistent_state_rolls_back_and_does_not_commit(client, db, monkey
 
     assert post_submission(client, world.token).status_code == 500
     assert commits == []
-    assert len(rollbacks) == 1
+    # The orchestration rolls back the service's failed submission unit, and the
+    # route performs its own final cleanup before returning the generic error.
+    assert len(rollbacks) == 2
 
 
 def test_an_unexpected_exception_rolls_back_and_propagates_unchanged(
@@ -1253,8 +1300,10 @@ def test_a_failed_commit_is_a_generic_500(client, db, monkeypatch):
     assert "could not serialize" not in response.text
 
 
-def test_the_route_commits_exactly_once(client, db, monkeypatch):
-    """The service is caller-transaction-owned, so the route owns the one commit."""
+def test_the_orchestration_commits_submission_and_score_separately(
+    client, db, monkeypatch
+):
+    """Submission and its score are committed in independent units of work."""
 
     world = seed_world(db)
 
@@ -1268,7 +1317,7 @@ def test_the_route_commits_exactly_once(client, db, monkeypatch):
     monkeypatch.setattr(db, "commit", counting_commit)
 
     assert post_submission(client, world.token).status_code == 200
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_the_route_does_not_commit_on_refusal(client, db, monkeypatch):
@@ -1318,17 +1367,15 @@ def test_reaching_the_final_question_does_not_submit(client, db, monkeypatch):
     world = seed_world(db, position=2, question_count=3)
 
     calls = []
-    original = candidates_route.submit_candidate_assessment
+    original = candidates_route.submit_and_score_assessment
 
-    def counting_submit(*args, **kwargs):
+    def counting_submit_and_score(*args, **kwargs):
         calls.append(True)
         return original(*args, **kwargs)
 
-    # Patched on the route module's own reference, which is the symbol a route
-    # would actually call. Patching the service module instead would leave the
-    # route's binding untouched and make this test pass for the wrong reason.
+    # Observe the explicit-submit orchestration at the route boundary.
     monkeypatch.setattr(
-        candidates_route, "submit_candidate_assessment", counting_submit
+        candidates_route, "submit_and_score_assessment", counting_submit_and_score
     )
 
     response = client.post(
@@ -1350,14 +1397,14 @@ def test_advancing_past_the_final_question_does_not_submit(client, db, monkeypat
     world = seed_world(db, position=3, question_count=3)
 
     calls = []
-    original = candidates_route.submit_candidate_assessment
+    original = candidates_route.submit_and_score_assessment
 
-    def counting_submit(*args, **kwargs):
+    def counting_submit_and_score(*args, **kwargs):
         calls.append(True)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(
-        candidates_route, "submit_candidate_assessment", counting_submit
+        candidates_route, "submit_and_score_assessment", counting_submit_and_score
     )
 
     response = client.post(
