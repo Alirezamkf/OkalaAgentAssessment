@@ -352,7 +352,12 @@
 .assessment-root .hr-templates__close-icon { font-size:1.25rem; }
 .assessment-root .hr-templates__drawer-body,.assessment-root .hr-templates__editor-body,.assessment-root .hr-templates__question-body { flex:1; overflow-y:auto; padding:1.5rem; }
 .assessment-root .hr-templates__drawer-body,.assessment-root .hr-templates__editor-body { display:flex; flex-direction:column; gap:1.5rem; }
-.assessment-root .hr-templates__question-body { display:flex; flex-direction:column; gap:1.25rem; }
+/* min-height:0 lets this flex item shrink below its content height so the
+   overflow-y:auto above actually engages: without it the body keeps its full
+   content height inside the max-height:90vh modal and gets clipped, leaving
+   the Question Assistant unreachable. With it, the question form and the
+   assistant scroll together in one flow inside the modal. */
+.assessment-root .hr-templates__question-body { display:flex; min-height:0; flex-direction:column; gap:1.25rem; }
 .assessment-root .hr-templates__distribution-card,.assessment-root .hr-templates__image-card { padding:1rem; border:1px solid var(--color-border); border-radius:.75rem; background:var(--color-surface); }
 .assessment-root .hr-templates__distribution-card { background:var(--color-surface); }
 .assessment-root .hr-templates__section-title { margin:0 0 .75rem; color:var(--color-text-primary); font-size:.8125rem; font-weight:700; }
