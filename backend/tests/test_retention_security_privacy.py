@@ -1079,6 +1079,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # mapping only; they expose no candidate or assessment information.
         "/api/v1/telegram/challenge",
         "/api/v1/telegram/confirm",
+        "/api/v1/telegram/diagnostic/challenge",
+        "/api/v1/telegram/diagnostic/confirm",
         "/api/v1/telegram/link",
         "/api/v1/telegram/resolve",
         # Telegram assessment template listing and invitation creation are

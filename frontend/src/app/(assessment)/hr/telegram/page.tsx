@@ -11,6 +11,7 @@ export default function HrTelegramPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [correlationId, setCorrelationId] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -50,15 +51,21 @@ export default function HrTelegramPage() {
     try {
       const response = await authenticatedApiRequest("/api/v1/telegram/confirm", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(correlationId ? { "X-Correlation-ID": correlationId } : {}) },
         body: JSON.stringify({ code }),
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          setMessage("نشست HR منقضی یا از دست رفته است؛ دوباره وارد شوید.");
+          return;
+        }
         setMessage(response.status === 400
           ? "کد نامعتبر یا منقضی شده است. از ربات کد تازه بگیرید."
           : "اتصال انجام نشد. لطفاً دوباره تلاش کنید.");
         return;
       }
+      const returnedCorrelationId = response.headers.get("X-Correlation-ID");
+      if (returnedCorrelationId) setCorrelationId(returnedCorrelationId);
       setCode("");
       setMessage("حساب تلگرام با موفقیت متصل شد.");
       await refresh();
@@ -120,6 +127,7 @@ export default function HrTelegramPage() {
               placeholder="کد شش‌رقمی"
               className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3"
             />
+            <input aria-label="شناسه پیگیری" value={correlationId} onChange={(event) => setCorrelationId(event.target.value.trim())} placeholder="شناسه پیگیری (اختیاری)" className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3" />
             <button
               type="submit"
               disabled={busy || code.length !== 6}

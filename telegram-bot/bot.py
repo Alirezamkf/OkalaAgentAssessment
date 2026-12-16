@@ -4,9 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import io
+import hashlib
+import hmac
 import logging
 import os
 import re
+import uuid
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +33,7 @@ class Settings:
     speech_api_key: str = ""
     redis_url: str = "redis://redis:6379/0"
     frontend_url: str = ""
+    diagnostic_fingerprint_key: str = ""
 
 
 def load_settings() -> Settings:
@@ -37,6 +42,7 @@ def load_settings() -> Settings:
     shared_secret = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
     redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0").strip()
     frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    diagnostic_fingerprint_key = os.getenv("TELEGRAM_DIAGNOSTIC_FINGERPRINT_KEY", "").strip()
     speech_api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN must be set")
@@ -46,7 +52,21 @@ def load_settings() -> Settings:
         raise RuntimeError("BACKEND_URL must be an HTTP(S) URL")
     if not redis_url.startswith(("redis://", "rediss://")):
         raise RuntimeError("REDIS_URL must be a Redis URL")
-    return Settings(token, backend_url, shared_secret, speech_api_key, redis_url, frontend_url)
+    if diagnostic_fingerprint_key and len(diagnostic_fingerprint_key.encode()) < 32:
+        raise RuntimeError("TELEGRAM_DIAGNOSTIC_FINGERPRINT_KEY must be at least 32 bytes")
+    return Settings(token, backend_url, shared_secret, speech_api_key, redis_url, frontend_url, diagnostic_fingerprint_key)
+
+
+def redis_endpoint_fingerprint(url: str, key: str = "") -> str:
+    parsed = urlsplit(url)
+    try:
+        database = int((parsed.path or "/0").lstrip("/") or "0")
+        port = parsed.port or (6380 if parsed.scheme == "rediss" else 6379)
+    except ValueError:
+        database, port = -1, -1
+    endpoint = f"{parsed.scheme.lower()}://{(parsed.hostname or '').lower()}:{port}/db:{database}"
+    digest = hmac.new(key.encode(), endpoint.encode(), hashlib.sha256).hexdigest() if len(key.encode()) >= 32 else hashlib.sha256(endpoint.encode()).hexdigest()
+    return f"sha256:{digest[:16]} db:{database}"
 
 
 def _state_key(telegram_user_id: int) -> str:
@@ -99,6 +119,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
         headers={"X-Telegram-Service-Secret": settings.shared_secret},
     )
     redis = Redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+    logger.info("telegram_redis_config redis_fingerprint=%s", redis_endpoint_fingerprint(settings.redis_url, settings.diagnostic_fingerprint_key))
 
     async def get_state(key: str) -> dict[str, Any] | None:
         try:
@@ -149,14 +170,16 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
             return
         try:
-            response = await client.post("/api/v1/telegram/challenge", json={"telegram_user_id": message.from_user.id})
+            correlation_id = uuid.uuid4().hex
+            logger.info("telegram_challenge_request correlation_id=%s", correlation_id)
+            response = await client.post("/api/v1/telegram/challenge", json={"telegram_user_id": message.from_user.id}, headers={"X-Correlation-ID": correlation_id})
             response.raise_for_status()
             code = response.json()["code"]
         except (httpx.HTTPError, ValueError, KeyError):
             await message.answer("فعلاً امکان ساخت کد اتصال وجود ندارد. کمی بعد دوباره تلاش کنید.")
             return
         await message.answer(
-            f"کد اتصال شما: {code}\nاین کد ۵ دقیقه اعتبار دارد و فقط یک‌بار قابل استفاده است. "
+            f"کد اتصال شما: {code}\nشناسه پیگیری: {correlation_id}\nاین کد ۵ دقیقه اعتبار دارد و فقط یک‌بار قابل استفاده است. "
             "آن را در پنل Okala وارد کنید."
         )
 

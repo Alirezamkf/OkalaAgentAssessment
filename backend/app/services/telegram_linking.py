@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
+from urllib.parse import urlsplit
 from typing import Protocol
 
 from redis import Redis
@@ -20,6 +22,36 @@ class RedisLike(Protocol):
     def getdel(self, name: str): ...
     def get(self, name: str): ...
     def delete(self, *names: str): ...
+    def ttl(self, name: str): ...
+    def exists(self, name: str): ...
+
+
+def redis_endpoint_fingerprint(url: str) -> str:
+    """Stable safe comparison of Redis host, port, and database index."""
+    parsed = urlsplit(url)
+    try:
+        database = int((parsed.path or "/0").lstrip("/") or "0")
+        port = parsed.port or (6380 if parsed.scheme == "rediss" else 6379)
+    except ValueError:
+        database, port = -1, -1
+    endpoint = f"{parsed.scheme.lower()}://{(parsed.hostname or '').lower()}:{port}/db:{database}"
+    key = os.getenv("TELEGRAM_DIAGNOSTIC_FINGERPRINT_KEY", "").encode()
+    digest = hmac.new(key, endpoint.encode(), hashlib.sha256).hexdigest() if len(key) >= 32 else hashlib.sha256(endpoint.encode()).hexdigest()
+    return f"sha256:{digest[:16]} db:{database}"
+
+
+def challenge_key(code: str) -> str:
+    return _CHALLENGE_PREFIX + _digest(code)
+
+
+def inspect_pairing_code(redis: RedisLike, code: str) -> tuple[bool, int]:
+    """Non-consuming existence/TTL check. Never retrieves the stored value."""
+    if len(code) != 6 or not code.isascii() or not code.isdigit():
+        return False, -2
+    key = challenge_key(code)
+    ttl = int(redis.ttl(key))
+    exists = bool(redis.exists(key))
+    return exists and ttl >= 0, ttl
 
 
 def _digest(code: str) -> str:
@@ -32,7 +64,7 @@ def issue_pairing_code(redis: RedisLike, telegram_user_id: int) -> str:
     for _ in range(5):
         code = f"{secrets.randbelow(1_000_000):06d}"
         if redis.set(
-            _CHALLENGE_PREFIX + _digest(code),
+            challenge_key(code),
             str(telegram_user_id),
             ex=CHALLENGE_TTL_SECONDS,
             nx=True,

@@ -38,6 +38,7 @@ async function proxyApiRequest(
     "www-authenticate",
     "retry-after",
     "location",
+    "x-correlation-id",
   ]) {
     const value = upstream.headers.get(name);
     if (value) responseHeaders.set(name, value);

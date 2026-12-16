@@ -131,6 +131,18 @@ def test_missing_authorization_header_is_401(client):
     assert client.get("/protected").status_code == 401
 
 
+def test_missing_hr_session_returns_401_before_telegram_redis_access(db):
+    from app.api.v1.telegram_linking import router
+    from app.database.connection import get_db
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    with TestClient(app) as api:
+        response = api.post("/api/v1/telegram/confirm", json={"code": "000000"})
+    assert response.status_code == 401
+
+
 @pytest.mark.parametrize(
     "header",
     ["Basic abc", "Bearer", "bearer  two words", "Token abc", "Bearer bad!token"],
