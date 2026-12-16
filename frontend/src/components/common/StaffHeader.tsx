@@ -97,9 +97,9 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
             <button
               type="button"
               onClick={onDashboard}
-              aria-label="Ø¯Ø§Ø´Ø¨ÙˆØ±Ø¯ Ø§Ø±Ø²ÛŒØ§Ø¨ÛŒ"
-              title="Ø¯Ø§Ø´Ø¨ÙˆØ±Ø¯ Ø§Ø±Ø²ÛŒØ§Ø¨ÛŒ"
-              className="staff-header__dashboard"
+              aria-label={"\u062F\u0627\u0634\u0628\u0648\u0631\u062F"}
+              data-tooltip={"\u062F\u0627\u0634\u0628\u0648\u0631\u062F"}
+              className="staff-header__dashboard staff-header__tooltip"
             >
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
                 <path
@@ -122,8 +122,8 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="w-9 h-9 rounded-full bg-surface hover:bg-primary-light hover:text-primary border border-border-hairline flex items-center justify-center text-text-secondary transition-colors"
-            title="Ø®Ø±ÙˆØ¬ Ø§Ø² Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ"
+            className="w-9 h-9 rounded-full bg-surface hover:bg-primary-light hover:text-primary border border-border-hairline flex items-center justify-center text-text-secondary transition-colors staff-header__tooltip"
+            data-tooltip={"\u062E\u0631\u0648\u062C \u0627\u0632 \u062D\u0633\u0627\u0628"}
           >
             <span className="material-symbols-outlined text-[19px]">logout</span>
           </button>
