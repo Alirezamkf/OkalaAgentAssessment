@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
 from app.models.user import User
+from app.models.exam_template_question import ExamTemplateQuestion
 from app.schemas.candidate import CandidateInvitationRequest
 from app.schemas.exam import ExamCreateRequest
 from app.services.candidate_registration import (
@@ -198,6 +199,9 @@ def create_telegram_candidate_invitation(
     except HTTPException:
         db.rollback()
         raise
+    except ExamTemplateAuthorizationError:
+        db.rollback()
+        raise _unauthorized() from None
     except (ExamCreationTemplateNotFoundError, TemplateNotFoundError, ExamPublishNotFoundError):
         db.rollback()
         raise HTTPException(status_code=404, detail="Exam template not found") from None
