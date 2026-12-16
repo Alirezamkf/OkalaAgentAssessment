@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
-import type { ExamAttempt } from '../../types';
 import { formatTimeCountdownFa, toFa } from '../../utils/persian';
 import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
 import { fetchCandidateQuestionImage } from '../../services/candidateQuestionImages';
@@ -257,10 +256,10 @@ export const CandidatePortalView: React.FC = () => {
   const [review, setReview] = useState<{ total_questions: number; answered_questions: number; unanswered_questions: number } | null>(null);
   const answerSaveChain = useRef(Promise.resolve());
   const latestAnswerRequest = useRef(0);
+  const latestReviewRequest = useRef(0);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
   const [tabExitCount, setTabExitCount] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
-  const [submittedAttempt, setSubmittedAttempt] = useState<ExamAttempt | null>(null);
 
   useEffect(() => {
     componentMounted.current = true;
@@ -625,6 +624,27 @@ export const CandidatePortalView: React.FC = () => {
     } finally { setRecordingBusy(false); }
   };
 
+  const refreshReview = useCallback(async (signal?: AbortSignal) => {
+    if (!interactionPermitted || !candidateSession || !invitationToken) return;
+    const requestId = ++latestReviewRequest.current;
+    try {
+      const result = await getCandidateReview(invitationToken, candidateSession, signal);
+      if (!signal?.aborted && requestId === latestReviewRequest.current) setReview(result);
+    } catch {
+      // Review status is informational and must not interrupt answer saving.
+    }
+  }, [candidateSession, interactionPermitted, invitationToken]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !interactionPermitted) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => void refreshReview(controller.signal), 0);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [interactionPermitted, refreshReview, step]);
+
   const queueAnswerSave = (optionId: number) => {
     if (!interactionPermitted || !candidateSession || !invitationToken) return;
     const requestId = ++latestAnswerRequest.current;
@@ -633,7 +653,10 @@ export const CandidatePortalView: React.FC = () => {
     answerSaveChain.current = answerSaveChain.current
       .then(() => saveCandidateAnswer(invitationToken, candidateSession, { selected_option_id: optionId }))
       .then(() => {
-        if (requestId === latestAnswerRequest.current) setIsSavingAnswer(false);
+        if (requestId === latestAnswerRequest.current) {
+          setIsSavingAnswer(false);
+          void refreshReview();
+        }
       })
       .catch(() => {
         if (requestId === latestAnswerRequest.current) {
@@ -656,12 +679,6 @@ export const CandidatePortalView: React.FC = () => {
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'رفتن به سؤال بعدی انجام نشد.', 'error');
     } finally { setIsNavigating(false); }
-  };
-
-  const loadReview = async () => {
-    if (!interactionPermitted || !candidateSession || !invitationToken) return;
-    try { setReview(await getCandidateReview(invitationToken, candidateSession)); }
-    catch { showToast('مرور پاسخ‌ها در دسترس نیست.', 'error'); }
   };
 
   useEffect(() => () => {
@@ -736,7 +753,7 @@ export const CandidatePortalView: React.FC = () => {
     const totalDur = examDurationMinutes;
     const elapsedMin = Math.max(1, Math.round((totalDur * 60 - examSecondsLeft) / 60));
 
-    const attempt = submitCandidateAttempt({
+    submitCandidateAttempt({
       assignmentToken: invitationToken || undefined,
       candidateName: invitation?.exam_name ?? 'داوطلب مهمان',
       templateId: 0,
@@ -744,7 +761,6 @@ export const CandidatePortalView: React.FC = () => {
       tabExitCount,
       copyCount,
     });
-    setSubmittedAttempt(attempt);
     setIsSubmittingAssessment(false);
     setStep('submitted');
   };
@@ -1291,16 +1307,7 @@ export const CandidatePortalView: React.FC = () => {
               <div className="flex items-center justify-between pt-4 border-t border-border-hairline">
                 <button
                   type="button"
-                  disabled={!interactionPermitted || currentQIdx === 0}
-                  onClick={() => setCurrentQIdx((i) => Math.max(0, i - 1))}
-                  className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary font-semibold text-[13px] disabled:opacity-40"
-                >
-                  سؤال قبلی
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment || Boolean(review && currentQuestion && currentQuestion.position >= review.total_questions)}
                   onClick={() => void handleNextQuestion()}
                   className="h-10 px-4 rounded-xl border border-primary text-primary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1316,10 +1323,12 @@ export const CandidatePortalView: React.FC = () => {
                   ثبت قطعی و اتمام آزمون
                 </button>
               </div>
-              <button type="button" onClick={() => void loadReview()} className="text-[12px] text-primary font-semibold">
-                مرور پاسخ‌های ثبت‌شده
-              </button>
-              {review && <p className="text-[12px] text-text-secondary">{review.answered_questions} پاسخ ثبت شده، {review.unanswered_questions} بدون پاسخ</p>}
+              <p className="text-[12px] text-text-secondary" role="status" aria-live="polite">
+                <strong className="font-bold text-text-main">مرور پاسخ‌های ثبت‌شده</strong>:{' '}
+                {review
+                  ? `${toFa(review.answered_questions)} پاسخ ثبت شده، ${toFa(review.unanswered_questions)} بدون پاسخ`
+                  : 'در حال دریافت وضعیت پاسخ‌ها…'}
+              </p>
             </div>
           </div>
         )}
@@ -1335,38 +1344,21 @@ export const CandidatePortalView: React.FC = () => {
 
         {/* STEP 5: SUBMITTED CONFIRMATION */}
         {step === 'submitted' && (
-          <div className="max-w-lg mx-auto bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-8 text-center space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-success-light text-success flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-[36px]">task_alt</span>
+          <section className="candidate-submission-card" aria-labelledby="candidate-submission-title" dir="rtl">
+            <div className="candidate-submission-icon" aria-hidden="true">
+              <span className="material-symbols-outlined">task_alt</span>
             </div>
-            <h2 className="text-[22px] font-extrabold text-text-main">
+            <p className="candidate-submission-eyebrow">آزمون به پایان رسید</p>
+            <h2 id="candidate-submission-title" className="candidate-submission-title">
               پاسخنامه شما با موفقیت ثبت شد
             </h2>
-            <p className="text-[13.5px] text-text-secondary leading-relaxed">
-              کد پیگیری نشست: <strong className="font-mono text-text-main">{submittedAttempt?.id}</strong>
-              <br />
-              نتیجه و گزارش نظارتی شما هم‌اکنون در پنل نتایج منابع انسانی در دسترس است.
+            <p className="candidate-submission-message">
+              پاسخ‌های شما با موفقیت ثبت نهایی شد. از همراهی شما سپاسگزاریم.
             </p>
             {recordingFinalizeWarning && (
-              <p className="text-[12.5px] text-warning font-semibold">{recordingFinalizeWarning}</p>
+              <p className="candidate-submission-warning" role="status">{recordingFinalizeWarning}</p>
             )}
-            <div className="pt-2 flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('hr-exam', { hrExamSection: 'results' })}
-                className="h-10 px-5 rounded-xl bg-primary text-white text-[13px] font-bold"
-              >
-                مشاهده در بخش نتایج HR
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep('login')}
-                className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary text-[13px] font-semibold"
-              >
-                شروع مجدد پورتال داوطلب
-              </button>
-            </div>
-          </div>
+          </section>
         )}
       </main>
     </div>

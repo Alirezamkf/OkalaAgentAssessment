@@ -268,6 +268,78 @@
   border-color: var(--candidate-primary);
 }
 
+.candidate-portal .candidate-submission-card {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.9rem;
+  width: min(100%, 44rem);
+  margin-inline: auto;
+  padding: clamp(1.75rem, 5vw, 3rem);
+  overflow: hidden;
+  border: 1px solid var(--candidate-border);
+  border-top: 4px solid var(--candidate-primary);
+  border-radius: 1.5rem;
+  background: var(--candidate-card);
+  box-shadow: 0 8px 28px rgb(30 30 30 / 6%);
+  text-align: center;
+}
+
+.candidate-portal .candidate-submission-icon {
+  display: grid;
+  width: 4rem;
+  height: 4rem;
+  place-items: center;
+  border: 1px solid var(--candidate-primary-border);
+  border-radius: 1.25rem;
+  background: var(--candidate-red-subtle);
+  color: var(--candidate-primary);
+}
+
+.candidate-portal .candidate-submission-icon .material-symbols-outlined {
+  font-size: 2.25rem;
+}
+
+.candidate-portal .candidate-submission-eyebrow {
+  margin: 0;
+  padding: 0.3rem 0.75rem;
+  border-radius: 9999px;
+  background: var(--candidate-red-subtle);
+  color: var(--candidate-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.candidate-portal .candidate-submission-title {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--candidate-text);
+  font-size: clamp(1.35rem, 3vw, 1.75rem);
+  font-weight: 800;
+  line-height: 1.7;
+}
+
+.candidate-portal .candidate-submission-message {
+  max-width: 36rem;
+  margin: 0;
+  color: var(--candidate-dark);
+  font-size: 0.95rem;
+  line-height: 1.9;
+}
+
+.candidate-portal .candidate-submission-warning {
+  width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--candidate-warning-border);
+  border-radius: 0.875rem;
+  background: var(--candidate-warning-surface);
+  color: var(--candidate-warning-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.8;
+}
+
 @media (max-width: 640px) {
   .candidate-portal .candidate-header {
     gap: 0.5rem;
