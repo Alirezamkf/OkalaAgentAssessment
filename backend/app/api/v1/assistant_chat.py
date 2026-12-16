@@ -31,8 +31,8 @@ from app.services.hr_reporting_orchestrator import (
 from app.services.attempt_status_counts import UnknownAttemptStatusError
 from app.services.highest_event_count_report import UnknownReportedEventTypeError
 from app.services.staff_authentication_errors import HRAuthenticationError
-from app.services.user_session import AuthenticatedUser, validate_user_session
-
+from app.services.user_session import AuthenticatedHR, AuthenticatedUser, validate_user_session
+from app.services.exam_template_listing import list_exam_templates
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 _ALLOWED_ROLES = {HRRole.HR.value, HRRole.HR_ADMIN.value, HRRole.HR_MANAGEMENT.value}
@@ -41,6 +41,11 @@ _ALLOWED_ROLES = {HRRole.HR.value, HRRole.HR_ADMIN.value, HRRole.HR_MANAGEMENT.v
 class TelegramAssistantChatRequest(BaseModel):
     telegram_user_id: StrictInt = Field(gt=0)
     message: StrictStr = Field(min_length=1, max_length=8000)
+    exam_template_id: StrictInt | None = Field(default=None, gt=0)
+
+
+class TelegramTemplateListRequest(BaseModel):
+    telegram_user_id: StrictInt = Field(gt=0)
 
 
 def _unauthorized() -> HTTPException:
@@ -69,6 +74,33 @@ def _authenticated_hr_user(
     return identity
 
 
+def _resolve_telegram_hr(
+    telegram_user_id: int,
+    db: Session,
+    service_secret: str | None,
+) -> AuthenticatedUser:
+    expected = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
+    if not expected or not service_secret or not hmac.compare_digest(expected, service_secret):
+        raise _unauthorized()
+
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if not redis_url:
+        raise HTTPException(status_code=503, detail="Telegram assistant unavailable")
+    redis = create_redis_client(redis_url)
+    try:
+        user_id = resolve_telegram_user(redis, telegram_user_id)
+        if user_id is None:
+            raise _unauthorized()
+        user = db.get(User, user_id)
+        role = user.role.strip() if user and isinstance(user.role, str) else ""
+        if user is None or role not in _ALLOWED_ROLES:
+            unlink_user(redis, user_id)
+            raise _unauthorized()
+    finally:
+        redis.close()
+    return AuthenticatedUser(user=user, role=role, session=None)  # type: ignore[arg-type]
+
+
 @router.post("/chat", response_model=AssistantChatResponse)
 async def assistant_chat(
     payload: AssistantChatRequest,
@@ -84,22 +116,13 @@ async def assistant_chat(
             identity=identity,
         )
     except HRReportingExamNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Exam template not found",
-        ) from None
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam template not found") from None
     except HRReportingAccessDeniedError:
         raise _unauthorized() from None
     except HRReportingInvalidScopeError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="exam_template_id is only valid for score statistics",
-        ) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="exam_template_id is only valid for score statistics") from None
     except (SQLAlchemyError, UnknownAttemptStatusError, UnknownReportedEventTypeError):
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Report calculation failed",
-        ) from None
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Report calculation failed") from None
 
     if preparation.reporting_input is None:
         if preparation.controlled_message is None:
@@ -112,34 +135,14 @@ async def assistant_chat(
     report_input = preparation.reporting_input.root
     try:
         result = await client.hr_reporting(preparation.reporting_input)
-    except AgentServiceTimeoutError:
+    except (AgentServiceTimeoutError, AgentServiceResponseError, AgentServiceHTTPError,
+            AgentServiceUnavailableError, AgentServiceAuthenticationNotConfiguredError):
         return AssistantChatResponse(
             answer=_backend_explanation(report_input),
             report_attempt_ids=list(preparation.report_attempt_ids),
             agent_unavailable=True,
         )
-    except AgentServiceResponseError:
-        return AssistantChatResponse(
-            answer=_backend_explanation(report_input),
-            report_attempt_ids=list(preparation.report_attempt_ids),
-            agent_unavailable=True,
-        )
-    except AgentServiceHTTPError:
-        return AssistantChatResponse(
-            answer=_backend_explanation(report_input),
-            report_attempt_ids=list(preparation.report_attempt_ids),
-            agent_unavailable=True,
-        )
-    except (AgentServiceUnavailableError, AgentServiceAuthenticationNotConfiguredError):
-        return AssistantChatResponse(
-            answer=_backend_explanation(report_input),
-            report_attempt_ids=list(preparation.report_attempt_ids),
-            agent_unavailable=True,
-        )
-    return AssistantChatResponse(
-        answer=result.explanation,
-        report_attempt_ids=list(preparation.report_attempt_ids),
-    )
+    return AssistantChatResponse(answer=result.explanation, report_attempt_ids=list(preparation.report_attempt_ids))
 
 
 def _backend_explanation(report) -> str:
@@ -164,6 +167,25 @@ def _backend_explanation(report) -> str:
     return "پاسخ توضیحی گزارش در دسترس نیست."
 
 
+@router.post("/telegram-templates")
+def telegram_template_list(
+    payload: TelegramTemplateListRequest,
+    x_telegram_service_secret: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List safe template names for a linked HR identity; no question content."""
+    identity = _resolve_telegram_hr(payload.telegram_user_id, db, x_telegram_service_secret)
+    try:
+        actor = AuthenticatedHR(
+            hr_user=identity.user,
+            role=HRRole(identity.role),
+            session=identity.session,  # type: ignore[arg-type]
+        )
+        items, total = list_exam_templates(db, actor, page=1, page_size=50)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Template list unavailable") from None
+    return {"items": [{"id": item.id, "name": item.name, "question_count": item.question_count} for item in items], "total": total}
+
 
 @router.post("/telegram-chat", response_model=AssistantChatResponse)
 async def telegram_assistant_chat(
@@ -172,32 +194,7 @@ async def telegram_assistant_chat(
     db: Session = Depends(get_db),
     client: AgentServiceClient = Depends(get_agent_service_client),
 ) -> AssistantChatResponse:
-    """Run the existing allowlisted HR assistant for a linked Telegram identity."""
-    expected = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
-    if not expected or not x_telegram_service_secret or not hmac.compare_digest(
-        expected, x_telegram_service_secret
-    ):
-        raise _unauthorized()
-
-    redis_url = os.getenv("REDIS_URL", "").strip()
-    if not redis_url:
-        raise HTTPException(status_code=503, detail="Telegram assistant unavailable")
-    redis = create_redis_client(redis_url)
-    try:
-        user_id = resolve_telegram_user(redis, payload.telegram_user_id)
-        if user_id is None:
-            raise _unauthorized()
-        user = db.get(User, user_id)
-        role = user.role.strip() if user and isinstance(user.role, str) else ""
-        if user is None or role not in _ALLOWED_ROLES:
-            unlink_user(redis, user_id)
-            raise _unauthorized()
-    finally:
-        redis.close()
-
-    # Telegram chat intentionally does not accept exam_template_id. The
-    # existing assistant preparation layer remains the authority for the
-    # allowlisted HR reporting intents and never receives candidate identity.
-    identity = AuthenticatedUser(user=user, role=role, session=None)  # type: ignore[arg-type]
-    request = AssistantChatRequest(message=payload.message)
+    """Run the existing allowlisted HR reporting workflow for a linked Telegram identity."""
+    identity = _resolve_telegram_hr(payload.telegram_user_id, db, x_telegram_service_secret)
+    request = AssistantChatRequest(message=payload.message, exam_template_id=payload.exam_template_id)
     return await assistant_chat(request, identity, db, client)
