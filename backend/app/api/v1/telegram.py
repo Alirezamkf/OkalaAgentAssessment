@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.api.dependencies.telegram_auth import get_telegram_staff_user
 from app.database.connection import get_db
 from app.models.exam_template import ExamTemplate
+from app.models.exam import Exam
 from app.models.user import User
 from app.domain.hr_roles import HRRole
 from app.schemas.hr_account_management import HRAccountCreateRequest, TechnicalSupportAccountCreateRequest
@@ -101,7 +102,6 @@ def telegram_create_technical_account(request: TechnicalSupportAccountCreateRequ
 def telegram_list_exams(user: User = Depends(get_telegram_staff_user), db: Session = Depends(get_db)) -> dict[str, list[dict[str, object]]]:
     if user.role not in {'HR', 'HRAdmin', 'HRManagement'}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Forbidden')
-    from app.models.exam import Exam
     exams = db.scalars(select(Exam).order_by(Exam.id.desc())).all()
     return {'items': [{'id': e.id, 'name': e.name, 'status': e.status.value} for e in exams]}
 
