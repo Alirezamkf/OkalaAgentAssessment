@@ -254,5 +254,19 @@ class DispatcherTests(unittest.TestCase):
         message.answer.assert_awaited_once_with("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
 
 
+    def test_voice_message_requires_speech_api_key(self):
+        message = AsyncMock()
+        message.voice = SimpleNamespace(file_size=100, file_id="voice-id")
+        dispatcher = create_dispatcher(Settings("test-token", "http://backend:8000", "test-secret"))
+        handler = next(
+            item.callback
+            for item in dispatcher.message.handlers
+            if item.callback.__name__ == "handle_voice_message"
+        )
+        self.run_async(handler(message))
+        message.answer.assert_awaited_once()
+        self.assertIn("OPENAI_API_KEY", message.answer.await_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()
