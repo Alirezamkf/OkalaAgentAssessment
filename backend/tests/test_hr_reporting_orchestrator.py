@@ -18,7 +18,7 @@ from app.integrations.agents.hr_reporting_contracts import (
 )
 from app.models.assessment_attempt import AttemptStatus
 from app.models.exam import Exam
-from app.schemas.exam_attempt_listing import RecordingCompleteness
+from app.services.attempt_status_counts import AttemptStatusCount, AttemptStatusCounts
 from app.services import hr_reporting_orchestrator as orchestrator
 from app.services.exam_score_statistics import ExamScoreStatistics
 from app.services.highest_event_count_report import HighestEventCountReport
@@ -54,21 +54,6 @@ def db():
         engine.dispose()
 
 
-def item(status=AttemptStatus.SUBMITTED, completeness=RecordingCompleteness.NONE):
-    # Deliberately populated sensitive fields prove only aggregates can cross
-    # the output boundary.
-    return SimpleNamespace(
-        attempt_id=991,
-        candidate_id=881,
-        first_name="CandidatePrivate",
-        last_name="NamePrivate",
-        email="private@example.test",
-        phone="+491234567",
-        status=status,
-        recording_completeness=completeness,
-    )
-
-
 def run(db, message, **kwargs):
     role = kwargs.pop("role", HRRole.HR)
     return orchestrator.prepare_hr_reporting(
@@ -89,14 +74,19 @@ def run(db, message, **kwargs):
         ("تعداد تلاش‌ها به تفکیک وضعیت", ReportingCategory.ATTEMPT_COUNTS_BY_STATUS),
         ("میانگین نمره آزمون", ReportingCategory.EXAM_SCORE_STATISTICS),
         ("بیشترین تعداد رخداد", ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT),
-        ("ضبط ناقص", ReportingCategory.RECORDING_COMPLETENESS),
     ],
 )
 def test_each_supported_category_returns_valid_contract(db, monkeypatch, message, category):
     monkeypatch.setattr(
         orchestrator,
-        "list_exam_attempts",
-        lambda _db, *, exam_id: [item()],
+        "load_attempt_status_counts",
+        lambda _db, *, exam_id: AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(
+                AttemptStatusCount(status, 1 if status is AttemptStatus.SUBMITTED else 0)
+                for status in AttemptStatus
+            ),
+        ),
     )
     monkeypatch.setattr(
         orchestrator,
@@ -131,15 +121,22 @@ def test_each_supported_category_returns_valid_contract(db, monkeypatch, message
 def test_status_counts_are_exam_scoped_and_do_not_use_global_aggregate(db, monkeypatch):
     calls = []
 
-    def scoped_listing(_db, *, exam_id):
+    def scoped_counts(_db, *, exam_id):
         calls.append(exam_id)
-        return [item(AttemptStatus.SUBMITTED)] if exam_id == 10 else [
-            item(AttemptStatus.CANCELLED), item(AttemptStatus.CANCELLED)
-        ]
+        return AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(
+                AttemptStatusCount(
+                    status,
+                    (1 if status is AttemptStatus.SUBMITTED else 0)
+                    if exam_id == 10
+                    else (2 if status is AttemptStatus.CANCELLED else 0),
+                )
+                for status in AttemptStatus
+            ),
+        )
 
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", scoped_listing)
-    global_aggregate = Mock(side_effect=AssertionError("global aggregate must not run"))
-    monkeypatch.setattr(orchestrator, "load_attempt_status_counts", global_aggregate, raising=False)
+    monkeypatch.setattr(orchestrator, "load_attempt_status_counts", scoped_counts)
 
     prepared = run(db, "تعداد تلاش‌ها به تفکیک وضعیت")
     payload = prepared.reporting_input.root.model_dump(mode="json")
@@ -149,7 +146,6 @@ def test_status_counts_are_exam_scoped_and_do_not_use_global_aggregate(db, monke
     counts = {row["status"]: row["count"] for row in payload["result"]["data"]["status_counts"]}
     assert counts["Submitted"] == 1
     assert counts["Cancelled"] == 0
-    global_aggregate.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -173,25 +169,11 @@ def test_status_counts_are_exam_scoped_and_do_not_use_global_aggregate(db, monke
             ("maximum_recorded_event_count", 5),
             ("maximum_recorded_event_count", 99),
         ),
-        (
-            "ضبط ناقص",
-            "recording_completeness",
-            ("Complete", 1),
-            ("Incomplete", 2),
-        ),
     ],
 )
 def test_each_category_contains_only_selected_exam_results(
     db, monkeypatch, message, category, selected_value, other_exam_value
 ):
-    def scoped_listing(_db, *, exam_id):
-        if exam_id == 10:
-            return [item(AttemptStatus.SUBMITTED, RecordingCompleteness.COMPLETE)]
-        return [
-            item(AttemptStatus.CANCELLED, RecordingCompleteness.INCOMPLETE),
-            item(AttemptStatus.CANCELLED, RecordingCompleteness.INCOMPLETE),
-        ]
-
     def scoped_scores(_db, exam_id):
         score = "31.00" if exam_id == 10 else "91.00"
         return ExamScoreStatistics(
@@ -210,7 +192,22 @@ def test_each_category_contains_only_selected_exam_results(
             tied_attempt_ids=(991,) if exam_id == 10 else (881, 882),
         )
 
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", scoped_listing)
+    monkeypatch.setattr(
+        orchestrator,
+        "load_attempt_status_counts",
+        lambda _db, *, exam_id: AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(
+                AttemptStatusCount(
+                    status,
+                    (1 if status is AttemptStatus.SUBMITTED else 0)
+                    if exam_id == 10
+                    else (2 if status is AttemptStatus.CANCELLED else 0),
+                )
+                for status in AttemptStatus
+            ),
+        ),
+    )
     monkeypatch.setattr(orchestrator, "load_exam_score_statistics", scoped_scores)
     monkeypatch.setattr(orchestrator, "load_highest_event_count_report", scoped_events)
 
@@ -231,21 +228,13 @@ def test_each_category_contains_only_selected_exam_results(
     elif category == "attempts_with_highest_event_count":
         assert payload["result"]["data"][selected_value[0]] == selected_value[1]
         assert payload["result"]["data"][selected_value[0]] != other_exam_value[1]
-    else:
-        counts = {
-            row["status"]: row["count"]
-            for row in payload["result"]["data"]["recording_counts"]
-        }
-        assert counts[selected_value[0]] == selected_value[1]
-        assert counts[other_exam_value[0]] == 0
-
     assert "881" not in str(payload)
     assert "882" not in str(payload)
 
 
 def test_unsupported_and_ambiguous_are_controlled_without_report_payload(db, monkeypatch):
     loader = Mock(side_effect=AssertionError("unsupported query must not load data"))
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", loader)
+    monkeypatch.setattr(orchestrator, "load_attempt_status_counts", loader)
     monkeypatch.setattr(orchestrator, "load_exam_score_statistics", loader)
     monkeypatch.setattr(orchestrator, "load_highest_event_count_report", loader)
 
@@ -253,10 +242,10 @@ def test_unsupported_and_ambiguous_are_controlled_without_report_payload(db, mon
     ambiguous = run(db, "میانگین نمره آزمون و ضبط ناقص")
 
     assert unsupported.classification.outcome.value == "unsupported"
-    assert unsupported.controlled_message
+    assert unsupported.controlled_message == orchestrator.UNSUPPORTED_QUERY_MESSAGE
     assert unsupported.reporting_input is None
     assert ambiguous.classification.outcome.value == "ambiguous"
-    assert ambiguous.controlled_message == orchestrator.AMBIGUOUS_QUERY_MESSAGE
+    assert ambiguous.controlled_message == orchestrator.UNSUPPORTED_QUERY_MESSAGE
     assert ambiguous.reporting_input is None
     loader.assert_not_called()
 
@@ -265,7 +254,7 @@ def test_unknown_exam_is_rejected_before_classification_or_data_load(db, monkeyp
     classifier = Mock(side_effect=AssertionError("must check exam first"))
     loader = Mock(side_effect=AssertionError("must check exam first"))
     monkeypatch.setattr(orchestrator, "classify_hr_query", classifier)
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", loader)
+    monkeypatch.setattr(orchestrator, "load_attempt_status_counts", loader)
 
     with pytest.raises(orchestrator.HRReportingExamNotFoundError):
         run(db, "تعداد تلاش‌ها به تفکیک وضعیت", exam_id=404)
@@ -281,7 +270,14 @@ def test_other_role_is_rejected(db):
 
 @pytest.mark.parametrize("role", list(HRRole))
 def test_each_approved_hr_role_is_accepted(db, monkeypatch, role):
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", lambda _db, *, exam_id: [])
+    monkeypatch.setattr(
+        orchestrator,
+        "load_attempt_status_counts",
+        lambda _db, *, exam_id: AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(AttemptStatusCount(status, 0) for status in AttemptStatus),
+        ),
+    )
 
     result = run(db, "تعداد تلاش‌ها به تفکیک وضعیت", role=role)
 
@@ -289,7 +285,14 @@ def test_each_approved_hr_role_is_accepted(db, monkeypatch, role):
 
 
 def test_empty_exam_data_maps_to_empty_contract_states(db, monkeypatch):
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", lambda _db, *, exam_id: [])
+    monkeypatch.setattr(
+        orchestrator,
+        "load_attempt_status_counts",
+        lambda _db, *, exam_id: AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(AttemptStatusCount(status, 0) for status in AttemptStatus),
+        ),
+    )
     monkeypatch.setattr(
         orchestrator,
         "load_exam_score_statistics",
@@ -304,19 +307,27 @@ def test_empty_exam_data_maps_to_empty_contract_states(db, monkeypatch):
     )
 
     status_result = run(db, "تعداد تلاش‌ها به تفکیک وضعیت").reporting_input.root.result
-    recording_result = run(db, "ضبط ناقص").reporting_input.root.result
+    recording_result = run(db, "ضبط ناقص")
     score_result = run(db, "میانگین نمره آزمون").reporting_input.root.result
     event_result = run(db, "بیشترین تعداد رخداد").reporting_input.root.result
 
     assert status_result.state == "available"
     assert sum(row.count for row in status_result.data.status_counts) == 0
-    assert recording_result.state == "empty"
+    assert recording_result.reporting_input is None
+    assert recording_result.controlled_message == orchestrator.RECORDING_REPORT_BLOCKED_MESSAGE
     assert score_result.state == "empty"
     assert event_result.state == "empty"
 
 
 def test_payload_contains_aggregates_only_and_omits_personal_data(db, monkeypatch):
-    monkeypatch.setattr(orchestrator, "list_exam_attempts", lambda _db, *, exam_id: [item()])
+    monkeypatch.setattr(
+        orchestrator,
+        "load_attempt_status_counts",
+        lambda _db, *, exam_id: AttemptStatusCounts(
+            state="available",
+            status_counts=tuple(AttemptStatusCount(status, 0) for status in AttemptStatus),
+        ),
+    )
 
     prepared = run(db, "تعداد تلاش‌ها به تفکیک وضعیت")
     payload = prepared.reporting_input.root.model_dump(mode="json")

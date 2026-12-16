@@ -16,13 +16,15 @@ interface ChatMessage {
   sender: 'user' | 'assistant';
   text: string;
   isGuardrailRefusal?: boolean;
+  reportAttemptIds?: number[];
+  reportExamId?: number;
 }
 
 const FAQ_CHIPS = [
-  'تلاش‌ها به تفکیک وضعیت چطور هستند؟',
-  'میانگین نمره آزمون چقدر است؟',
-  'بیشترین تعداد رخداد چقدر است؟',
-  'ضبط‌های ناقص چند مورد هستند؟',
+  'تعداد تلاش‌های این آزمون به تفکیک وضعیت چقدر است؟',
+  'میانگین، کمترین و بیشترین نمره این آزمون چقدر است؟',
+  'کدام تلاش‌ها بیشترین تعداد رخداد ثبت‌شده را دارند؟',
+  'کدام تلاش‌ها دارای ضبط ناقص هستند؟',
 ];
 
 export const ResultsView: React.FC = () => {
@@ -58,7 +60,7 @@ export const ResultsView: React.FC = () => {
     {
       id: 'init-1',
       sender: 'assistant',
-      text: 'سلام! من دستیار تحلیلی داده‌محور سامانه ارزیابی هستم. می‌توانید پرسش‌های آماری خود درباره نمرات، میانگین‌ها، وضعیت تکمیل و رخدادهای نظارتی ثبت‌شده را بپرسید.',
+      text: 'سلام! فقط درباره چهار گزارش AI-FR-04 پاسخ می‌دهم: تعداد تلاش‌ها به تفکیک وضعیت، آمار نمره آزمون، تلاش‌های دارای بیشترین رخداد و ضبط ناقص. گزارش ضبط ناقص تا تأیید قواعد وضعیت ضبط در دسترس نیست. پیش از ارسال پرسش، یک آزمون انتخاب کنید.',
     },
   ]);
 
@@ -158,13 +160,15 @@ export const ResultsView: React.FC = () => {
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const answer = await sendAssistantChatMessage(q, selectedExamId);
+      const response = await sendAssistantChatMessage(q, selectedExamId);
       setMessages((prev) => [
         ...prev,
         {
           id: 'a-' + nextChatMessageId.current++,
           sender: 'assistant',
-          text: answer,
+          text: response.answer,
+          reportAttemptIds: response.report_attempt_ids,
+          reportExamId: selectedExamId,
         },
       ]);
     } catch (error) {
@@ -344,7 +348,7 @@ export const ResultsView: React.FC = () => {
                 دستیار هوشمند پاسخگویی به نتایج ارزیابی (Data-Bound)
               </h2>
               <p className="hr-results__assistant-description">
-                پاسخ‌دهی دقیق بر پایه داده‌های آماری و گزارش‌های واقعی ثبت‌شده در سامانه
+                پاسخ‌گویی محدود به چهار گزارش مشخص AI-FR-04 برای آزمون انتخاب‌شده
               </p>
             </div>
           </div>
@@ -360,7 +364,7 @@ export const ResultsView: React.FC = () => {
             gavel
           </span>
           <span>
-            این دستیار فقط ارقام و رخدادهای ثبت‌شده را تحلیل می‌کند و از ارائه هرگونه نظر استخدامی یا قضاوت درباره صلاحیت داوطلبان خودداری می‌نماید.
+            این دستیار خارج از چهار گزارش AI-FR-04 تحلیل عمومی یا توصیه استخدامی ارائه نمی‌کند و درباره صلاحیت داوطلبان قضاوت نمی‌کند.
           </span>
         </div>
 
@@ -396,24 +400,49 @@ export const ResultsView: React.FC = () => {
 
         {/* Chat Log */}
         <div className="hr-results__chat-log" aria-busy={isSendingChat}>
-          {messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`hr-results__chat-message ${msg.sender === 'user' ? 'hr-results__chat-message--user' : 'hr-results__chat-message--assistant'}`}
-            >
+          {messages.map((msg) => {
+            const reportExam = results.find((result) => result.exam.id === msg.reportExamId);
+            const reportAttempts = (msg.reportAttemptIds ?? [])
+              .map((attemptId) => reportExam?.attempts.find((attempt) => attempt.backendAttemptId === attemptId))
+              .filter((attempt) => attempt !== undefined);
+            return (
               <div
-                className={`hr-results__chat-bubble ${
-                  msg.sender === 'user'
-                    ? 'hr-results__chat-bubble--user'
-                    : msg.isGuardrailRefusal
-                      ? 'hr-results__chat-bubble--refusal'
-                      : 'hr-results__chat-bubble--assistant'
-                }`}
+                key={msg.id}
+                className={`hr-results__chat-message ${msg.sender === 'user' ? 'hr-results__chat-message--user' : 'hr-results__chat-message--assistant'}`}
               >
-                {msg.text}
+                <div
+                  className={`hr-results__chat-bubble ${
+                    msg.sender === 'user'
+                      ? 'hr-results__chat-bubble--user'
+                      : msg.isGuardrailRefusal
+                        ? 'hr-results__chat-bubble--refusal'
+                        : 'hr-results__chat-bubble--assistant'
+                  }`}
+                >
+                  {msg.text}
+                  {reportAttempts.length > 0 && (
+                    <ul aria-label="تلاش‌های دارای بیشترین تعداد رخداد">
+                      {reportAttempts.map((attempt) => (
+                        <li key={attempt.backendAttemptId}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAttempt({
+                              examId: attempt.backendExamId,
+                              attemptId: attempt.backendAttemptId,
+                              examTitle: reportExam?.exam.name ?? '',
+                            })}
+                            className="text-primary underline"
+                          >
+                            {attempt.candidateName} · {toFa(attempt.eventsCount)} رخداد — مشاهده جزئیات
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {isSendingChat && (
             <div className="hr-results__chat-message hr-results__chat-message--assistant" aria-live="polite">
               <div className="hr-results__chat-bubble hr-results__chat-bubble--assistant">
@@ -451,7 +480,7 @@ export const ResultsView: React.FC = () => {
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               disabled={isSendingChat}
-              placeholder="پرسش آماری خود را درباره نتایج بنویسید (مثال: چند نفر بالای ۷۰ گرفتند؟)"
+              placeholder="فقط چهار گزارش پشتیبانی‌شده؛ مثلاً: میانگین، کمترین و بیشترین نمره این آزمون چقدر است؟"
               className="hr-results__chat-input"
             />
             <button

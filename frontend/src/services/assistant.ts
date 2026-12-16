@@ -14,6 +14,11 @@ export class AssistantChatError extends Error {
   }
 }
 
+export interface AssistantChatResponse {
+  answer: string;
+  report_attempt_ids: number[];
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -34,7 +39,7 @@ export function resolveAssistantExamId(
 export async function sendAssistantChatMessage(
   message: string,
   examId: number,
-): Promise<string> {
+): Promise<AssistantChatResponse> {
   if (!Number.isSafeInteger(examId) || examId < 1) {
     throw new AssistantChatError("invalid-request");
   }
@@ -69,10 +74,18 @@ export async function sendAssistantChatMessage(
     !isRecord(payload) ||
     typeof payload.answer !== "string" ||
     !payload.answer.trim() ||
-    payload.answer.length > 16000
+    payload.answer.length > 16000 ||
+    (payload.report_attempt_ids !== undefined &&
+      (!Array.isArray(payload.report_attempt_ids) ||
+        !payload.report_attempt_ids.every(
+          (id) => Number.isSafeInteger(id) && Number(id) > 0,
+        )))
   ) {
     throw new AssistantChatError("service");
   }
 
-  return payload.answer;
+  return {
+    answer: payload.answer,
+    report_attempt_ids: (payload.report_attempt_ids as number[] | undefined) ?? [],
+  };
 }

@@ -41,7 +41,7 @@ test("assistant chat posts message and selected numeric exam id through authenti
   const calls = [];
   globalThis.fetch = async (path, init) => {
     calls.push({ path, init, body: JSON.parse(init.body) });
-    return Response.json({ answer: "گزارش آماده است." });
+    return Response.json({ answer: "گزارش آماده است.", report_attempt_ids: [] });
   };
 
   const answer = await assistant.sendAssistantChatMessage(
@@ -49,7 +49,7 @@ test("assistant chat posts message and selected numeric exam id through authenti
     125,
   );
 
-  assert.equal(answer, "گزارش آماده است.");
+  assert.deepEqual(answer, { answer: "گزارش آماده است.", report_attempt_ids: [] });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path.toString(), "http://localhost:3000/api/v1/assistant/chat");
   assert.deepEqual(calls[0].body, {
@@ -67,6 +67,21 @@ test("exam selection accepts only real available positive safe integer IDs", () 
   assert.equal(assistant.resolveAssistantExamId("999", [12, 125]), null);
   assert.equal(assistant.resolveAssistantExamId("template-125", [12, 125]), null);
   assert.equal(assistant.resolveAssistantExamId("1.5", [12, 125]), null);
+});
+
+test("assistant response returns Backend-selected report attempt IDs separately", async () => {
+  installBrowser();
+  auth.setStaffSessionToken("opaque-token");
+  globalThis.fetch = async () => Response.json({
+    answer: "دو تلاش بیشترین رخداد را دارند.",
+    report_attempt_ids: [991, 992],
+  });
+
+  const result = await assistant.sendAssistantChatMessage("بیشترین تعداد رخداد", 125);
+  assert.deepEqual(result, {
+    answer: "دو تلاش بیشترین رخداد را دارند.",
+    report_attempt_ids: [991, 992],
+  });
 });
 
 test("invalid or absent exam selection sends no request", async () => {
@@ -94,7 +109,7 @@ test("typed and FAQ messages use the currently selected exam ID on each request"
   const calls = [];
   globalThis.fetch = async (_path, init) => {
     calls.push(JSON.parse(init.body));
-    return Response.json({ answer: "گزارش آماده است." });
+    return Response.json({ answer: "گزارش آماده است.", report_attempt_ids: [] });
   };
 
   const typedSelection = assistant.resolveAssistantExamId("12", [12, 125]);
@@ -104,4 +119,22 @@ test("typed and FAQ messages use the currently selected exam ID on each request"
 
   assert.deepEqual(calls.map((body) => body.exam_id), [12, 125]);
   assert.equal(calls.some((body) => "history" in body), false);
+});
+
+test("HR assistant FAQ contains exactly the four approved AI-FR-04 questions", async () => {
+  const source = await readFile(
+    new URL("../src/components/hr/ResultsView.tsx", import.meta.url),
+    "utf8",
+  );
+  const faq = source.match(/const FAQ_CHIPS = \[([\s\S]*?)\];/)?.[1];
+  assert.ok(faq);
+  const questions = [...faq.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(questions, [
+    "تعداد تلاش‌های این آزمون به تفکیک وضعیت چقدر است؟",
+    "میانگین، کمترین و بیشترین نمره این آزمون چقدر است؟",
+    "کدام تلاش‌ها بیشترین تعداد رخداد ثبت‌شده را دارند؟",
+    "کدام تلاش‌ها دارای ضبط ناقص هستند؟",
+  ]);
+  assert.doesNotMatch(source, /چند نفر بالای ۷۰ گرفتند؟/);
+  assert.match(source, /پیش از ارسال پرسش، یک آزمون انتخاب کنید/);
 });

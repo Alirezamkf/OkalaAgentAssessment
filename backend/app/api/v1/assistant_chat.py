@@ -94,4 +94,7 @@ async def assistant_chat(
         raise HTTPException(status_code=502, detail="Agent Service could not complete the request.") from None
     except (AgentServiceUnavailableError, AgentServiceAuthenticationNotConfiguredError):
         raise HTTPException(status_code=502, detail="Agent Service could not complete the request.") from None
-    return AssistantChatResponse(answer=result.explanation)
+    return AssistantChatResponse(
+        answer=result.explanation,
+        report_attempt_ids=list(preparation.report_attempt_ids),
+    )

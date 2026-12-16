@@ -357,10 +357,17 @@ def test_query_projects_only_status_and_count():
 
 
 def test_query_has_no_filter():
-    # The report is global. A ``where`` clause would be an unrequested dimension.
+    # The legacy global report omits an exam selector.
     query = build_attempt_status_count_query()
 
     assert not query.whereclause
+
+
+def test_query_can_be_scoped_to_the_selected_exam():
+    query = build_attempt_status_count_query(exam_id=125)
+
+    assert str(query.whereclause) == "assessment_attempts.exam_id = :exam_id_1"
+    assert query.compile().params == {"exam_id_1": 125}
 
 
 def test_query_groups_by_status():

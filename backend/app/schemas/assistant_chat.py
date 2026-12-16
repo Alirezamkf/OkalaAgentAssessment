@@ -19,6 +19,7 @@ class AssistantChatRequest(StrictModel):
 
 class AssistantChatResponse(StrictModel):
     answer: StrictStr = Field(min_length=1, max_length=16000)
+    report_attempt_ids: list[StrictInt] = Field(default_factory=list)
 
     @field_validator("answer")
     @classmethod

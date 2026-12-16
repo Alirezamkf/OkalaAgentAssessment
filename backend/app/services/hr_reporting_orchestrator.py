@@ -27,18 +27,12 @@ from app.integrations.agents.hr_reporting_contracts import (
     HighestEventCountData,
     HighestEventCountInput,
     NaturalLanguageReportingInput,
-    RecordingCompletenessAvailable,
-    RecordingCompletenessData,
-    RecordingCompletenessInput,
-    RecordingCompletenessStatus,
-    RecordingStatusCount,
 )
-from app.models.assessment_attempt import AttemptStatus
 from app.models.exam import Exam
-from app.schemas.exam_attempt_listing import RecordingCompleteness
-from app.services.exam_attempt_listing import list_exam_attempts
+from app.services.attempt_status_counts import load_attempt_status_counts
 from app.services.exam_score_statistics import load_exam_score_statistics
 from app.services.highest_event_count_report import load_highest_event_count_report
+from app.services.highest_event_count_report import HighestEventCountReport
 from app.services.hr_query_classifier import (
     ClassificationOutcome,
     ClassificationResult,
@@ -48,7 +42,9 @@ from app.services.hr_query_classifier import (
 from app.services.user_session import AuthenticatedUser
 
 
-AMBIGUOUS_QUERY_MESSAGE = "لطفاً فقط درباره یکی از گزارش‌های پشتیبانی‌شده سؤال کنید."
+RECORDING_REPORT_BLOCKED_MESSAGE = (
+    "گزارش ضبط ناقص تا زمان تأیید قواعد طبقه‌بندی وضعیت ضبط در دسترس نیست."
+)
 _ALLOWED_ROLES = frozenset(HRRole)
 
 
@@ -67,6 +63,7 @@ class HRReportingPreparation:
     classification: ClassificationResult
     reporting_input: NaturalLanguageReportingInput | None = None
     controlled_message: str | None = None
+    report_attempt_ids: tuple[int, ...] = ()
 
 
 def prepare_hr_reporting(
@@ -107,16 +104,34 @@ def prepare_hr_reporting(
     if classification.outcome is ClassificationOutcome.AMBIGUOUS:
         return HRReportingPreparation(
             classification=classification,
-            controlled_message=AMBIGUOUS_QUERY_MESSAGE,
+            controlled_message=UNSUPPORTED_QUERY_MESSAGE,
         )
 
     category = classification.category
     if category is None:  # defensive guard for the classifier's invariant
         raise RuntimeError("Supported classification has no reporting category")
-    report_input = _load_report(db, exam_id, category)
+    if category is ReportingCategory.RECORDING_COMPLETENESS:
+        # Issue #48 remains blocked: the product has not approved how persisted
+        # lifecycle states map to the three report states. Do not publish the
+        # listing service's current derived classification as an AI-FR-04 result.
+        return HRReportingPreparation(
+            classification=classification,
+            controlled_message=RECORDING_REPORT_BLOCKED_MESSAGE,
+        )
+    highest_event_report: HighestEventCountReport | None = None
+    if category is ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT:
+        highest_event_report = load_highest_event_count_report(db, exam_id=exam_id)
+    report_input = _load_report(
+        db, exam_id, category, highest_event_report=highest_event_report
+    )
     return HRReportingPreparation(
         classification=classification,
         reporting_input=report_input,
+        report_attempt_ids=(
+            highest_event_report.tied_attempt_ids
+            if highest_event_report is not None
+            else ()
+        ),
     )
 
 
@@ -124,24 +139,22 @@ def _load_report(
     db: Session,
     exam_id: int,
     category: ReportingCategory,
+    *,
+    highest_event_report: HighestEventCountReport | None = None,
 ) -> NaturalLanguageReportingInput:
     if category is ReportingCategory.ATTEMPT_COUNTS_BY_STATUS:
-        # The existing status aggregate is intentionally global. Reuse the
-        # established per-exam listing predicate, then project only status
-        # counts into the Agent contract.
-        attempts = list_exam_attempts(db, exam_id=exam_id)
-        counts = {status: 0 for status in AttemptStatus}
-        for attempt in attempts:
-            counts[attempt.status] += 1
+        # Use the grouped SQL aggregate to avoid materializing attempt and
+        # candidate details. AI-FR-04 requests are always scoped to one exam.
+        status_counts = load_attempt_status_counts(db, exam_id=exam_id)
         result = AttemptCountsByStatusAvailable(
             state="available",
             data=AttemptCountsByStatusData(
                 status_counts=[
                     AttemptStatusCount(
-                        status=ContractAttemptStatus(status.value),
-                        count=counts[status],
+                        status=ContractAttemptStatus(item.status.value),
+                        count=item.count,
                     )
-                    for status in AttemptStatus
+                    for item in status_counts.status_counts
                 ]
             ),
         )
@@ -173,7 +186,9 @@ def _load_report(
         )
 
     if category is ReportingCategory.ATTEMPTS_WITH_HIGHEST_EVENT_COUNT:
-        report = load_highest_event_count_report(db, exam_id=exam_id)
+        report = highest_event_report or load_highest_event_count_report(
+            db, exam_id=exam_id
+        )
         if report.state == "empty":
             result = EmptyReportResult(state="empty")
         else:
@@ -186,37 +201,6 @@ def _load_report(
             )
         return NaturalLanguageReportingInput(
             root=HighestEventCountInput(category=category.value, result=result)
-        )
-
-    if category is ReportingCategory.RECORDING_COMPLETENESS:
-        # This established listing owns the persisted recording classification
-        # (Complete / Incomplete / None). Aggregate its enum values only; names,
-        # contact details, IDs, event details and decisions are not serialized.
-        attempts = list_exam_attempts(db, exam_id=exam_id)
-        if not attempts:
-            result = EmptyReportResult(state="empty")
-        else:
-            counts = {value: 0 for value in RecordingCompleteness}
-            for attempt in attempts:
-                counts[attempt.recording_completeness] += 1
-            result = RecordingCompletenessAvailable(
-                state="available",
-                data=RecordingCompletenessData(
-                    recording_counts=[
-                        RecordingStatusCount(
-                            status=RecordingCompletenessStatus(
-                                "No Recording"
-                                if value is RecordingCompleteness.NONE
-                                else value.value
-                            ),
-                            count=counts[value],
-                        )
-                        for value in RecordingCompleteness
-                    ]
-                ),
-            )
-        return NaturalLanguageReportingInput(
-            root=RecordingCompletenessInput(category=category.value, result=result)
         )
 
     raise ValueError("Unsupported AI-FR-04 reporting category")

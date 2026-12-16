@@ -8,10 +8,9 @@ aggregates them by status, and returns a frozen result. It does not classify the
 HR query (Issue #44), does not call the Agent Service, does not authorize, and
 persists nothing.
 
-The count is global: every attempt in the table, with no exam, date, candidate,
-or other filter. PRD AI-FR-04 (page 10) attaches an exam only to the
-score-statistics category («نمره یک آزمون»); the status category carries no such
-qualifier, so a filter here would answer a question the PRD never asked.
+The legacy caller may request a global aggregate. AI-FR-04 reporting passes the
+selected ``exam_id`` and receives only the six grouped status counts for that
+exam; no attempt entity or candidate detail is materialized.
 
 Authorization boundary
 ----------------------
@@ -163,29 +162,32 @@ def _coerce_status(value: object) -> AttemptStatus:
         raise UnknownAttemptStatusError() from None
 
 
-def build_attempt_status_count_query() -> Select:
+def build_attempt_status_count_query(*, exam_id: int | None = None) -> Select:
     """Build the read-only aggregate over the attempt status column.
 
     Only the status column is selected, alongside the row count, so no attempt
     entity is loaded and no other column can reach the result through a mapping
-    mistake. There is deliberately no ``where`` clause: the report is global.
+    mistake. When supplied, ``exam_id`` restricts the aggregate to that exam.
     """
 
-    return select(AssessmentAttempt.status, func.count()).group_by(
-        AssessmentAttempt.status
-    )
+    query = select(AssessmentAttempt.status, func.count())
+    if exam_id is not None:
+        query = query.where(AssessmentAttempt.exam_id == exam_id)
+    return query.group_by(AssessmentAttempt.status)
 
 
-def load_attempt_status_counts(db: Session) -> AttemptStatusCounts:
+def load_attempt_status_counts(
+    db: Session, *, exam_id: int | None = None
+) -> AttemptStatusCounts:
     """Return the AI-FR-04 attempt counts for all six statuses.
 
-    The count is global: every persisted attempt, with no filter. A status with
-    no attempts is reported as ``0`` rather than omitted, so the result always
-    holds six entries; an attempts table with no rows therefore yields six zeros.
+    A status with no attempts is reported as ``0`` rather than omitted, so the
+    result always holds six entries. Supplying ``exam_id`` scopes the report to
+    the selected exam; omitting it preserves the existing global report caller.
     """
 
     try:
-        rows = db.execute(build_attempt_status_count_query()).all()
+        rows = db.execute(build_attempt_status_count_query(exam_id=exam_id)).all()
     except LookupError as exc:
         # The ORM enum is declared with validate_strings=True, so SQLAlchemy
         # rejects an unapproved stored value while it processes the result rows,

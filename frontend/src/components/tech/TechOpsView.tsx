@@ -54,8 +54,8 @@ export const TechOpsView: React.FC = () => {
             onClick={() => setTechOpsTab(tab.id)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-bold whitespace-nowrap ${
               techOpsTab === tab.id
-                ? 'bg-[#28252E] text-white'
-                : 'bg-surface text-text-secondary'
+                ? 'bg-[#28252E] text-white shadow-sm'
+                : 'bg-surface text-text-secondary hover:bg-surface-card hover:text-text-main'
             }`}
           >
             <span className="material-symbols-outlined text-[16px]">{tab.icon}</span>
