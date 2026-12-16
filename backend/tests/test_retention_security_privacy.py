@@ -1058,6 +1058,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # explanation; only Backend-computed category data reaches the Agent,
         # never candidate/attempt identifiers, PII, answers, or recording data.
         "/api/v1/assistant/chat",
+        # Telegram account-linking routes are HR-authenticated or bot-secret
+        # protected. They manage a short-lived pairing challenge and account
+        # mapping only; they expose no candidate or assessment information.
+        "/api/v1/telegram/challenge",
+        "/api/v1/telegram/confirm",
+        "/api/v1/telegram/link",
+        "/api/v1/telegram/resolve",
+        # The Telegram assistant proxy resolves an existing HR account and
+        # delegates to the existing allowlisted assistant contract only.
+        "/api/v1/assistant/telegram-chat",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
