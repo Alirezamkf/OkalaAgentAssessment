@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import io
 import logging
 import os
 import re
@@ -25,6 +26,7 @@ class Settings:
     token: str
     backend_url: str
     shared_secret: str
+    speech_api_key: str = ""
     redis_url: str = "redis://redis:6379/0"
     frontend_url: str = ""
 
@@ -35,6 +37,7 @@ def load_settings() -> Settings:
     shared_secret = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
     redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0").strip()
     frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    speech_api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN must be set")
     if not shared_secret:
@@ -43,7 +46,7 @@ def load_settings() -> Settings:
         raise RuntimeError("BACKEND_URL must be an HTTP(S) URL")
     if not redis_url.startswith(("redis://", "rediss://")):
         raise RuntimeError("REDIS_URL must be a Redis URL")
-    return Settings(token, backend_url, shared_secret, redis_url, frontend_url)
+    return Settings(token, backend_url, shared_secret, speech_api_key, redis_url, frontend_url)
 
 
 def _state_key(telegram_user_id: int) -> str:
@@ -504,24 +507,72 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
         await clear_state(_state_key(user_id))
         await message.answer("مرحله مکالمه معتبر نیست. لطفاً /new_exam را دوباره اجرا کنید.")
 
+
+    async def transcribe_voice(message: Message) -> str | None:
+        if not settings.speech_api_key:
+            await message.answer("دریافت پیام صوتی فعال نیست؛ مدیر سیستم باید OPENAI_API_KEY را در تنظیمات محیطی بات قرار دهد.")
+            return None
+        voice = message.voice
+        if voice is None or (voice.file_size is not None and voice.file_size > 20 * 1024 * 1024):
+            await message.answer("حجم پیام صوتی بیش از حد مجاز است. لطفاً یک پیام کوتاه‌تر ارسال کنید.")
+            return None
+        try:
+            telegram_file = await message.bot.get_file(voice.file_id)
+            if not telegram_file.file_path:
+                raise ValueError("Telegram voice file path is missing")
+            audio_buffer = io.BytesIO()
+            await message.bot.download_file(telegram_file.file_path, destination=audio_buffer)
+            audio = audio_buffer.getvalue()
+            if not audio or len(audio) > 20 * 1024 * 1024:
+                await message.answer("فایل صوتی خالی یا بزرگ‌تر از حد مجاز است.")
+                return None
+            async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as speech_client:
+                response = await speech_client.post(
+                    "https://api.openai.com/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {settings.speech_api_key}"},
+                    data={"model": "gpt-4o-mini-transcribe", "language": "fa", "response_format": "json"},
+                    files={"file": ("voice.ogg", audio, "audio/ogg")},
+                )
+                response.raise_for_status()
+                transcript = response.json().get("text")
+            if not isinstance(transcript, str) or not transcript.strip():
+                await message.answer("متن قابل تشخیصی از پیام صوتی دریافت نشد. لطفاً دوباره واضح‌تر ارسال کنید.")
+                return None
+            return transcript.strip()
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            logger.warning("Telegram voice transcription failed (%s)", type(error).__name__)
+            await message.answer("تبدیل پیام صوتی به متن ناموفق بود. لطفاً کمی بعد دوباره تلاش کنید.")
+            return None
+
+    async def process_user_text(message: Message, text: str) -> None:
+        if message.from_user is None or not text.strip():
+            await message.answer("پیام قابل پردازش نیست.")
+            return
+        user_id = message.from_user.id
+        try:
+            state = await get_state(_state_key(user_id))
+            if state is not None:
+                await handle_candidate_text(message, user_id, text.strip(), state)
+                return
+            await natural_language_report(message, text.strip())
+        except Exception as error:
+            logger.warning("Telegram text processing failed (%s)", type(error).__name__)
+            await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+
+    @dispatcher.message(F.voice)
+    async def handle_voice_message(message: Message) -> None:
+        transcript = await transcribe_voice(message)
+        if transcript is None:
+            return
+        await message.answer(f"متن تشخیص‌داده‌شده: «{transcript}»")
+        await process_user_text(message, transcript)
+
     @dispatcher.message(F.text & ~F.text.startswith("/"))
     async def handle_text_message(message: Message) -> None:
         if message.from_user is None or not message.text:
             await message.answer("پیام متنی معتبر نیست.")
             return
-        user_id = message.from_user.id
-        text = message.text.strip()
-        try:
-            state = await get_state(_state_key(user_id))
-            if state is not None:
-                await handle_candidate_text(message, user_id, text, state)
-                return
-            await natural_language_report(message, text)
-            return
-        except Exception as error:
-            logger.warning("Telegram text handler failed (%s)", type(error).__name__)
-            await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
-            return
+        await process_user_text(message, message.text.strip())
 
     @dispatcher.message()
     async def handle_unsupported_message(message: Message) -> None:
