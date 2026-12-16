@@ -5,6 +5,7 @@ import {
   decisionIneligibilityReason,
   formatDecisionTimestamp,
   getAttemptDetails,
+  getAttemptRecordingMedia,
   recordAttemptDecision,
   type AttemptDetailsViewModel,
   type RecordableDecision,
@@ -44,6 +45,16 @@ function displayTime(value: string | null): string {
   return formatDecisionTimestamp(value);
 }
 
+function recordingAvailabilityMessage(value: string | undefined): string {
+  if (!value) return 'ضبطی برای این منبع ثبت نشده است.';
+  const [status, availability] = value.split(':');
+  if (availability === 'absent') return 'ضبطی برای این منبع ثبت نشده است.';
+  if (availability === 'incomplete') return 'فایل ضبط ناقص است و قابل پخش نیست.';
+  if (availability === 'unavailable') return 'فایل ضبط در دسترس نیست.';
+  if (status !== 'Completed') return 'ضبط این منبع هنوز نهایی نشده است.';
+  return 'فایل نهایی برای پخش بارگذاری نشد.';
+}
+
 function decisionErrorMessage(error: unknown): string {
   const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
   if (status === 401) return 'نشست شما معتبر نیست؛ دوباره وارد شوید.';
@@ -69,6 +80,7 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
   const [decisionError, setDecisionError] = useState<{ key: string; message: string } | null>(null);
   const [decisionSuccess, setDecisionSuccess] = useState<{ key: string; message: string } | null>(null);
   const [pendingDecision, setPendingDecision] = useState<{ key: string; decision: RecordableDecision } | null>(null);
+  const [recordingView, setRecordingView] = useState<{ key: string; loading: boolean; message: string | null; statuses: Record<string, string>; urls: Partial<Record<'webcam' | 'screen', string>> }>({ key: '', loading: false, message: null, statuses: {}, urls: {} });
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -88,6 +100,37 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
     });
     return () => controller.abort();
   }, [selectedExamId, selectedAttemptId, requestKey]);
+
+  useEffect(() => {
+    if (selectedExamId === undefined || selectedAttemptId === undefined || result.key !== requestKey || result.state !== 'ready') return;
+    const controller = new AbortController();
+    const objectUrls: string[] = [];
+    void getAttemptRecordingMedia(selectedExamId, selectedAttemptId, controller.signal).then(({ recordings, media }) => {
+      if (controller.signal.aborted) return;
+      const urls: Partial<Record<'webcam' | 'screen', string>> = {};
+      for (const source of ['webcam', 'screen'] as const) {
+        const blob = media[source];
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          urls[source] = url;
+          objectUrls.push(url);
+        }
+      }
+      setRecordingView({
+        key: requestKey,
+        loading: false,
+        message: null,
+        statuses: Object.fromEntries(recordings.map((item) => [item.source, `${item.status ?? 'Absent'}:${item.availability}`])),
+        urls,
+      });
+    }).catch(() => {
+      if (!controller.signal.aborted) setRecordingView({ key: requestKey, loading: false, message: 'وضعیت یا فایل ویدئو قابل دریافت نیست.', statuses: {}, urls: {} });
+    });
+    return () => {
+      controller.abort();
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [requestKey, result.key, result.state, selectedAttemptId, selectedExamId]);
 
   if (!attempt) return null;
   const currentDetail = selection && result.key === requestKey ? result.detail : null;
@@ -266,6 +309,20 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
                     </tr>)}</tbody>
                   </table></div>
                 )}
+              </section>
+
+              <section className="hr-attempt-modal__events" aria-label="ویدئوهای ضبط‌شده">
+                <h3>ویدئوهای ضبط‌شده</h3>
+                {recordingView.key !== requestKey || recordingView.loading ? <p role="status">در حال دریافت ویدئوها…</p> : null}
+                {recordingView.message && <p role="status">{recordingView.message}</p>}
+                {(['webcam', 'screen'] as const).map((source) => {
+                  const url = recordingView.key === requestKey ? recordingView.urls[source] : undefined;
+                  const status = recordingView.key === requestKey ? recordingView.statuses[source] : undefined;
+                  return <div key={source} className="space-y-2 py-3">
+                    <h4>{source === 'webcam' ? 'فیلم وب‌کم داوطلب' : 'فیلم Screen Share داوطلب'}</h4>
+                    {url ? <video key={`${requestKey}:${source}`} src={url} controls playsInline preload="metadata" className="w-full max-h-[360px] rounded-lg bg-black" /> : <p>{recordingAvailabilityMessage(status)}</p>}
+                  </div>;
+                })}
               </section>
 
               <section className="hr-attempt-modal__events">

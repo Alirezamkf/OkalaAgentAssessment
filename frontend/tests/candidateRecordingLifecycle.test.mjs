@@ -55,7 +55,7 @@ test("finalization runs before submission so the attempt is still live", () => {
 test("the timer path reaches the same completion handler", () => {
   // Both completion paths must share one guarded handler, or one of them could
   // skip finalization or finalize twice.
-  const timerEffect = source.slice(source.indexOf("if (step === 'exam' && examSecondsLeft === 0)"));
+  const timerEffect = source.slice(source.indexOf("if (step === 'exam' && interactionPermitted && examSecondsLeft === 0)"));
   assert.ok(
     timerEffect.includes("handleFinishExam()"),
     "the timer-expiry path must call handleFinishExam",
@@ -122,4 +122,17 @@ test("webcam and screen are finalized independently", () => {
     failureIndex > loopStart,
     "failure handling must be inside the per-source loop",
   );
+});
+
+test("the live webcam preview uses the recorder stream without requesting another device", () => {
+  assert.ok(source.includes("video.srcObject = stream"));
+  assert.ok(source.includes("muted playsInline"));
+  assert.ok(source.includes("getUserMedia({ video: true, audio: false })"));
+});
+
+test("recording source loss blocks interaction and reports through the existing session API", () => {
+  assert.ok(source.includes("addEventListener('ended'"));
+  assert.ok(source.includes("reportCandidateRecordingInterruption(invitationToken, candidateSession, source)"));
+  assert.ok(source.includes("setInteractionPermitted(false)"));
+  assert.ok(source.includes("if (interactionPermitted) setExamSecondsLeft"));
 });

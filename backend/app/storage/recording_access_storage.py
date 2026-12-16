@@ -1,10 +1,10 @@
-"""Provider-independent lookup contract for HR recording access.
+"""Private storage contract used to authorize and stream HR recording media.
 
-Concrete storage providers are deliberately not selected here. The interface
-returns availability only: it must never return a URL, filesystem path,
-credential, signed token, or provider-specific object.
+Implementations never expose a URL, filesystem path, credential, signed token,
+or provider-specific object through an API response.
 """
 
+from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 
 
@@ -35,5 +35,17 @@ class RecordingResourceStorage(Protocol):
         Implementations must return True only when the final playback object
         exists and storage finalization has completed successfully.
         """
+
+        ...
+
+    def finalized_size(self, reference: str) -> int | None:
+        """Return the size of an available finalized resource, if present."""
+
+        ...
+
+    def stream_finalized_resource(
+        self, reference: str, start: int, length: int, chunk_size: int = 1024 * 1024
+    ) -> Iterator[bytes]:
+        """Stream a bounded byte range without exposing its storage path."""
 
         ...

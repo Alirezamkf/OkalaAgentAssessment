@@ -1156,7 +1156,7 @@ def add_recording(
     return recording
 
 
-def test_submission_finalizes_both_recording_sources(db, clock):
+def test_submission_marks_recordings_without_stored_media_as_failed(db, clock):
     world = seed_world(db)
     webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
     screen = add_recording(db, world.attempt.id, "screen", RecordingStatus.RECORDING)
@@ -1164,8 +1164,8 @@ def test_submission_finalizes_both_recording_sources(db, clock):
     response = submit(db, clock)
 
     assert response.status is AttemptStatus.SUBMITTED
-    assert webcam.status is RecordingStatus.COMPLETED
-    assert screen.status is RecordingStatus.COMPLETED
+    assert webcam.status is RecordingStatus.FAILED
+    assert screen.status is RecordingStatus.FAILED
     assert webcam.ended_at == BASE
     assert screen.ended_at == BASE
     assert stored_status(db, world.attempt.id) is AttemptStatus.SUBMITTED
@@ -1174,7 +1174,7 @@ def test_submission_finalizes_both_recording_sources(db, clock):
 @pytest.mark.parametrize(
     "other_status", [RecordingStatus.INTERRUPTED, RecordingStatus.FAILED]
 )
-def test_recording_sources_finalize_independently_without_changing_attempt_status(
+def test_recording_sources_without_stored_media_fail_independently_without_changing_attempt_status(
     db, clock, other_status
 ):
     world = seed_world(db)
@@ -1183,14 +1183,14 @@ def test_recording_sources_finalize_independently_without_changing_attempt_statu
 
     finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
 
-    assert webcam.status is RecordingStatus.COMPLETED
+    assert webcam.status is RecordingStatus.FAILED
     assert webcam.ended_at == BASE
-    assert screen.status is other_status
-    assert screen.ended_at is None
+    assert screen.status is RecordingStatus.FAILED
+    assert screen.ended_at == (BASE if other_status is RecordingStatus.INTERRUPTED else None)
     assert world.attempt.status is AttemptStatus.IN_PROGRESS
 
 
-def test_recovered_recording_gap_is_finalized_normally(db, clock, monkeypatch):
+def test_recovered_recording_gap_without_stored_media_is_not_completed(db, clock, monkeypatch):
     world = seed_world(db)
     webcam = add_recording(db, world.attempt.id, "webcam", RecordingStatus.RECORDING)
     monkeypatch.setattr(interruption_service, "_utc_now", clock)
@@ -1214,7 +1214,7 @@ def test_recovered_recording_gap_is_finalized_normally(db, clock, monkeypatch):
         db, world.attempt.id, now_fn=lambda: finalization_instant
     )
 
-    assert webcam.status is RecordingStatus.COMPLETED
+    assert webcam.status is RecordingStatus.FAILED
     assert webcam.ended_at == finalization_instant
     assert world.attempt.status is AttemptStatus.IN_PROGRESS
 
@@ -1274,7 +1274,7 @@ def test_missing_recording_rows_are_not_created(db, clock):
     ).scalar_one() == 0
 
 
-def test_repeated_recording_finalization_preserves_original_end_times(
+def test_repeated_failed_recording_finalization_preserves_original_end_times(
     db, clock, monkeypatch
 ):
     world = seed_world(db)
@@ -1289,7 +1289,7 @@ def test_repeated_recording_finalization_preserves_original_end_times(
     clock.advance(60)
     finalize_attempt_recordings(db, world.attempt.id, now_fn=clock)
 
-    assert webcam.status is RecordingStatus.COMPLETED
-    assert screen.status is RecordingStatus.COMPLETED
+    assert webcam.status is RecordingStatus.FAILED
+    assert screen.status is RecordingStatus.FAILED
     assert (webcam.ended_at, screen.ended_at) == original_ends == (BASE, BASE)
     assert transaction_calls == []

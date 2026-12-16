@@ -638,7 +638,7 @@ def test_cancellation_preserves_hr_decision_and_score(client, db) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_active_recordings_are_completed_for_a_cancelled_attempt(client, db) -> None:
+def test_active_recordings_without_stored_media_fail_on_attempt_cancellation(client, db) -> None:
     headers, exam = seed_actor_and_exam(db, status=ExamStatus.PUBLISHED)
     attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
     make_recording(db, attempt, source="webcam", status=RecordingStatus.RECORDING)
@@ -648,7 +648,7 @@ def test_active_recordings_are_completed_for_a_cancelled_attempt(client, db) -> 
 
     assert response.status_code == 200
     recordings = stored_recordings(db, attempt.id)
-    assert {r.status for r in recordings} == {RecordingStatus.COMPLETED}
+    assert {r.status for r in recordings} == {RecordingStatus.FAILED}
     assert all(r.ended_at is not None for r in recordings)
 
 

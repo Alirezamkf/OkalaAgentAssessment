@@ -113,6 +113,7 @@ from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_event import AttemptEvent, AttemptEventType
+from app.services.recording_finalization import finalize_attempt_recordings
 from app.services import recording_interruption
 from app.services.official_score_calculation import (
     OfficialScoreCalculationError,
@@ -645,6 +646,7 @@ def process_expired_recording_interruption(
         # ``completed_at`` instant from the same server reading. It is committed
         # before scoring is invoked below.
         recording_interruption._apply_budget(attempt, intervals, now)
+        finalize_attempt_recordings(db, attempt_id, now_fn=lambda: now)
         db.flush()
         db.commit()
 

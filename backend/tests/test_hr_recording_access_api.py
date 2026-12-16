@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
 
 URL = "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings"
+MEDIA_URL = URL + "/{source}/media"
 PASSWORD_HASH = "not-used-by-session-validation"
 
 
@@ -42,6 +43,12 @@ class FakeStorage:
             from app.storage.recording_access_storage import RecordingResourceStorageError
             raise RecordingResourceStorageError("private provider failure")
         return self.finalized
+
+    def finalized_size(self, reference):
+        return len(b"private-webm") if self.finalized else None
+
+    def stream_finalized_resource(self, reference, start, length, chunk_size=1024 * 1024):
+        return iter((b"private-webm"[start:start + length],))
 
 
 @pytest.fixture
@@ -181,6 +188,30 @@ def test_non_hr_and_missing_authentication_are_rejected(client, db):
     missing = http.get(URL.format(exam_id=100, attempt_id=11))
     assert denied.status_code == 401
     assert missing.status_code == 401
+
+
+def test_hr_media_endpoint_supports_authenticated_byte_ranges(client, db):
+    http, _ = client
+    db.execute(text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) VALUES (9, 11, 'webcam', 'Completed', 'private-webcam-ref')"))
+    db.commit()
+
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers={**auth(db), "Range": "bytes=2-5"},
+    )
+
+    assert response.status_code == 206
+    assert response.content == b"ivat"
+    assert response.headers["content-range"] == "bytes 2-5/12"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert "private-webcam-ref" not in response.text
+
+
+def test_hr_media_endpoint_rejects_missing_auth_and_cross_exam_attempt(client, db):
+    http, _ = client
+    path = MEDIA_URL.format(exam_id=100, attempt_id=22, source="webcam")
+    assert http.get(path).status_code == 401
+    assert http.get(path, headers=auth(db)).status_code == 404
 
 
 def test_technical_support_is_not_authorized(client, db):

@@ -10,9 +10,9 @@ attempt ``In Progress`` while that union is within budget, transitions it to
 server-controlled deadline by the union of the recording pauses.
 
 It does not capture media, run the assessment timer, expose an endpoint, detect an
-expired budget on a schedule, deliver notifications, assemble or transcode media
-segments, or transition an attempt for any reason other than the budget. The
-expired-interruption batch belongs to Issue #141 and is deliberately absent here;
+expired budget on a schedule, deliver notifications, or transcode media. When
+the budget makes the attempt terminal, it delegates stored-media finalization to
+``recording_finalization``. The expired-interruption batch belongs to Issue #141;
 scheduling that batch belongs to Issue #139.
 
 Authority
@@ -137,9 +137,9 @@ suite, which is out of scope for this issue.
 
 Privacy
 -------
-Nothing here reads or writes candidate answers, question content, recording
-bytes, storage references, or invitation tokens. Log lines, where any exist,
-carry only the attempt id, the source name, and a duration.
+Nothing here reads or writes candidate answers, question content, or invitation
+tokens. The delegated terminal finalizer handles recording bytes and private
+storage references; log lines carry only the attempt id, source, and duration.
 """
 
 from __future__ import annotations
@@ -155,6 +155,7 @@ from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
 from app.models.attempt_event import AttemptEvent, AttemptEventType
 from app.models.exam import Exam
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
+from app.services.recording_finalization import finalize_attempt_recordings
 
 # The cumulative *recording* interruption budget for the whole attempt, in
 # seconds. Exactly this many seconds is still within budget; anything strictly
@@ -789,7 +790,8 @@ def report_source_unavailable(
     db.flush()
 
     intervals = load_outage_intervals(db, attempt_id)
-    _apply_budget(attempt, intervals, now)
+    if _apply_budget(attempt, intervals, now):
+        finalize_attempt_recordings(db, attempt_id, now_fn=lambda: now)
     db.flush()
 
     return InterruptionResult(
@@ -872,7 +874,8 @@ def report_source_recovered(
     # observe the crossing. Issue #141 owns the bounded *batch* that catches a
     # crossing with no request at all; it does not own this synchronous report.
     if exceeds_budget(cumulative_union_duration(intervals, now)):
-        _apply_budget(attempt, intervals, now)
+        if _apply_budget(attempt, intervals, now):
+            finalize_attempt_recordings(db, attempt_id, now_fn=lambda: now)
         db.flush()
         return InterruptionResult(
             outcome=InterruptionOutcome.BUDGET_EXHAUSTED,

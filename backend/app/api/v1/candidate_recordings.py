@@ -59,7 +59,7 @@ from app.services.recording_session import (
     retry_failed_source,
     transition_source,
 )
-from app.services.candidate_recording_media import persist_chunk
+from app.services.candidate_recording_media import finalize_recording, persist_chunk
 from app.models.recording_metadata import RecordingMetadata
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
@@ -149,7 +149,14 @@ def finalize_candidate_recording(
             return {"completed": True, "status": RecordingStatus.COMPLETED.value}
         if recording.status is not RecordingStatus.RECORDING:
             raise _invalid_transition()
+        reference, file_size, media_type = finalize_recording(
+            attempt_id=attempt.id, source=source.value
+        )
+        # Completed is written only after the atomic final file exists.
+        recording.storage_reference = reference
         transition_source(db, attempt.id, source, RecordingStatus.COMPLETED)
+        recording.file_size_bytes = file_size
+        recording.media_type = media_type
         db.commit()
         return {"completed": True, "status": RecordingStatus.COMPLETED.value}
     except HTTPException:

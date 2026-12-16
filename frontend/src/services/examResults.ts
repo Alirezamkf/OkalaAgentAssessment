@@ -219,6 +219,42 @@ export async function getAttemptDetails(examId: number, attemptId: number, signa
   };
 }
 
+export type RecordingSourceAvailability = {
+  source: "webcam" | "screen";
+  status: string | null;
+  availability: "available" | "incomplete" | "unavailable" | "absent";
+  access_mode: "live" | "playback" | null;
+};
+
+export async function getAttemptRecordingMedia(
+  examId: number,
+  attemptId: number,
+  signal?: AbortSignal,
+): Promise<{ recordings: RecordingSourceAvailability[]; media: Partial<Record<"webcam" | "screen", Blob>> }> {
+  const response = await authenticatedApiRequest(
+    `/api/v1/hr/exams/${examId}/attempts/${attemptId}/recordings`,
+    { cache: "no-store", signal },
+  );
+  if (!response.ok) throw new Error("Recording availability could not be loaded");
+  const availability = await response.json() as { recordings: RecordingSourceAvailability[] };
+  const media: Partial<Record<"webcam" | "screen", Blob>> = {};
+  await Promise.all(availability.recordings.map(async (recording) => {
+    if (recording.availability !== "available" || recording.access_mode !== "playback") return;
+    try {
+      const streamResponse = await authenticatedApiRequest(
+        `/api/v1/hr/exams/${examId}/attempts/${attemptId}/recordings/${recording.source}/media`,
+        { cache: "no-store", signal },
+      );
+      if (!streamResponse.ok) return;
+      const blob = await streamResponse.blob();
+      if (blob.type.startsWith("video/") && (recording.source === "webcam" || recording.source === "screen")) {
+        media[recording.source] = blob;
+      }
+    } catch { /* one unavailable source must not hide the other recording */ }
+  }));
+  return { recordings: availability.recordings, media };
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

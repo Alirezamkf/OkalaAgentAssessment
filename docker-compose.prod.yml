@@ -22,8 +22,10 @@ services:
       AGENT_SERVICE_URL: http://agent-service:8001
       AGENT_SERVICE_SHARED_SECRET: ${AGENT_SERVICE_SHARED_SECRET:-}
       PROFILE_IMAGE_STORAGE_DIRECTORY: /var/lib/okala/profile-images
+      CANDIDATE_RECORDING_STORAGE_DIR: /var/lib/okala/recordings
     volumes:
       - profile_images:/var/lib/okala/profile-images
+      - candidate_recordings:/var/lib/okala/recordings
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -105,5 +107,6 @@ networks:
     driver: bridge
 
 volumes:
+  candidate_recordings:
   postgres_data:
   profile_images:

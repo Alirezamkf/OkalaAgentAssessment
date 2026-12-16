@@ -230,7 +230,7 @@ def start_sources(client, token, session_id):
         ).status_code == 200
 
 
-def upload_chunk(client, token, session_id, source, index, payload=b"webm-bytes"):
+def upload_chunk(client, token, session_id, source, index, payload=b"\x1a\x45\xdf\xa3webm-bytes"):
     return client.post(
         CHUNK_ENDPOINT,
         data={
@@ -318,7 +318,7 @@ def test_finalize_after_submission_is_refused_but_submission_survived(client, db
     response = finalize(client, seeded["token"], session_id, "webcam")
 
     assert response.status_code == 409
-    assert statuses(db)["webcam"] is RecordingStatus.COMPLETED
+    assert statuses(db)["webcam"] is RecordingStatus.FAILED
 
 
 def test_chunk_upload_after_submission_is_refused(client, db):
@@ -363,6 +363,7 @@ def test_finalize_one_source_leaves_the_other_recording(client, db):
     seeded = seed(db)
     session_id = uuid4()
     start_sources(client, seeded["token"], session_id)
+    assert upload_chunk(client, seeded["token"], session_id, "webcam", 0).status_code == 200
 
     assert finalize(client, seeded["token"], session_id, "webcam").status_code == 200
 
@@ -398,13 +399,8 @@ def test_other_browser_cannot_finalize(client, db):
     assert statuses(db)["webcam"] is RecordingStatus.RECORDING
 
 
-def test_finalize_after_a_source_never_uploaded_a_chunk_still_completes_only_that_source(client, db):
-    """Recording -> Completed is an allowed transition even with no chunk.
-
-    The contract does not require a stored chunk before a source may complete,
-    so this succeeds. What matters here is that it touches only the source it
-    names: the other source stays Recording.
-    """
+def test_finalize_after_a_source_never_uploaded_a_chunk_is_refused(client, db):
+    """A source without a stored media file must never be marked Completed."""
 
     seeded = seed(db)
     session_id = uuid4()
@@ -412,8 +408,8 @@ def test_finalize_after_a_source_never_uploaded_a_chunk_still_completes_only_tha
 
     response = finalize(client, seeded["token"], session_id, "webcam")
 
-    assert response.status_code == 200
-    assert statuses(db)["screen"] is RecordingStatus.RECORDING
+    assert response.status_code == 409
+    assert statuses(db) == {"webcam": RecordingStatus.RECORDING, "screen": RecordingStatus.RECORDING}
 
 def test_submission_at_the_exact_deadline_is_refused(client, db):
     """An In Progress attempt past its deadline cannot be submitted by the candidate.
@@ -426,6 +422,7 @@ def test_submission_at_the_exact_deadline_is_refused(client, db):
     seeded = seed(db)
     session_id = uuid4()
     start_sources(client, seeded["token"], session_id)
+    assert upload_chunk(client, seeded["token"], session_id, "webcam", 0).status_code == 200
     assert finalize(client, seeded["token"], session_id, "webcam").status_code == 200
 
     # Move the attempt past its deadline, as the timer reaching zero implies.
