@@ -26,8 +26,22 @@ export default function HrTelegramPage() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let active = true;
+    authenticatedApiRequest("/api/v1/telegram/link", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("status");
+        return (await response.json()) as { linked?: boolean };
+      })
+      .then((payload) => {
+        if (active) setStatus(payload.linked ? "linked" : "unlinked");
+      })
+      .catch(() => {
+        if (active) setStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function confirmLink(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
