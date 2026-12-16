@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import Image from "next/image";
 import { authenticatedApiRequest } from "../../lib/staffAuth";
 import type { UserRole } from "../../types";
 
@@ -24,14 +23,15 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
   onLogout,
   onDashboard,
 }) => {
-  const [profileImageUrl, setProfileImageUrl] = useState<string | null>(null);
-  const [profileImageFailed, setProfileImageFailed] = useState(false);
+  const [profileImageState, setProfileImageState] = useState<{
+    source: string | null;
+    url: string | null;
+    failed: boolean;
+  }>({ source: null, url: null, failed: false });
 
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    setProfileImageUrl(null);
-    setProfileImageFailed(false);
 
     if (profileImage) {
       authenticatedApiRequest(
@@ -49,11 +49,13 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
           const imageBlob = await response.blob();
           if (!controller.signal.aborted) {
             objectUrl = URL.createObjectURL(imageBlob);
-            setProfileImageUrl(objectUrl);
+            setProfileImageState({ source: profileImage, url: objectUrl, failed: false });
           }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setProfileImageFailed(true);
+          if (!controller.signal.aborted) {
+            setProfileImageState({ source: profileImage, url: null, failed: true });
+          }
         });
     }
 
@@ -62,6 +64,12 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [profileImage]);
+
+  const currentProfileImage = profileImageState.source === (profileImage ?? null)
+    ? profileImageState
+    : null;
+  const profileImageUrl = currentProfileImage?.url ?? null;
+  const profileImageFailed = currentProfileImage?.failed ?? false;
 
   const initials = userName
     .trim()
@@ -79,7 +87,13 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
               src={profileImageUrl}
               alt={userName}
               className="staff-header__avatar"
-              onError={() => setProfileImageFailed(true)}
+              onError={() => {
+                setProfileImageState((current) =>
+                  current.source === profileImage
+                    ? { ...current, failed: true }
+                    : current,
+                );
+              }}
             />
           ) : (
             <span className="staff-header__avatar staff-header__avatar--fallback" aria-label={userName}>
