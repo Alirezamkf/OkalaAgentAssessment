@@ -61,7 +61,7 @@ class DispatcherTests(unittest.TestCase):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[8].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[9].callback(message))
         message.answer.assert_awaited_once_with(
             "این نوع پیام پشتیبانی نمی‌شود. /help"
         )
