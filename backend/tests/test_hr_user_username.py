@@ -17,7 +17,10 @@ def test_hr_user_has_exactly_the_approved_columns() -> None:
         "role",
         "profile_image_reference",
         "is_system_account",
+        "telegram_access_key_hash",
     }
+
+    assert User.__table__.c.telegram_access_key_hash.nullable is True
 
 
 def test_username_is_required_and_database_unique() -> None:
