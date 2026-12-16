@@ -1132,6 +1132,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings/{source}/media",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
