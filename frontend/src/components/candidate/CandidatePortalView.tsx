@@ -2116,15 +2116,7 @@ export const CandidatePortalView: React.FC = () => {
                 </div>
               )}
               <div className="space-y-2">
-                {camReady ? (
-                  <video
-                    ref={previewVideoRef}
-                    muted
-                    playsInline
-                    className="w-full max-h-56 rounded-xl bg-slate-950 object-contain"
-                    aria-label="پیش‌نمایش زنده وب‌کم"
-                  />
-                ) : (
+                {!camReady && (
                   <p className="text-[12px] text-text-muted">
                     پیش‌نمایش وب‌کم پس از فعال بودن ضبط نمایش داده می‌شود.
                   </p>
