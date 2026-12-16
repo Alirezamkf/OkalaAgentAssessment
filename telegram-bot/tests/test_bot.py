@@ -54,7 +54,7 @@ class DispatcherTests(unittest.TestCase):
         message = AsyncMock()
         asyncio.run(self.dispatcher.message.handlers[7].callback(message))
         message.answer.assert_awaited_once_with(
-            "برای اتصال حساب، /link را ارسال کنید. برای راهنما /help را ببینید."
+            "برای پرسش از دستیار، از /ask استفاده کنید. برای راهنما /help را ببینید."
         )
 
     def test_unsupported_message_fallback_returns_help_hint(self):
