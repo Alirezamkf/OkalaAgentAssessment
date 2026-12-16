@@ -199,6 +199,7 @@ def test_per_event_details_keep_types_order_timestamps_and_duration_values(db, m
         AttemptEventType.IDLE,
     ]
     assert [event.duration_seconds for event in row.events] == [12, 0, None, 30]
+    assert [event.event_id for event in row.events] == [1, 2, 3, 4]
     assert row.events[0].occurred_at.isoformat() == "2026-12-01T11:31:00+03:30"
     assert "private" not in repr(row.events)
 
@@ -220,6 +221,7 @@ def test_event_details_are_scoped_to_exported_attempts_only(db, monkeypatch):
 
     events = export.prepare_exam_attempt_export(db, exam_id=100).attempts[0].events
     assert [event.event_type for event in events] == [AttemptEventType.TAB_HIDDEN]
+    assert [event.event_id for event in events] == [1]
 
 
 def test_naive_database_event_timestamps_are_treated_as_utc(db, monkeypatch):

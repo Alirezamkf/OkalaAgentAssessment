@@ -206,6 +206,35 @@
   padding-bottom: 3rem;
 }
 
+.candidate-portal .candidate-webcam-overlay {
+  position: absolute;
+  z-index: 20;
+  top: 4.75rem;
+  right: 0.75rem;
+  width: 6.5rem;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--candidate-border);
+  border-radius: 0.9rem;
+  background: #171717;
+  box-shadow: 0 5px 18px rgb(30 30 30 / 16%);
+  pointer-events: none;
+}
+
+@media (min-width: 1400px) {
+  .candidate-portal .candidate-webcam-overlay {
+    position: fixed;
+    right: max(0.75rem, calc((100vw - 72rem) / 2 - 7.5rem));
+  }
+}
+
+.candidate-portal .candidate-webcam-overlay__video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .candidate-portal .shadow-lg {
   box-shadow: 0 12px 32px var(--candidate-shadow);
 }
@@ -384,6 +413,13 @@
 
   .candidate-portal .candidate-main {
     padding: 1.5rem 1rem 2rem;
+  }
+
+  .candidate-portal .candidate-webcam-overlay {
+    top: 4.5rem;
+    right: 0.5rem;
+    width: 3.75rem;
+    border-radius: 0.65rem;
   }
 
   .candidate-portal .candidate-exam-card {

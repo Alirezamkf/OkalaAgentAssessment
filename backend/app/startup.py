@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 
 from app.core.config import load_initial_hr_management_credentials
+from app.api.dependencies.profile_images import get_profile_image_service
 from app.database.connection import SessionLocal
 from app.services.initial_hr_management import bootstrap_initial_hr_management
 
@@ -26,6 +27,7 @@ def initialize_database() -> None:
             db,
             username=username,
             password=password.get_secret_value(),
+            profile_image_service=get_profile_image_service(),
         )
 
 

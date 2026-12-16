@@ -1,9 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useApp } from '../../context/AppContext';
-import { QuestionAssistantPanel } from './QuestionAssistantPanel';
-import type { ExamTemplate, TemplateQuestion } from '../../types';
-import { toFa } from '../../utils/persian';
-import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useApp } from "../../context/AppContext";
+import { QuestionAssistantPanel } from "./QuestionAssistantPanel";
+import type { ExamTemplate, TemplateQuestion } from "../../types";
+import { toFa } from "../../utils/persian";
+import { AuthenticatedQuestionImage } from "../common/AuthenticatedQuestionImage";
 import {
   ExamTemplateApiError,
   MAX_OPTIONS,
@@ -23,8 +29,8 @@ import {
   updateTemplateQuestion,
   uploadQuestionImage,
   validateQuestionImageFile,
-} from '../../services/examTemplates';
-import '../../styles/hr/templates.css';
+} from "../../services/examTemplates";
+import "../../styles/hr/templates.css";
 
 /** One editable option row in the question modal. */
 interface OptionDraft {
@@ -39,12 +45,15 @@ const nextOptionKey = () => `opt-${(optionKeySeed += 1)}`;
 
 const emptyOption = (isCorrect: boolean): OptionDraft => ({
   key: nextOptionKey(),
-  option_text: '',
+  option_text: "",
   is_correct: isCorrect,
 });
 
 /** Two blank options, the Backend minimum, with the first one marked correct. */
-const blankOptions = (): OptionDraft[] => [emptyOption(true), emptyOption(false)];
+const blankOptions = (): OptionDraft[] => [
+  emptyOption(true),
+  emptyOption(false),
+];
 
 const questionImageLoader = (reference: string, signal: AbortSignal) =>
   fetchQuestionImage(reference, signal);
@@ -72,17 +81,21 @@ export const TemplatesView: React.FC = () => {
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState("");
 
   // ---- Content drawer ------------------------------------------------------
-  const [drawerTemplate, setDrawerTemplate] = useState<ExamTemplate | null>(null);
-  const [drawerQuestions, setDrawerQuestions] = useState<TemplateQuestion[]>([]);
+  const [drawerTemplate, setDrawerTemplate] = useState<ExamTemplate | null>(
+    null,
+  );
+  const [drawerQuestions, setDrawerQuestions] = useState<TemplateQuestion[]>(
+    [],
+  );
   const [isLoadingDrawer, setIsLoadingDrawer] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
   // ---- Rename dialog -------------------------------------------------------
   const [renameTarget, setRenameTarget] = useState<ExamTemplate | null>(null);
-  const [renameInput, setRenameInput] = useState('');
+  const [renameInput, setRenameInput] = useState("");
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
 
@@ -92,23 +105,29 @@ export const TemplatesView: React.FC = () => {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // ---- Template editor -----------------------------------------------------
-  const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
-  const [editingTemplate, setEditingTemplate] = useState<ExamTemplate | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draftDescription, setDraftDescription] = useState('');
+  const [editorMode, setEditorMode] = useState<"create" | "edit" | null>(null);
+  const [editingTemplate, setEditingTemplate] = useState<ExamTemplate | null>(
+    null,
+  );
+  const [draftName, setDraftName] = useState("");
+  const [draftDescription, setDraftDescription] = useState("");
   const [isSavingTemplate, setIsSavingTemplate] = useState(false);
-  const [templateSaveError, setTemplateSaveError] = useState<string | null>(null);
-  const [editorQuestions, setEditorQuestions] = useState<TemplateQuestion[]>([]);
+  const [templateSaveError, setTemplateSaveError] = useState<string | null>(
+    null,
+  );
+  const [editorQuestions, setEditorQuestions] = useState<TemplateQuestion[]>(
+    [],
+  );
   const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [busyQuestionId, setBusyQuestionId] = useState<number | null>(null);
 
   // ---- Question modal ------------------------------------------------------
   const [questionModal, setQuestionModal] = useState<
-    { mode: 'create' } | { mode: 'edit'; question: TemplateQuestion } | null
+    { mode: "create" } | { mode: "edit"; question: TemplateQuestion } | null
   >(null);
-  const [qText, setQText] = useState('');
-  const [qScore, setQScore] = useState('1');
+  const [qText, setQText] = useState("");
+  const [qScore, setQScore] = useState("1");
   const [qOptions, setQOptions] = useState<OptionDraft[]>(blankOptions);
   const [qImageReference, setQImageReference] = useState<string | null>(null);
   const [qImageName, setQImageName] = useState<string | null>(null);
@@ -132,7 +151,9 @@ export const TemplatesView: React.FC = () => {
       } catch (error) {
         if (signal?.aborted) return;
         setListError(
-          error instanceof Error ? error.message : 'دریافت فهرست قالب‌ها ناموفق بود.',
+          error instanceof Error
+            ? error.message
+            : "دریافت فهرست قالب‌ها ناموفق بود.",
         );
       } finally {
         if (!signal?.aborted) setIsLoading(false);
@@ -161,14 +182,17 @@ export const TemplatesView: React.FC = () => {
     return templates.filter(
       (template) =>
         template.name.toLowerCase().includes(query) ||
-        (template.description ?? '').toLowerCase().includes(query),
+        (template.description ?? "").toLowerCase().includes(query),
     );
   }, [templates, searchQuery]);
 
   const stats = useMemo(
     () => ({
       total,
-      pageQuestions: templates.reduce((sum, template) => sum + template.question_count, 0),
+      pageQuestions: templates.reduce(
+        (sum, template) => sum + template.question_count,
+        0,
+      ),
       onPage: templates.length,
     }),
     [templates, total],
@@ -187,7 +211,9 @@ export const TemplatesView: React.FC = () => {
       setDrawerQuestions(await listTemplateQuestions(template.id));
     } catch (error) {
       setDrawerError(
-        error instanceof Error ? error.message : 'دریافت سؤالات قالب ناموفق بود.',
+        error instanceof Error
+          ? error.message
+          : "دریافت سؤالات قالب ناموفق بود.",
       );
     } finally {
       setIsLoadingDrawer(false);
@@ -197,20 +223,20 @@ export const TemplatesView: React.FC = () => {
   // ---- Template create / edit ---------------------------------------------
 
   const openCreateTemplate = () => {
-    setEditorMode('create');
+    setEditorMode("create");
     setEditingTemplate(null);
-    setDraftName('');
-    setDraftDescription('');
+    setDraftName("");
+    setDraftDescription("");
     setEditorQuestions([]);
     setTemplateSaveError(null);
     setQuestionsError(null);
   };
 
   const openEditTemplate = async (template: ExamTemplate) => {
-    setEditorMode('edit');
+    setEditorMode("edit");
     setEditingTemplate(template);
     setDraftName(template.name);
-    setDraftDescription(template.description ?? '');
+    setDraftDescription(template.description ?? "");
     setEditorQuestions([]);
     setTemplateSaveError(null);
     setQuestionsError(null);
@@ -219,7 +245,9 @@ export const TemplatesView: React.FC = () => {
       setEditorQuestions(await listTemplateQuestions(template.id));
     } catch (error) {
       setQuestionsError(
-        error instanceof Error ? error.message : 'دریافت سؤالات قالب ناموفق بود.',
+        error instanceof Error
+          ? error.message
+          : "دریافت سؤالات قالب ناموفق بود.",
       );
     } finally {
       setIsLoadingQuestions(false);
@@ -232,7 +260,9 @@ export const TemplatesView: React.FC = () => {
       setQuestionsError(null);
     } catch (error) {
       setQuestionsError(
-        error instanceof Error ? error.message : 'دریافت سؤالات قالب ناموفق بود.',
+        error instanceof Error
+          ? error.message
+          : "دریافت سؤالات قالب ناموفق بود.",
       );
     }
   };
@@ -240,7 +270,7 @@ export const TemplatesView: React.FC = () => {
   const handleSaveTemplate = async () => {
     const name = draftName.trim();
     if (!name) {
-      setTemplateSaveError('عنوان قالب آزمون الزامی است.');
+      setTemplateSaveError("عنوان قالب آزمون الزامی است.");
       return;
     }
     if (name.length > TEMPLATE_NAME_MAX_LENGTH) {
@@ -254,14 +284,17 @@ export const TemplatesView: React.FC = () => {
     setTemplateSaveError(null);
     const description = draftDescription.trim();
     try {
-      if (editorMode === 'create') {
+      if (editorMode === "create") {
         const created = await createExamTemplate({
           name,
           description: description || null,
         });
-        showToast(`قالب «${created.name}» ایجاد شد. اکنون سؤالات را اضافه کنید.`, 'success');
+        showToast(
+          `قالب «${created.name}» ایجاد شد. اکنون سؤالات را اضافه کنید.`,
+          "success",
+        );
         // Stay in the editor on the new template so questions can be added next.
-        setEditorMode('edit');
+        setEditorMode("edit");
         setEditingTemplate(created);
         setEditorQuestions([]);
         setPage(1);
@@ -274,12 +307,12 @@ export const TemplatesView: React.FC = () => {
           description: description || null,
         });
         setEditingTemplate(updated);
-        showToast('تغییرات قالب آزمون ذخیره شد.', 'success');
+        showToast("تغییرات قالب آزمون ذخیره شد.", "success");
         await loadTemplates(page);
       }
     } catch (error) {
       setTemplateSaveError(
-        error instanceof Error ? error.message : 'ذخیره قالب آزمون ناموفق بود.',
+        error instanceof Error ? error.message : "ذخیره قالب آزمون ناموفق بود.",
       );
     } finally {
       setIsSavingTemplate(false);
@@ -292,7 +325,7 @@ export const TemplatesView: React.FC = () => {
     if (!renameTarget) return;
     const name = renameInput.trim();
     if (!name) {
-      setRenameError('عنوان جدید نمی‌تواند خالی باشد.');
+      setRenameError("عنوان جدید نمی‌تواند خالی باشد.");
       return;
     }
     setIsRenaming(true);
@@ -300,12 +333,16 @@ export const TemplatesView: React.FC = () => {
     try {
       const updated = await updateExamTemplate(renameTarget.id, { name });
       setTemplates((prev) =>
-        prev.map((template) => (template.id === updated.id ? updated : template)),
+        prev.map((template) =>
+          template.id === updated.id ? updated : template,
+        ),
       );
       setRenameTarget(null);
-      showToast(`نام قالب به «${updated.name}» تغییر یافت.`, 'success');
+      showToast(`نام قالب به «${updated.name}» تغییر یافت.`, "success");
     } catch (error) {
-      setRenameError(error instanceof Error ? error.message : 'تغییر نام ناموفق بود.');
+      setRenameError(
+        error instanceof Error ? error.message : "تغییر نام ناموفق بود.",
+      );
     } finally {
       setIsRenaming(false);
     }
@@ -320,7 +357,7 @@ export const TemplatesView: React.FC = () => {
     try {
       await deleteExamTemplate(deleteTarget.id);
       setDeleteTarget(null);
-      showToast('قالب آزمون حذف شد.', 'success');
+      showToast("قالب آزمون حذف شد.", "success");
       // Deleting the last row of a page would leave it empty, so step back.
       const nextPage = templates.length === 1 && page > 1 ? page - 1 : page;
       await loadTemplates(nextPage);
@@ -329,10 +366,10 @@ export const TemplatesView: React.FC = () => {
       // rather than cascading, so the message has to explain what to do.
       setDeleteError(
         error instanceof ExamTemplateApiError && error.status === 409
-          ? 'این قالب در یک آزمون استفاده شده است. ابتدا آزمون‌های مرتبط را حذف یا به قالب دیگری منتقل کنید.'
+          ? "این قالب در یک آزمون استفاده شده است. ابتدا آزمون‌های مرتبط را حذف یا به قالب دیگری منتقل کنید."
           : error instanceof Error
             ? error.message
-            : 'حذف قالب ناموفق بود.',
+            : "حذف قالب ناموفق بود.",
       );
     } finally {
       setIsDeleting(false);
@@ -342,9 +379,9 @@ export const TemplatesView: React.FC = () => {
   // ---- Question modal ------------------------------------------------------
 
   const openCreateQuestion = () => {
-    setQuestionModal({ mode: 'create' });
-    setQText('');
-    setQScore('1');
+    setQuestionModal({ mode: "create" });
+    setQText("");
+    setQScore("1");
     setQOptions(blankOptions());
     setQImageReference(null);
     setQImageName(null);
@@ -352,7 +389,7 @@ export const TemplatesView: React.FC = () => {
   };
 
   const openEditQuestion = (question: TemplateQuestion) => {
-    setQuestionModal({ mode: 'edit', question });
+    setQuestionModal({ mode: "edit", question });
     setQText(question.question_text);
     setQScore(String(question.score));
     // Options are ordered by position as the Backend returns them.
@@ -376,10 +413,12 @@ export const TemplatesView: React.FC = () => {
     setQuestionModal(null);
   };
 
-  const handleImageSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = event.target.files?.[0];
     // Reset immediately so re-picking the same file fires change again.
-    event.target.value = '';
+    event.target.value = "";
     if (!file) return;
 
     const preflight = validateQuestionImageFile(file);
@@ -398,7 +437,7 @@ export const TemplatesView: React.FC = () => {
       setQImageName(file.name);
     } catch (error) {
       setQuestionError(
-        error instanceof Error ? error.message : 'بارگذاری تصویر ناموفق بود.',
+        error instanceof Error ? error.message : "بارگذاری تصویر ناموفق بود.",
       );
     } finally {
       setIsUploadingImage(false);
@@ -410,7 +449,7 @@ export const TemplatesView: React.FC = () => {
 
     const text = qText.trim();
     if (!text) {
-      setQuestionError('متن صورت سؤال نمی‌تواند خالی باشد.');
+      setQuestionError("متن صورت سؤال نمی‌تواند خالی باشد.");
       return;
     }
     if (text.length > QUESTION_TEXT_MAX_LENGTH) {
@@ -421,7 +460,7 @@ export const TemplatesView: React.FC = () => {
     }
     const score = Number(qScore);
     if (!Number.isSafeInteger(score) || score <= 0) {
-      setQuestionError('بارم سؤال باید یک عدد صحیح مثبت باشد.');
+      setQuestionError("بارم سؤال باید یک عدد صحیح مثبت باشد.");
       return;
     }
     if (qOptions.length < MIN_OPTIONS || qOptions.length > MAX_OPTIONS) {
@@ -431,10 +470,14 @@ export const TemplatesView: React.FC = () => {
       return;
     }
     if (qOptions.some((option) => !option.option_text.trim())) {
-      setQuestionError('متن همه گزینه‌ها را وارد کنید.');
+      setQuestionError("متن همه گزینه‌ها را وارد کنید.");
       return;
     }
-    if (qOptions.some((option) => option.option_text.length > OPTION_TEXT_MAX_LENGTH)) {
+    if (
+      qOptions.some(
+        (option) => option.option_text.length > OPTION_TEXT_MAX_LENGTH,
+      )
+    ) {
       setQuestionError(
         `متن هر گزینه نباید بیشتر از ${toFa(OPTION_TEXT_MAX_LENGTH)} نویسه باشد.`,
       );
@@ -444,7 +487,7 @@ export const TemplatesView: React.FC = () => {
     if (correctCount !== 1) {
       // The Backend enforces exactly one correct option; a multi-correct payload
       // is rejected outright, so it is caught here before the request.
-      setQuestionError('دقیقاً یک گزینه باید به‌عنوان پاسخ صحیح انتخاب شود.');
+      setQuestionError("دقیقاً یک گزینه باید به‌عنوان پاسخ صحیح انتخاب شود.");
       return;
     }
 
@@ -457,7 +500,7 @@ export const TemplatesView: React.FC = () => {
     setIsSavingQuestion(true);
     setQuestionError(null);
     try {
-      if (questionModal?.mode === 'edit') {
+      if (questionModal?.mode === "edit") {
         const questionId = questionModal.question.id;
         // `options` is supplied, so this is a wholesale replacement of the
         // option collection, which is exactly what the editor shows.
@@ -467,12 +510,15 @@ export const TemplatesView: React.FC = () => {
           image_reference: qImageReference,
           options,
         });
-        showToast('سؤال به‌روزرسانی شد.', 'success');
+        showToast("سؤال به‌روزرسانی شد.", "success");
       } else {
         // `position` must be unique per template, so a new question goes to the
         // end of the current list.
         const nextPosition =
-          editorQuestions.reduce((max, question) => Math.max(max, question.position), 0) + 1;
+          editorQuestions.reduce(
+            (max, question) => Math.max(max, question.position),
+            0,
+          ) + 1;
         await createTemplateQuestion(editingTemplate.id, {
           question_text: text,
           score,
@@ -480,14 +526,14 @@ export const TemplatesView: React.FC = () => {
           position: nextPosition,
           options,
         });
-        showToast('سؤال جدید به قالب اضافه شد.', 'success');
+        showToast("سؤال جدید به قالب اضافه شد.", "success");
       }
       setQuestionModal(null);
       await refreshEditorQuestions(editingTemplate.id);
       await loadTemplates(page);
     } catch (error) {
       setQuestionError(
-        error instanceof Error ? error.message : 'ذخیره سؤال ناموفق بود.',
+        error instanceof Error ? error.message : "ذخیره سؤال ناموفق بود.",
       );
     } finally {
       setIsSavingQuestion(false);
@@ -500,12 +546,12 @@ export const TemplatesView: React.FC = () => {
     setQuestionsError(null);
     try {
       await deleteTemplateQuestion(editingTemplate.id, question.id);
-      showToast('سؤال از قالب حذف شد.', 'success');
+      showToast("سؤال از قالب حذف شد.", "success");
       await refreshEditorQuestions(editingTemplate.id);
       await loadTemplates(page);
     } catch (error) {
       setQuestionsError(
-        error instanceof Error ? error.message : 'حذف سؤال ناموفق بود.',
+        error instanceof Error ? error.message : "حذف سؤال ناموفق بود.",
       );
     } finally {
       setBusyQuestionId(null);
@@ -529,7 +575,10 @@ export const TemplatesView: React.FC = () => {
     const moving = editorQuestions[index];
     const neighbour = editorQuestions[targetIndex];
     const parkingPosition =
-      editorQuestions.reduce((max, question) => Math.max(max, question.position), 0) + 1;
+      editorQuestions.reduce(
+        (max, question) => Math.max(max, question.position),
+        0,
+      ) + 1;
 
     setBusyQuestionId(moving.id);
     setQuestionsError(null);
@@ -548,7 +597,7 @@ export const TemplatesView: React.FC = () => {
       setQuestionsError(
         error instanceof Error
           ? `جابه‌جایی سؤال ناموفق بود: ${error.message}`
-          : 'جابه‌جایی سؤال ناموفق بود.',
+          : "جابه‌جایی سؤال ناموفق بود.",
       );
       // Re-read so the list shows the real persisted order, whatever it is now.
       await refreshEditorQuestions(editingTemplate.id);
@@ -568,9 +617,9 @@ export const TemplatesView: React.FC = () => {
       <div className="hr-templates__header">
         <div>
           <h1 className="hr-templates__title">مدیریت قالب‌های آزمون</h1>
-          <p className="hr-templates__description">
+          {/* <p className="hr-templates__description">
             بانک سؤال تخصصی قابل استفاده مجدد؛ هر قالب منبع سؤال آزمون است و ویرایش آن، آزمون‌های جاری داوطلبان را تغییر نمی‌دهد
-          </p>
+          </p> */}
         </div>
 
         <button
@@ -578,7 +627,9 @@ export const TemplatesView: React.FC = () => {
           onClick={openCreateTemplate}
           className="hr-templates__create-button"
         >
-          <span className="material-symbols-outlined hr-templates__create-icon">add</span>
+          <span className="material-symbols-outlined hr-templates__create-icon">
+            add
+          </span>
           <span>ایجاد قالب جدید</span>
         </button>
       </div>
@@ -594,7 +645,10 @@ export const TemplatesView: React.FC = () => {
             قالب‌ها قابل استفاده مجدد و بدون قفل هستند
           </p>
           <p className="hr-templates__stability-copy">
-            هنگام ساخت دعوت‌نامه، سؤالات قالب در یک نسخه اختصاصی برای همان داوطلب کپی می‌شوند. بنابراین ویرایش یا افزودن سؤال در قالب، آزمون‌های در جریان را تغییر نمی‌دهد و قالب برای آزمون‌های بعدی آزاد است.
+            هنگام ساخت دعوت‌نامه، سؤالات قالب در یک نسخه اختصاصی برای همان
+            داوطلب کپی می‌شوند. بنابراین ویرایش یا افزودن سؤال در قالب،
+            آزمون‌های در جریان را تغییر نمی‌دهد و قالب برای آزمون‌های بعدی آزاد
+            است.
           </p>
         </div>
       </div>
@@ -609,29 +663,36 @@ export const TemplatesView: React.FC = () => {
             </p>
           </div>
           <div className="hr-templates__stat-icon-box hr-templates__stat-icon-box--total">
-            <span className="material-symbols-outlined hr-templates__stat-icon">folder_copy</span>
+            <span className="material-symbols-outlined hr-templates__stat-icon">
+              folder_copy
+            </span>
           </div>
         </div>
 
         <div className="hr-templates__stat-card">
           <div>
-            <p className="hr-templates__stat-label">سؤالات ثبت‌شده در این صفحه</p>
+            <p className="hr-templates__stat-label">
+              سؤالات ثبت‌شده در این صفحه
+            </p>
             <p className="hr-templates__stat-value hr-templates__stat-value--editable">
               {toFa(stats.pageQuestions)} سؤال
             </p>
           </div>
           <div className="hr-templates__stat-icon-box hr-templates__stat-icon-box--editable">
-            <span className="material-symbols-outlined hr-templates__stat-icon">quiz</span>
+            <span className="material-symbols-outlined hr-templates__stat-icon">
+              quiz
+            </span>
           </div>
         </div>
-
       </div>
 
       {/* Templates Table Card */}
       <section className="hr-templates__table-card">
         <div className="hr-templates__toolbar">
           <div className="hr-templates__search-wrap">
-            <span className="material-symbols-outlined hr-templates__search-icon">search</span>
+            <span className="material-symbols-outlined hr-templates__search-icon">
+              search
+            </span>
             <input
               type="text"
               value={searchQuery}
@@ -675,13 +736,15 @@ export const TemplatesView: React.FC = () => {
                           </span>
                         </div>
                         <div>
-                          <p className="hr-templates__template-title">{template.name}</p>
+                          <p className="hr-templates__template-title">
+                            {template.name}
+                          </p>
                           <div className="hr-templates__template-meta">
                             <span className="hr-templates__template-code">
                               #{toFa(template.id)}
                             </span>
                             <span>•</span>
-                            <span>{template.description || 'بدون توضیح'}</span>
+                            <span>{template.description || "بدون توضیح"}</span>
                           </div>
                         </div>
                       </div>
@@ -765,7 +828,11 @@ export const TemplatesView: React.FC = () => {
 
               {!isLoading && listError && (
                 <tr>
-                  <td colSpan={4} className="hr-management__empty-state" role="alert">
+                  <td
+                    colSpan={4}
+                    className="hr-management__empty-state"
+                    role="alert"
+                  >
                     <span>{listError}</span>
                     <button
                       type="button"
@@ -782,8 +849,8 @@ export const TemplatesView: React.FC = () => {
                 <tr>
                   <td colSpan={4} className="hr-management__empty-state">
                     {templates.length === 0
-                      ? 'هنوز قالبی ثبت نشده است. با دکمه «ایجاد قالب جدید» شروع کنید.'
-                      : 'قالبی مطابق جستجوی شما یافت نشد.'}
+                      ? "هنوز قالبی ثبت نشده است. با دکمه «ایجاد قالب جدید» شروع کنید."
+                      : "قالبی مطابق جستجوی شما یافت نشد."}
                   </td>
                 </tr>
               )}
@@ -822,7 +889,10 @@ export const TemplatesView: React.FC = () => {
           className="hr-templates__overlay hr-templates__overlay--drawer"
           onClick={() => setDrawerTemplate(null)}
         >
-          <div className="hr-templates__drawer" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="hr-templates__drawer"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="hr-templates__modal-header">
               <div className="hr-templates__modal-heading">
                 <div className="hr-templates__modal-icon-box">
@@ -831,9 +901,12 @@ export const TemplatesView: React.FC = () => {
                   </span>
                 </div>
                 <div>
-                  <h3 className="hr-templates__modal-title">{drawerTemplate.name}</h3>
+                  <h3 className="hr-templates__modal-title">
+                    {drawerTemplate.name}
+                  </h3>
                   <p className="hr-templates__modal-subtitle">
-                    #{toFa(drawerTemplate.id)} • {toFa(drawerTemplate.question_count)} سؤال
+                    #{toFa(drawerTemplate.id)} •{" "}
+                    {toFa(drawerTemplate.question_count)} سؤال
                   </p>
                 </div>
               </div>
@@ -842,7 +915,9 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => setDrawerTemplate(null)}
                 className="hr-templates__close-button"
               >
-                <span className="material-symbols-outlined hr-templates__close-icon">close</span>
+                <span className="material-symbols-outlined hr-templates__close-icon">
+                  close
+                </span>
               </button>
             </div>
 
@@ -850,7 +925,9 @@ export const TemplatesView: React.FC = () => {
               {drawerTemplate.description && (
                 <div className="hr-templates__distribution-card">
                   <h4 className="hr-templates__section-title">توضیح قالب</h4>
-                  <p className="hr-templates__preview-prompt">{drawerTemplate.description}</p>
+                  <p className="hr-templates__preview-prompt">
+                    {drawerTemplate.description}
+                  </p>
                 </div>
               )}
 
@@ -878,15 +955,20 @@ export const TemplatesView: React.FC = () => {
                   </p>
                 )}
 
-                {!isLoadingDrawer && !drawerError && drawerQuestions.length === 0 && (
-                  <p className="hr-management__empty-state">
-                    این قالب هنوز سؤالی ندارد.
-                  </p>
-                )}
+                {!isLoadingDrawer &&
+                  !drawerError &&
+                  drawerQuestions.length === 0 && (
+                    <p className="hr-management__empty-state">
+                      این قالب هنوز سؤالی ندارد.
+                    </p>
+                  )}
 
                 {!isLoadingDrawer &&
                   drawerQuestions.map((question, index) => (
-                    <div key={question.id} className="hr-templates__preview-question">
+                    <div
+                      key={question.id}
+                      className="hr-templates__preview-question"
+                    >
                       <div className="hr-templates__preview-question-heading">
                         <span className="hr-templates__preview-topic">
                           سؤال {toFa(index + 1)}
@@ -914,8 +996,8 @@ export const TemplatesView: React.FC = () => {
                             key={option.id}
                             className={`hr-templates__preview-option ${
                               option.is_correct
-                                ? 'hr-templates__preview-option--correct'
-                                : 'hr-templates__preview-option--default'
+                                ? "hr-templates__preview-option--correct"
+                                : "hr-templates__preview-option--default"
                             }`}
                           >
                             <span>{option.option_text}</span>
@@ -973,7 +1055,7 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => void handleRename()}
                 className="hr-templates__button hr-templates__button--primary"
               >
-                {isRenaming ? 'در حال ذخیره...' : 'ذخیره نام جدید'}
+                {isRenaming ? "در حال ذخیره..." : "ذخیره نام جدید"}
               </button>
             </div>
           </div>
@@ -997,11 +1079,16 @@ export const TemplatesView: React.FC = () => {
                 </span>
               </div>
               <div>
-                <h3 className="hr-templates__dialog-title">حذف دائمی قالب آزمون</h3>
+                <h3 className="hr-templates__dialog-title">
+                  حذف دائمی قالب آزمون
+                </h3>
                 <p className="hr-templates__dialog-copy">
-                  آیا از حذف قالب{' '}
-                  <strong className="hr-templates__emphasis">{deleteTarget.name}</strong>{' '}
-                  اطمینان دارید؟ سؤالات این قالب نیز حذف می‌شوند و این عملیات غیرقابل بازگشت است.
+                  آیا از حذف قالب{" "}
+                  <strong className="hr-templates__emphasis">
+                    {deleteTarget.name}
+                  </strong>{" "}
+                  اطمینان دارید؟ سؤالات این قالب نیز حذف می‌شوند و این عملیات
+                  غیرقابل بازگشت است.
                 </p>
               </div>
             </div>
@@ -1025,7 +1112,7 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => void handleDelete()}
                 className="hr-templates__button hr-templates__button--danger"
               >
-                {isDeleting ? 'در حال حذف...' : 'تأیید و حذف دائم'}
+                {isDeleting ? "در حال حذف..." : "تأیید و حذف دائم"}
               </button>
             </div>
           </div>
@@ -1040,15 +1127,18 @@ export const TemplatesView: React.FC = () => {
               <div className="hr-templates__modal-heading">
                 <div className="hr-templates__modal-icon-box">
                   <span className="material-symbols-outlined hr-templates__modal-icon hr-templates__modal-icon--large">
-                    {editorMode === 'create' ? 'post_add' : 'edit_document'}
+                    {editorMode === "create" ? "post_add" : "edit_document"}
                   </span>
                 </div>
                 <div>
                   <h3 className="hr-templates__modal-title hr-templates__modal-title--large">
-                    {editorMode === 'create' ? 'ایجاد قالب آزمون جدید' : 'ویرایش قالب آزمون'}
+                    {editorMode === "create"
+                      ? "ایجاد قالب آزمون جدید"
+                      : "ویرایش قالب آزمون"}
                   </h3>
                   <p className="hr-templates__modal-subtitle">
-                    مشخصات قالب و فهرست سؤالات؛ مدت زمان آزمون در مرحله ساخت آزمون تعیین می‌شود
+                    مشخصات قالب و فهرست سؤالات؛ مدت زمان آزمون در مرحله ساخت
+                    آزمون تعیین می‌شود
                   </p>
                 </div>
               </div>
@@ -1057,14 +1147,18 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => setEditorMode(null)}
                 className="hr-templates__close-button hr-templates__close-button--large"
               >
-                <span className="material-symbols-outlined hr-templates__close-icon">close</span>
+                <span className="material-symbols-outlined hr-templates__close-icon">
+                  close
+                </span>
               </button>
             </div>
 
             <div className="hr-templates__editor-body">
               <div className="hr-templates__form-grid hr-templates__form-grid--two">
                 <div>
-                  <label className="hr-templates__field-label">عنوان قالب آزمون *</label>
+                  <label className="hr-templates__field-label">
+                    عنوان قالب آزمون *
+                  </label>
                   <input
                     type="text"
                     value={draftName}
@@ -1075,7 +1169,9 @@ export const TemplatesView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="hr-templates__field-label">توضیح قالب (اختیاری)</label>
+                  <label className="hr-templates__field-label">
+                    توضیح قالب (اختیاری)
+                  </label>
                   <input
                     type="text"
                     value={draftDescription}
@@ -1092,9 +1188,10 @@ export const TemplatesView: React.FC = () => {
                 </p>
               )}
 
-              {editorMode === 'create' ? (
+              {editorMode === "create" ? (
                 <p className="hr-management__empty-state">
-                  پس از ذخیره قالب، فهرست سؤالات فعال می‌شود و می‌توانید سؤال اضافه کنید.
+                  پس از ذخیره قالب، فهرست سؤالات فعال می‌شود و می‌توانید سؤال
+                  اضافه کنید.
                 </p>
               ) : (
                 <>
@@ -1104,18 +1201,21 @@ export const TemplatesView: React.FC = () => {
                         calculate
                       </span>
                       <span>
-                        مجموع بارم سؤالات هنگام محاسبه نمره نهایی از ۱۰۰ نرمال‌سازی می‌شود.
+                        مجموع بارم سؤالات هنگام محاسبه نمره نهایی از ۱۰۰
+                        نرمال‌سازی می‌شود.
                       </span>
                     </div>
                     <span className="hr-templates__scoring-total">
-                      تعداد سؤالات: {toFa(editorQuestions.length)} | مجموع بارم فعلی:{' '}
-                      {toFa(totalEditorScore)} امتیاز
+                      تعداد سؤالات: {toFa(editorQuestions.length)} | مجموع بارم
+                      فعلی: {toFa(totalEditorScore)} امتیاز
                     </span>
                   </div>
 
                   <div className="hr-templates__draft-list">
                     <div className="hr-templates__draft-list-heading">
-                      <h4 className="hr-templates__draft-list-title">لیست سؤالات قالب</h4>
+                      <h4 className="hr-templates__draft-list-title">
+                        لیست سؤالات قالب
+                      </h4>
                       <button
                         type="button"
                         onClick={openCreateQuestion}
@@ -1129,7 +1229,10 @@ export const TemplatesView: React.FC = () => {
                     </div>
 
                     {isLoadingQuestions && (
-                      <p className="hr-management__empty-state" aria-live="polite">
+                      <p
+                        className="hr-management__empty-state"
+                        aria-live="polite"
+                      >
                         در حال دریافت سؤالات...
                       </p>
                     )}
@@ -1139,7 +1242,9 @@ export const TemplatesView: React.FC = () => {
                         <span>{questionsError}</span>
                         <button
                           type="button"
-                          onClick={() => void refreshEditorQuestions(editingTemplate!.id)}
+                          onClick={() =>
+                            void refreshEditorQuestions(editingTemplate!.id)
+                          }
                           className="hr-management__list-retry"
                         >
                           تلاش دوباره
@@ -1151,13 +1256,17 @@ export const TemplatesView: React.FC = () => {
                       !questionsError &&
                       editorQuestions.length === 0 && (
                         <p className="hr-management__empty-state">
-                          این قالب هنوز سؤالی ندارد. با دکمه «افزودن سؤال جدید» شروع کنید.
+                          این قالب هنوز سؤالی ندارد. با دکمه «افزودن سؤال جدید»
+                          شروع کنید.
                         </p>
                       )}
 
                     {!isLoadingQuestions &&
                       editorQuestions.map((question, index) => (
-                        <div key={question.id} className="hr-templates__draft-question">
+                        <div
+                          key={question.id}
+                          className="hr-templates__draft-question"
+                        >
                           <div className="hr-templates__draft-question-copy">
                             <div className="hr-templates__draft-question-tags">
                               <span className="hr-templates__question-tag hr-templates__question-tag--number">
@@ -1188,7 +1297,9 @@ export const TemplatesView: React.FC = () => {
                               type="button"
                               onClick={() => void handleMoveQuestion(index, -1)}
                               disabled={
-                                index === 0 || busyQuestionId !== null || isLoadingQuestions
+                                index === 0 ||
+                                busyQuestionId !== null ||
+                                isLoadingQuestions
                               }
                               className="hr-templates__icon-button"
                               title="انتقال به بالا"
@@ -1225,7 +1336,9 @@ export const TemplatesView: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeleteQuestion(question)}
+                              onClick={() =>
+                                void handleDeleteQuestion(question)
+                              }
                               disabled={busyQuestionId !== null}
                               className="hr-templates__icon-button hr-templates__icon-button--delete"
                               title="حذف سؤال"
@@ -1257,13 +1370,15 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => void handleSaveTemplate()}
                 className="hr-templates__button hr-templates__button--primary hr-templates__button--save"
               >
-                <span className="material-symbols-outlined hr-templates__button-icon">save</span>
+                <span className="material-symbols-outlined hr-templates__button-icon">
+                  save
+                </span>
                 <span>
                   {isSavingTemplate
-                    ? 'در حال ذخیره...'
-                    : editorMode === 'create'
-                      ? 'ذخیره قالب آزمون'
-                      : 'ذخیره تغییرات قالب'}
+                    ? "در حال ذخیره..."
+                    : editorMode === "create"
+                      ? "ذخیره قالب آزمون"
+                      : "ذخیره تغییرات قالب"}
                 </span>
               </button>
             </div>
@@ -1277,14 +1392,18 @@ export const TemplatesView: React.FC = () => {
           <div className="hr-templates__question-modal">
             <div className="hr-templates__modal-header hr-templates__modal-header--question">
               <h3 className="hr-templates__modal-title hr-templates__modal-title--question">
-                {questionModal.mode === 'create' ? 'افزودن سؤال جدید' : 'ویرایش جزئیات سؤال'}
+                {questionModal.mode === "create"
+                  ? "افزودن سؤال جدید"
+                  : "ویرایش جزئیات سؤال"}
               </h3>
               <button
                 type="button"
                 onClick={closeQuestionModal}
                 className="hr-templates__close-button"
               >
-                <span className="material-symbols-outlined hr-templates__close-icon">close</span>
+                <span className="material-symbols-outlined hr-templates__close-icon">
+                  close
+                </span>
               </button>
             </div>
 
@@ -1334,7 +1453,11 @@ export const TemplatesView: React.FC = () => {
                       <span className="material-symbols-outlined hr-templates__button-icon">
                         upload_file
                       </span>
-                      <span>{isUploadingImage ? 'در حال بارگذاری...' : 'انتخاب تصویر'}</span>
+                      <span>
+                        {isUploadingImage
+                          ? "در حال بارگذاری..."
+                          : "انتخاب تصویر"}
+                      </span>
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -1369,12 +1492,13 @@ export const TemplatesView: React.FC = () => {
                       className="hr-templates__image"
                     />
                     <p className="hr-templates__image-caption">
-                      {qImageName ?? 'تصویر ذخیره‌شده روی سرور'}
+                      {qImageName ?? "تصویر ذخیره‌شده روی سرور"}
                     </p>
                   </div>
                 )}
                 <p className="hr-templates__image-caption">
-                  فقط PNG یا JPEG تا ۵ مگابایت. تصویر روی سرور ذخیره می‌شود و فقط از طریق سرویس احراز‌شده قابل مشاهده است.
+                  فقط PNG یا JPEG تا ۵ مگابایت. تصویر روی سرور ذخیره می‌شود و
+                  فقط از طریق سرویس احراز‌شده قابل مشاهده است.
                 </p>
               </div>
 
@@ -1405,8 +1529,8 @@ export const TemplatesView: React.FC = () => {
                     key={option.key}
                     className={`hr-templates__answer-option ${
                       option.is_correct
-                        ? 'hr-templates__answer-option--correct'
-                        : 'hr-templates__answer-option--default'
+                        ? "hr-templates__answer-option--correct"
+                        : "hr-templates__answer-option--default"
                     }`}
                   >
                     <input
@@ -1416,7 +1540,10 @@ export const TemplatesView: React.FC = () => {
                       onChange={() =>
                         // Single-correct only: selecting one clears the rest.
                         setQOptions((prev) =>
-                          prev.map((item, i) => ({ ...item, is_correct: i === index })),
+                          prev.map((item, i) => ({
+                            ...item,
+                            is_correct: i === index,
+                          })),
                         )
                       }
                       className="hr-templates__answer-selector"
@@ -1428,7 +1555,9 @@ export const TemplatesView: React.FC = () => {
                       onChange={(e) =>
                         setQOptions((prev) =>
                           prev.map((item, i) =>
-                            i === index ? { ...item, option_text: e.target.value } : item,
+                            i === index
+                              ? { ...item, option_text: e.target.value }
+                              : item,
                           ),
                         )
                       }
@@ -1436,13 +1565,17 @@ export const TemplatesView: React.FC = () => {
                       className="hr-templates__answer-input"
                     />
                     {option.is_correct && (
-                      <span className="hr-templates__correct-answer-badge">پاسخ صحیح</span>
+                      <span className="hr-templates__correct-answer-badge">
+                        پاسخ صحیح
+                      </span>
                     )}
                     {qOptions.length > MIN_OPTIONS && (
                       <button
                         type="button"
                         onClick={() =>
-                          setQOptions((prev) => prev.filter((_, i) => i !== index))
+                          setQOptions((prev) =>
+                            prev.filter((_, i) => i !== index),
+                          )
                         }
                         className="hr-templates__remove-option-button"
                         title="حذف گزینه"
@@ -1483,7 +1616,7 @@ export const TemplatesView: React.FC = () => {
                 onClick={() => void handleSaveQuestion()}
                 className="hr-templates__button hr-templates__button--primary"
               >
-                {isSavingQuestion ? 'در حال ذخیره...' : 'ثبت تغییرات سؤال'}
+                {isSavingQuestion ? "در حال ذخیره..." : "ثبت تغییرات سؤال"}
               </button>
             </div>
           </div>

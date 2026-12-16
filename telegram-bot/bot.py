@@ -1,17 +1,23 @@
-"""Standalone Okala Telegram bot using long polling and backend account pairing."""
+"""Standalone Okala Telegram bot with Redis-backed candidate invitation flow."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import re
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import ErrorEvent, Message
+from aiogram.types import CallbackQuery, ErrorEvent, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from redis.asyncio import Redis
 
 logger = logging.getLogger(__name__)
+STATE_TTL_SECONDS = 30 * 60
+REPORT_STATE_TTL_SECONDS = 15 * 60
 
 
 @dataclass(frozen=True)
@@ -19,32 +25,106 @@ class Settings:
     token: str
     backend_url: str
     shared_secret: str
+    redis_url: str = "redis://redis:6379/0"
+    frontend_url: str = ""
 
 
 def load_settings() -> Settings:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     backend_url = os.getenv("BACKEND_URL", "http://backend:8000").strip().rstrip("/")
     shared_secret = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
+    redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0").strip()
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN must be set")
     if not shared_secret:
         raise RuntimeError("TELEGRAM_BOT_SHARED_SECRET must be set")
     if not backend_url.startswith(("http://", "https://")):
         raise RuntimeError("BACKEND_URL must be an HTTP(S) URL")
-    return Settings(token, backend_url, shared_secret)
+    if not redis_url.startswith(("redis://", "rediss://")):
+        raise RuntimeError("REDIS_URL must be a Redis URL")
+    return Settings(token, backend_url, shared_secret, redis_url, frontend_url)
+
+
+def _state_key(telegram_user_id: int) -> str:
+    return f"okala:telegram:assessment-flow:{telegram_user_id}"
+
+
+def _report_state_key(chat_id: int, telegram_user_id: int) -> str:
+    return f"okala:telegram:report-flow:{chat_id}:{telegram_user_id}"
+
+
+def _parse_candidate_name(message: str) -> str | None:
+    normalized = re.sub(r"\s+", " ", message.strip())
+    patterns = (
+        r"(?:برای|واسه)\s+(.+?)\s+(?:لینک|آزمون|امتحان)",
+        r"(?:لینک|آزمون)\s+(?:برای|واسه)\s+(.+?)(?:\s+بساز|\s+ایجاد کن|$)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized, flags=re.IGNORECASE)
+        if match:
+            name = match.group(1).strip(" ،,.:؛")
+            if 2 <= len(name) <= 200:
+                return name
+    return None
+
+
+def _split_name(full_name: str) -> tuple[str, str]:
+    parts = full_name.strip().split()
+    if len(parts) < 2:
+        return (parts[0], "") if parts else ("", "")
+    return parts[0], " ".join(parts[1:])
+
+
+def _parse_contact(value: str) -> dict[str, str] | None:
+    value = value.strip()
+    email_match = re.search(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", value)
+    if email_match:
+        return {"email": email_match.group(0)}
+    phone_match = re.search(r"\+?[0-9۰-۹٠-٩][0-9۰-۹٠-٩ ()-]{7,20}", value)
+    if phone_match:
+        raw_phone = phone_match.group(0).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        return {"phone": raw_phone, **({} if raw_phone.startswith("+") else {"phone_region": "IR"})}
+    return None
 
 
 def create_dispatcher(settings: Settings) -> Dispatcher:
     dispatcher = Dispatcher()
     client = httpx.AsyncClient(
         base_url=settings.backend_url,
-        timeout=httpx.Timeout(5.0, connect=2.0),
+        timeout=httpx.Timeout(15.0, connect=3.0),
         headers={"X-Telegram-Service-Secret": settings.shared_secret},
     )
+    redis = Redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+
+    async def get_state(key: str) -> dict[str, Any] | None:
+        try:
+            raw = await redis.get(key)
+        except Exception as error:
+            logger.warning("Telegram Redis read failed (%s)", type(error).__name__)
+            raise RuntimeError("Telegram state unavailable") from None
+        if not raw:
+            return None
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else None
+        except (TypeError, ValueError):
+            await redis.delete(key)
+            return None
+
+    async def set_state(key: str, value: dict[str, Any], ttl: int = STATE_TTL_SECONDS) -> None:
+        await redis.set(key, json.dumps(value, ensure_ascii=False), ex=ttl)
+
+    async def clear_state(key: str) -> None:
+        await redis.delete(key, f"{key}:claim")
+
+    async def claim_report(key: str) -> bool:
+        return bool(await redis.set(f"{key}:claim", "1", ex=REPORT_STATE_TTL_SECONDS, nx=True))
 
     @dispatcher.shutdown()
-    async def close_client() -> None:
+    async def close_clients() -> None:
         await client.aclose()
+        await redis.aclose()
 
     @dispatcher.message(Command("start"))
     async def start(message: Message) -> None:
@@ -54,9 +134,9 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
     async def help_command(message: Message) -> None:
         await message.answer(
             "راهنمای ربات Okala\n/start - شروع\n/link - دریافت کد اتصال حساب\n"
-            "/templates - فهرست قالب‌های آزمون\n"
-            "/ask <متن> - پرسش از دستیار HR\n"
-            "/ask --template <شناسه> <متن> - گزارش آمار نمره قالب انتخابی\n"
+            "/new_exam - ساخت لینک آزمون برای داوطلب\n/cancel - لغو فرایند جاری\n"
+            "/templates - مشاهده قالب‌های آزمون\n/ask <متن> - پرسش از دستیار HR\n"
+            "/ask --template <شناسه> <متن> - گزارش نمره یک قالب\n"
             "/about - درباره ربات\n/support - پشتیبانی"
         )
 
@@ -73,9 +153,8 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             await message.answer("فعلاً امکان ساخت کد اتصال وجود ندارد. کمی بعد دوباره تلاش کنید.")
             return
         await message.answer(
-            f"کد اتصال شما: {code}\n"
-            "این کد ۵ دقیقه اعتبار دارد و فقط یک‌بار قابل استفاده است. "
-            "آن را در پنل Okala، بخش اتصال تلگرام وارد کنید. هرگز آن را برای دیگران نفرستید."
+            f"کد اتصال شما: {code}\nاین کد ۵ دقیقه اعتبار دارد و فقط یک‌بار قابل استفاده است. "
+            "آن را در پنل Okala وارد کنید."
         )
 
     @dispatcher.message(Command("status"))
@@ -86,7 +165,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
         try:
             response = await client.post("/api/v1/telegram/resolve", json={"telegram_user_id": message.from_user.id})
             if response.status_code == 404:
-                await message.answer("حسابی به تلگرام شما متصل نیست. برای اتصال /link را ارسال کنید.")
+                await message.answer("حسابی متصل نیست. ابتدا /link را انجام دهید.")
                 return
             response.raise_for_status()
         except httpx.HTTPError:
@@ -119,12 +198,68 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             await message.answer("فعلاً امکان دریافت فهرست قالب‌ها وجود ندارد.")
 
-    async def ask_assistant(message: Message, text: str, exam_template_id: int | None = None) -> None:
+
+    async def show_template_keyboard(message: Message, prompt: str) -> bool:
+        if message.from_user is None or message.chat is None:
+            await message.answer("شناسه کاربر یا گفتگو قابل شناسایی نیست.")
+            return False
+        try:
+            response = await client.post(
+                "/api/v1/assistant/telegram-templates",
+                json={"telegram_user_id": message.from_user.id},
+            )
+            if response.status_code == 401:
+                await message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                return False
+            response.raise_for_status()
+            items = response.json().get("items", [])
+            templates = [
+                {"id": int(item["id"]), "name": str(item["name"])}
+                for item in items
+            ]
+            if not templates:
+                await message.answer("قالب آزمونی برای انتخاب وجود ندارد.")
+                return False
+            key = _report_state_key(message.chat.id, message.from_user.id)
+            await set_state(key, {
+                "status": "pending",
+                "telegram_user_id": message.from_user.id,
+                "chat_id": message.chat.id,
+                "question": prompt,
+                "templates": templates,
+            }, REPORT_STATE_TTL_SECONDS)
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=item["name"], callback_data=f"report:{item['id']}")]
+                for item in templates
+            ])
+            await message.answer("برای تهیه گزارش، قالب آزمون را انتخاب کنید:", reply_markup=keyboard)
+            return True
+        except Exception as error:
+            logger.warning("Telegram report template selection failed (%s)", type(error).__name__)
+            await message.answer("فعلاً امکان دریافت قالب‌ها وجود ندارد. کمی بعد دوباره تلاش کنید.")
+            return False
+
+    @dispatcher.message(Command("new_exam"))
+    async def new_exam(message: Message) -> None:
         if message.from_user is None:
             await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
             return
-        prompt = text.strip()
-        if not prompt:
+        await set_state(_state_key(message.from_user.id), {"step": "candidate_name"})
+        await message.answer("نام و نام خانوادگی داوطلب را وارد کنید.")
+
+    @dispatcher.message(Command("cancel"))
+    async def cancel_flow(message: Message) -> None:
+        if message.from_user is not None:
+            await clear_state(_state_key(message.from_user.id))
+            if message.chat is not None:
+                await clear_state(_report_state_key(message.chat.id, message.from_user.id))
+        await message.answer("فرایند ساخت لینک آزمون لغو شد.")
+
+    async def ask_assistant(message: Message, prompt: str, exam_template_id: int | None = None) -> None:
+        if message.from_user is None:
+            await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
+            return
+        if not prompt.strip():
             await message.answer("پرسش خود را پس از /ask بنویسید.")
             return
         try:
@@ -143,7 +278,8 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             data = response.json()
             answer = data.get("answer", "")
             if data.get("requires_exam_template_selection"):
-                answer += "\nبرای مشاهده قالب‌ها /templates را ارسال کنید و سپس از دستور زیر استفاده کنید:\n/ask --template <شناسه> " + prompt
+                await show_template_keyboard(message, prompt.strip())
+                return
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("Invalid assistant response")
         except (httpx.HTTPError, ValueError, TypeError):
@@ -170,6 +306,88 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
                 return
         await ask_assistant(message, prompt, template_id)
 
+    async def natural_language_report(message: Message, prompt: str) -> None:
+        try:
+            response = await client.post(
+                "/api/v1/assistant/telegram-chat",
+                json={"telegram_user_id": message.from_user.id, "message": prompt, "exam_template_id": None},
+            )
+            if response.status_code == 401:
+                await message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                return
+            response.raise_for_status()
+            data = response.json()
+            if data.get("requires_exam_template_selection"):
+                await show_template_keyboard(message, prompt)
+                return
+            answer = data.get("answer", "")
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("Invalid assistant response")
+        except (httpx.HTTPError, ValueError, TypeError):
+            await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+            return
+        for offset in range(0, len(answer), 4000):
+            await message.answer(answer[offset:offset + 4000])
+
+    @dispatcher.callback_query(F.data.startswith("report:"))
+    async def select_report_template(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            await callback.answer("این انتخاب معتبر نیست.", show_alert=True)
+            return
+        chat_id = callback.message.chat.id
+        key = _report_state_key(chat_id, callback.from_user.id)
+        try:
+            raw_id = callback.data.partition(":")[2] if callback.data else ""
+            template_id = int(raw_id)
+            if template_id <= 0:
+                raise ValueError
+        except ValueError:
+            await callback.answer("شناسه قالب نامعتبر است.", show_alert=True)
+            return
+        try:
+            state = await get_state(key)
+            if not state or state.get("status") != "pending":
+                await callback.answer("این درخواست منقضی شده یا قبلاً انجام شده است.", show_alert=True)
+                return
+            if state.get("telegram_user_id") != callback.from_user.id or state.get("chat_id") != chat_id:
+                await callback.answer("این انتخاب متعلق به شما نیست.", show_alert=True)
+                return
+            templates = state.get("templates", [])
+            if not any(item.get("id") == template_id for item in templates if isinstance(item, dict)):
+                await callback.answer("قالب انتخاب‌شده معتبر نیست.", show_alert=True)
+                return
+            if not await claim_report(key):
+                await callback.answer("این گزارش قبلاً در حال اجرا یا تکمیل شده است.", show_alert=True)
+                return
+            state["status"] = "processing"
+            await set_state(key, state, REPORT_STATE_TTL_SECONDS)
+            await callback.answer("گزارش در حال آماده‌سازی است.")
+            response = await client.post(
+                "/api/v1/assistant/telegram-chat",
+                json={"telegram_user_id": callback.from_user.id, "message": state["question"], "exam_template_id": template_id},
+            )
+            if response.status_code == 401:
+                await callback.message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                await clear_state(key)
+                return
+            response.raise_for_status()
+            answer = response.json().get("answer", "")
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("Invalid assistant response")
+            await clear_state(key)
+            for offset in range(0, len(answer), 4000):
+                await callback.message.answer(answer[offset:offset + 4000])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            await clear_state(key)
+            await callback.message.answer("اجرای گزارش ناموفق بود. لطفاً درخواست را دوباره ارسال کنید.")
+        except Exception as error:
+            logger.warning("Telegram report callback failed (%s)", type(error).__name__)
+            try:
+                await clear_state(key)
+            except Exception:
+                pass
+            await callback.message.answer("اجرای گزارش ناموفق بود. لطفاً کمی بعد دوباره تلاش کنید.")
+
     @dispatcher.message(Command("about"))
     async def about(message: Message) -> None:
         await message.answer("ربات رسمی اتصال و دسترسی تلگرامی Okala است.")
@@ -178,9 +396,132 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
     async def support(message: Message) -> None:
         await message.answer("برای پشتیبانی، لطفاً از مسیرهای رسمی ارتباطی Okala استفاده کنید.")
 
-    @dispatcher.message(F.text)
+    async def handle_candidate_text(message: Message, user_id: int, text: str, state: dict[str, Any]) -> None:
+        step = state.get("step")
+        if step == "candidate_name":
+            if len(text) < 2 or len(text) > 200:
+                await message.answer("نام داوطلب معتبر نیست. نام و نام خانوادگی را دوباره وارد کنید.")
+                return
+            state["candidate_name"] = text
+            state["step"] = "contact"
+            await set_state(_state_key(user_id), state)
+            await message.answer("ایمیل یا شماره تلفن داوطلب را وارد کنید.")
+            return
+
+        if step == "contact":
+            contact = _parse_contact(text)
+            if contact is None:
+                await message.answer("لطفاً یک ایمیل معتبر یا شماره تلفن وارد کنید.")
+                return
+            state.update(contact)
+            state["step"] = "template"
+            try:
+                response = await client.post("/api/v1/telegram/assessment/templates", json={"telegram_user_id": user_id})
+                if response.status_code == 401:
+                    await clear_state(_state_key(user_id))
+                    await message.answer("حساب متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                    return
+                response.raise_for_status()
+                items = response.json().get("items", [])
+                if not items:
+                    await clear_state(_state_key(user_id))
+                    await message.answer("قالب آزمونی برای انتخاب وجود ندارد.")
+                    return
+                state["templates"] = [{"id": int(item["id"]), "name": str(item["name"]), "question_count": int(item["question_count"])} for item in items]
+                await set_state(_state_key(user_id), state)
+                lines = ["قالب آزمون موردنظر را با شماره انتخاب کنید:"]
+                lines.extend(f"{i}. {item['name']} ({item['question_count']} سؤال)" for i, item in enumerate(state["templates"], 1))
+                await message.answer("\n".join(lines))
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                await clear_state(_state_key(user_id))
+                await message.answer("دریافت قالب‌ها ناموفق بود. دوباره /new_exam را اجرا کنید.")
+            return
+
+        if step == "template":
+            try:
+                index = int(text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
+            except ValueError:
+                index = 0
+            templates = state.get("templates", [])
+            if not 1 <= index <= len(templates):
+                await message.answer("شماره قالب معتبر نیست. یکی از شماره‌های فهرست را ارسال کنید.")
+                return
+            selected = templates[index - 1]
+            state["exam_template_id"] = selected["id"]
+            state["template_name"] = selected["name"]
+            state["step"] = "confirm"
+            await set_state(_state_key(user_id), state)
+            await message.answer(
+                f"لطفاً اطلاعات را تأیید کنید:\nداوطلب: {state['candidate_name']}\n"
+                f"قالب: {selected['name']}\nمدت آزمون: ۲۵ دقیقه\nاعتبار لینک: ۲۴ ساعت\n"
+                "برای ساخت لینک «بله» و برای لغو /cancel را بفرستید."
+            )
+            return
+
+        if step == "confirm":
+            if text.casefold() not in {"بله", "بلی", "yes", "y", "تأیید", "تایید"}:
+                if text.casefold() in {"خیر", "نه", "no", "n"}:
+                    await clear_state(_state_key(user_id))
+                    await message.answer("فرایند لغو شد.")
+                else:
+                    await message.answer("برای ساخت لینک «بله» را ارسال کنید یا /cancel را بزنید.")
+                return
+            first_name, last_name = _split_name(state.get("candidate_name", ""))
+            if not last_name:
+                state["step"] = "candidate_name"
+                await set_state(_state_key(user_id), state)
+                await message.answer("لطفاً نام و نام خانوادگی داوطلب را کامل وارد کنید.")
+                return
+            payload = {
+                "telegram_user_id": user_id,
+                "first_name": first_name,
+                "last_name": last_name,
+                "exam_template_id": state["exam_template_id"],
+                **({"email": state["email"]} if state.get("email") else {}),
+                **({"phone": state["phone"]} if state.get("phone") else {}),
+                **({"phone_region": state["phone_region"]} if state.get("phone_region") else {}),
+            }
+            await clear_state(_state_key(user_id))
+            try:
+                response = await client.post("/api/v1/telegram/assessment/invitations", json=payload)
+                if response.status_code == 401:
+                    await message.answer("حساب متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                    return
+                if response.status_code == 422:
+                    await message.answer("قالب انتخاب‌شده برای انتشار آماده نیست یا اطلاعات داوطلب معتبر نیست.")
+                    return
+                response.raise_for_status()
+                data = response.json()
+                await message.answer(
+                    f"لینک آزمون برای {data['candidate_name']} ساخته شد.\n"
+                    f"قالب: {data['template_name']}\nمدت آزمون: {data['duration_minutes']} دقیقه\n"
+                    f"اعتبار تا: {data['available_until']}\n{data['invitation_url']}"
+                )
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                await message.answer("ساخت لینک آزمون ناموفق بود. لطفاً وضعیت آزمون را در پنل بررسی کنید.")
+            return
+
+        await clear_state(_state_key(user_id))
+        await message.answer("مرحله مکالمه معتبر نیست. لطفاً /new_exam را دوباره اجرا کنید.")
+
+    @dispatcher.message(F.text & ~F.text.startswith("/"))
     async def handle_text_message(message: Message) -> None:
-        await message.answer("برای پرسش از دستیار، از /ask استفاده کنید. برای راهنما /help را ببینید.")
+        if message.from_user is None or not message.text:
+            await message.answer("پیام متنی معتبر نیست.")
+            return
+        user_id = message.from_user.id
+        text = message.text.strip()
+        try:
+            state = await get_state(_state_key(user_id))
+            if state is not None:
+                await handle_candidate_text(message, user_id, text, state)
+                return
+            await natural_language_report(message, text)
+            return
+        except Exception as error:
+            logger.warning("Telegram text handler failed (%s)", type(error).__name__)
+            await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+            return
 
     @dispatcher.message()
     async def handle_unsupported_message(message: Message) -> None:

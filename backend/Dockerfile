@@ -8,6 +8,7 @@ RUN pip install \
     --retries=5 \
     -r requirements.txt
 COPY app ./app
+COPY assets/initial_profile ./assets/initial_profile
 COPY alembic.ini .
 COPY alembic ./alembic
 EXPOSE 8000

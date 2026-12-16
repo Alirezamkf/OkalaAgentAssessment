@@ -26,6 +26,11 @@ from app.services.staff_password import (
     change_staff_password,
 )
 from app.services.user_session import AuthenticatedHR, issue_session
+from app.storage.filesystem_question_image_storage import FileSystemQuestionImageStorage
+from app.storage.question_image_service import (
+    QuestionImageLimits,
+    QuestionImageService,
+)
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -89,11 +94,22 @@ def db_session(tmp_path):
     engine.dispose()
 
 
-def test_bootstrap_creates_argon2id_system_account(db_session: Session):
+@pytest.fixture
+def profile_image_service(tmp_path):
+    return QuestionImageService(
+        FileSystemQuestionImageStorage(tmp_path / "profile-images"),
+        limits=QuestionImageLimits(max_bytes=5 * 1024 * 1024, max_pixels=40_000_000),
+    )
+
+
+def test_bootstrap_creates_argon2id_system_account(
+    db_session: Session, profile_image_service: QuestionImageService
+):
     password = "bootstrap-password-not-stored"
 
     account = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password=password
+        db_session, username="initial-hr", password=password,
+        profile_image_service=profile_image_service,
     )
     db_session.commit()
     stored = db_session.get(User, account.id)
@@ -110,9 +126,12 @@ def test_bootstrap_creates_argon2id_system_account(db_session: Session):
     assert verify_password(password, stored.password_hash)
 
 
-def test_bootstrap_is_idempotent_and_does_not_overwrite_account(db_session: Session):
+def test_bootstrap_is_idempotent_and_does_not_overwrite_account(
+    db_session: Session, profile_image_service: QuestionImageService
+):
     original = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="original-password"
+        db_session, username="initial-hr", password="original-password",
+        profile_image_service=profile_image_service,
     )
     db_session.commit()
     original.password_hash = "preserved-hash"
@@ -120,7 +139,8 @@ def test_bootstrap_is_idempotent_and_does_not_overwrite_account(db_session: Sess
     db_session.commit()
 
     repeated = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="replacement-password"
+        db_session, username="initial-hr", password="replacement-password",
+        profile_image_service=profile_image_service,
     )
 
     assert repeated.id == original.id
@@ -129,7 +149,7 @@ def test_bootstrap_is_idempotent_and_does_not_overwrite_account(db_session: Sess
 
 
 def test_bootstrap_refuses_to_take_over_existing_non_system_username(
-    db_session: Session,
+    db_session: Session, profile_image_service: QuestionImageService,
 ):
     db_session.add(
         User(
@@ -147,7 +167,8 @@ def test_bootstrap_refuses_to_take_over_existing_non_system_username(
 
     with pytest.raises(InitialHRManagementError, match="non-system"):
         bootstrap_initial_hr_management(
-            db_session, username="claimed", password="new-password"
+            db_session, username="claimed", password="new-password",
+            profile_image_service=profile_image_service,
         )
 
     owner = db_session.query(User).filter_by(username="claimed").one()
@@ -156,10 +177,11 @@ def test_bootstrap_refuses_to_take_over_existing_non_system_username(
 
 
 def test_migration_protects_system_account_from_delete_or_role_change(
-    db_session: Session,
+    db_session: Session, profile_image_service: QuestionImageService,
 ):
     account = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="initial-password"
+        db_session, username="initial-hr", password="initial-password",
+        profile_image_service=profile_image_service,
     )
     db_session.commit()
 
@@ -187,10 +209,11 @@ def test_migration_protects_system_account_from_delete_or_role_change(
 
 
 def test_system_account_password_can_be_changed_with_reauthentication(
-    db_session: Session,
+    db_session: Session, profile_image_service: QuestionImageService,
 ):
     account = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="initial-password"
+        db_session, username="initial-hr", password="initial-password",
+        profile_image_service=profile_image_service,
     )
     current_session = issue_session(db_session, account.id)
     other_session = issue_session(db_session, account.id)
@@ -218,9 +241,12 @@ def test_system_account_password_can_be_changed_with_reauthentication(
     assert other_session.session.revoked_at is not None
 
 
-def test_password_change_requires_correct_current_password(db_session: Session):
+def test_password_change_requires_correct_current_password(
+    db_session: Session, profile_image_service: QuestionImageService
+):
     account = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="initial-password"
+        db_session, username="initial-hr", password="initial-password",
+        profile_image_service=profile_image_service,
     )
     current_session = issue_session(db_session, account.id)
     db_session.commit()
@@ -242,10 +268,11 @@ def test_password_change_requires_correct_current_password(db_session: Session):
 
 
 def test_authenticated_password_change_endpoint_updates_system_password(
-    db_session: Session,
+    db_session: Session, profile_image_service: QuestionImageService,
 ):
     account = bootstrap_initial_hr_management(
-        db_session, username="initial-hr", password="initial-password"
+        db_session, username="initial-hr", password="initial-password",
+        profile_image_service=profile_image_service,
     )
     issued = issue_session(db_session, account.id)
     db_session.commit()
