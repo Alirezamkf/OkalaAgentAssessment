@@ -18,10 +18,12 @@ class SettingsTests(unittest.TestCase):
 
 
 class DispatcherTests(unittest.TestCase):
-    def test_dispatcher_registers_command_handlers(self):
+    def test_dispatcher_registers_message_and_error_handlers(self):
         dispatcher = create_dispatcher()
-        # The dispatcher resolves command updates from registered handlers.
         self.assertTrue(dispatcher.resolve_used_update_types())
+        # Four commands, a text fallback, and an unsupported-content fallback.
+        self.assertEqual(len(dispatcher.message.handlers), 6)
+        self.assertEqual(len(dispatcher.errors.handlers), 1)
 
 
 if __name__ == "__main__":
