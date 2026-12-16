@@ -2,12 +2,17 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi import Header
+from pydantic import BaseModel, Field, StrictInt, StrictStr
+import hmac
+import os
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.dependencies.agent_client import get_agent_service_client
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
+from app.models.user import User
+from app.services.telegram_linking import create_redis_client, resolve_telegram_user, unlink_user
 from app.integrations.agents.agent_client import (
     AgentServiceAuthenticationNotConfiguredError,
     AgentServiceClient,
@@ -31,6 +36,11 @@ from app.services.user_session import AuthenticatedUser, validate_user_session
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 _ALLOWED_ROLES = {HRRole.HR.value, HRRole.HR_ADMIN.value, HRRole.HR_MANAGEMENT.value}
+
+
+class TelegramAssistantChatRequest(BaseModel):
+    telegram_user_id: StrictInt = Field(gt=0)
+    message: StrictStr = Field(min_length=1, max_length=8000)
 
 
 def _unauthorized() -> HTTPException:
@@ -152,3 +162,42 @@ def _backend_explanation(report) -> str:
             f"تعداد تلاش‌های هم‌رتبه: {data.tied_attempt_count}."
         )
     return "پاسخ توضیحی گزارش در دسترس نیست."
+
+
+
+@router.post("/telegram-chat", response_model=AssistantChatResponse)
+async def telegram_assistant_chat(
+    payload: TelegramAssistantChatRequest,
+    x_telegram_service_secret: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+    client: AgentServiceClient = Depends(get_agent_service_client),
+) -> AssistantChatResponse:
+    """Run the existing allowlisted HR assistant for a linked Telegram identity."""
+    expected = os.getenv("TELEGRAM_BOT_SHARED_SECRET", "").strip()
+    if not expected or not x_telegram_service_secret or not hmac.compare_digest(
+        expected, x_telegram_service_secret
+    ):
+        raise _unauthorized()
+
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if not redis_url:
+        raise HTTPException(status_code=503, detail="Telegram assistant unavailable")
+    redis = create_redis_client(redis_url)
+    try:
+        user_id = resolve_telegram_user(redis, payload.telegram_user_id)
+        if user_id is None:
+            raise _unauthorized()
+        user = db.get(User, user_id)
+        role = user.role.strip() if user and isinstance(user.role, str) else ""
+        if user is None or role not in _ALLOWED_ROLES:
+            unlink_user(redis, user_id)
+            raise _unauthorized()
+    finally:
+        redis.close()
+
+    # Telegram chat intentionally does not accept exam_template_id. The
+    # existing assistant preparation layer remains the authority for the
+    # allowlisted HR reporting intents and never receives candidate identity.
+    identity = AuthenticatedUser(user=user, role=role, session=None)  # type: ignore[arg-type]
+    request = AssistantChatRequest(message=payload.message)
+    return await assistant_chat(request, identity, db, client)
