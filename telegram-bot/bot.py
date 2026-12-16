@@ -73,6 +73,9 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
             "/start - شروع و اتصال حساب\n"
             "/templates - مشاهده قالب‌های آزمون (ویژه HR)\n"
             "/exams - مشاهده آزمون‌های ساخته‌شده\n"
+            "/create_hr - ساخت حساب HR (مدیر)\n"
+            "/create_support - ساخت حساب پشتیبانی (مدیر)\n"
+            "/invite - ثبت دعوت داوطلب برای آزمون\n"
             "/help - راهنما\n"
             "/about - درباره ربات\n"
             "/support - پشتیبانی"
@@ -114,7 +117,8 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
             )
             return
 
-        command = message.text.strip().lower()
+        original_text = message.text.strip()
+        command = original_text.lower()
         if command in {"/templates", "قالب‌ها", "قالب های آزمون"}:
             try:
                 result = await asyncio.to_thread(_api_request, config.backend_api_url, "exam-templates", key)
@@ -150,7 +154,7 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
                 await message.delete()
             except TelegramAPIError:
                 pass
-            command_name, _, values = command.partition(" ")
+            command_name, _, values = original_text.partition(" ")
             parts = [part.strip() for part in values.split("|")]
             if command_name == "/create_hr":
                 if len(parts) not in {5, 6}:
@@ -179,7 +183,7 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
                 await message.delete()
             except TelegramAPIError:
                 pass
-            parts = [part.strip() for part in command.partition(" ")[2].split("|")]
+            parts = [part.strip() for part in original_text.partition(" ")[2].split("|")]
             if len(parts) != 7:
                 await message.answer("قالب: /invite exam_id|نام|نام‌خانوادگی|email یا خالی|تلفن یا خالی|کد کشور یا خالی|شناسه سؤال‌ها با کاما")
                 return
