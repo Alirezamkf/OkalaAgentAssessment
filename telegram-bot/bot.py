@@ -48,7 +48,7 @@ def _api_request(base_url: str, path: str, key: str) -> dict:
 
 def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
     dispatcher = Dispatcher()
-    config = settings or load_settings()
+    config = settings or Settings(token="", backend_api_url="http://backend:8000")
     # Deliberately process-local. Restarting the worker clears every Telegram link.
     linked_keys: dict[int, str] = {}
 
@@ -90,6 +90,10 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
             if len(candidate) < 32 or len(candidate) > 128:
                 await message.answer("برای اتصال، کلید دائمی معتبر خود را ارسال کنید.")
                 return
+            try:
+                await message.delete()
+            except TelegramAPIError:
+                pass
             try:
                 identity = await asyncio.to_thread(_api_request, config.backend_api_url, "me", candidate)
             except RuntimeError:
