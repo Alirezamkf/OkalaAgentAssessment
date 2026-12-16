@@ -3,47 +3,67 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from bot import create_dispatcher, load_settings
+from bot import Settings, create_dispatcher, load_settings
 
 
 class SettingsTests(unittest.TestCase):
     def test_token_is_required(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": ""}, clear=False):
+        with patch.dict(
+            os.environ,
+            {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_BOT_SHARED_SECRET": "test-secret"},
+            clear=True,
+        ):
             with self.assertRaisesRegex(RuntimeError, "TELEGRAM_BOT_TOKEN"):
                 load_settings()
 
-    def test_token_is_trimmed(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "  test-token  "}):
-            self.assertEqual(load_settings().token, "test-token")
+    def test_shared_secret_is_required(self):
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "TELEGRAM_BOT_SHARED_SECRET"):
+                load_settings()
+
+    def test_settings_are_loaded_from_environment(self):
+        with patch.dict(
+            os.environ,
+            {
+                "TELEGRAM_BOT_TOKEN": "  test-token  ",
+                "TELEGRAM_BOT_SHARED_SECRET": " test-secret ",
+                "BACKEND_URL": "http://backend:8000/",
+            },
+            clear=True,
+        ):
+            settings = load_settings()
+        self.assertEqual(settings.token, "test-token")
+        self.assertEqual(settings.shared_secret, "test-secret")
+        self.assertEqual(settings.backend_url, "http://backend:8000")
 
 
 class DispatcherTests(unittest.TestCase):
     def setUp(self):
-        self.dispatcher = create_dispatcher()
+        self.dispatcher = create_dispatcher(
+            Settings("test-token", "http://backend:8000", "test-secret")
+        )
 
     def test_dispatcher_registers_command_and_fallback_handlers(self):
         self.assertTrue(self.dispatcher.resolve_used_update_types())
-        self.assertEqual(len(self.dispatcher.message.handlers), 6)
+        self.assertEqual(len(self.dispatcher.message.handlers), 7)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
-    def test_text_fallback_returns_safe_helpful_message(self):
+    def test_text_fallback_returns_linking_hint(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[4].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[5].callback(message))
         message.answer.assert_awaited_once_with(
-            "پیام شما دریافت شد، اما این قابلیت هنوز فعال نیست. "
-            "برای مشاهده فرمان‌های موجود، /help را ارسال کنید."
+            "برای اتصال حساب، /link را ارسال کنید. برای راهنما /help را ببینید."
         )
 
     def test_unsupported_message_fallback_returns_help_hint(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[5].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[6].callback(message))
         message.answer.assert_awaited_once_with(
-            "این نوع پیام در نسخه فعلی پشتیبانی نمی‌شود. "
-            "لطفاً از فرمان‌های موجود استفاده کنید: /help"
+            "این نوع پیام پشتیبانی نمی‌شود. /help"
         )
 
 
