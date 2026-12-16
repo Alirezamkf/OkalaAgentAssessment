@@ -29,7 +29,7 @@ from app.services.candidate_registration import (
     InvalidQuestionSelectionError,
     register_candidate_for_exam,
 )
-from app.services.exam_creation import ExamTemplateNotFoundError, create_exam
+from app.services.exam_creation import ExamTemplateNotFoundError as ExamCreationTemplateNotFoundError, create_exam
 from app.services.exam_name import ExamNameConflictError
 from app.services.exam_publication import (
     ExamPublishIneligibleStateError,
@@ -38,7 +38,7 @@ from app.services.exam_publication import (
     publish_exam,
 )
 from app.services.exam_template_listing import get_exam_template, list_exam_templates
-from app.services.exam_template_question_creation import ExamTemplateAuthorizationError
+from app.services.exam_template_question_creation import (\n    ExamTemplateAuthorizationError,\n    ExamTemplateNotFoundError as TemplateNotFoundError,\n)
 from app.services.invitation_token import InvitationTokenUnavailableError
 from app.services.telegram_linking import (
     create_redis_client,
@@ -208,7 +208,7 @@ def create_telegram_candidate_invitation(
     except HTTPException:
         db.rollback()
         raise
-    except (ExamTemplateNotFoundError, ExamPublishNotFoundError):
+    except (ExamCreationTemplateNotFoundError, TemplateNotFoundError, ExamPublishNotFoundError):
         db.rollback()
         raise HTTPException(status_code=404, detail="Exam template not found") from None
     except (ExamNameConflictError, CandidateIdentityConflictError, ExamPublishIneligibleStateError):
