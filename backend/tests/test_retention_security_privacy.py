@@ -1063,6 +1063,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
+        # Authenticated HR event export; its access is role- and exam-scoped.
+        "/api/v1/hr/exams/{exam_id}/events/export",
         # AI-FR-04: authenticated reporting for exactly HR, HRAdmin, and
         # HRManagement. The response is a controlled message or aggregate
         # explanation; only Backend-computed category data reaches the Agent,
