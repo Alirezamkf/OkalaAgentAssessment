@@ -6,9 +6,13 @@ import logging
 import os
 from dataclasses import dataclass
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import ErrorEvent, Message
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,36 @@ def create_dispatcher() -> Dispatcher:
             "برای پشتیبانی، لطفاً از مسیرهای رسمی ارتباطی Okala استفاده کنید."
         )
 
+    @dispatcher.message(F.text)
+    async def handle_text_message(message: Message) -> None:
+        await message.answer(
+            "پیام شما دریافت شد، اما این قابلیت هنوز فعال نیست. "
+            "برای مشاهده فرمان‌های موجود، /help را ارسال کنید."
+        )
+
+    @dispatcher.message()
+    async def handle_unsupported_message(message: Message) -> None:
+        await message.answer(
+            "این نوع پیام در نسخه فعلی پشتیبانی نمی‌شود. "
+            "لطفاً از فرمان‌های موجود استفاده کنید: /help"
+        )
+
+    @dispatcher.errors()
+    async def handle_update_error(event: ErrorEvent) -> bool:
+        error = event.exception
+        if isinstance(error, TelegramAPIError):
+            logger.warning(
+                "Telegram API request failed while processing an update (%s)",
+                type(error).__name__,
+            )
+        else:
+            logger.error(
+                "Unexpected update handler failure (%s)",
+                type(error).__name__,
+            )
+        # Never log exception text: request errors can contain sensitive data.
+        return True
+
     return dispatcher
 
 
@@ -64,7 +98,15 @@ async def main() -> None:
     bot = Bot(token=settings.token)
     dispatcher = create_dispatcher()
     try:
-        await dispatcher.start_polling(bot, allowed_updates=dispatcher.resolve_used_update_types())
+        logger.info("Starting Telegram long polling")
+        await dispatcher.start_polling(
+            bot,
+            allowed_updates=dispatcher.resolve_used_update_types(),
+        )
+    except Exception as error:
+        # Avoid exception messages and tracebacks that could expose request URLs.
+        logger.error("Telegram polling stopped (%s)", type(error).__name__)
+        raise SystemExit(1) from None
     finally:
         await bot.session.close()
 
