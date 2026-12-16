@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useApp } from "../../context/AppContext";
 import {
   changeHrAdminRole,
@@ -426,6 +427,16 @@ export const HrManagementView: React.FC = () => {
               </span>
               <span>فهرست حساب‌ها</span>
             </button>
+            <Link
+              href="/hr/telegram"
+              className="hr-management__tab hr-management__tab--idle"
+              aria-label="اتصال حساب به تلگرام"
+            >
+              <span className="material-symbols-outlined hr-management__tab-icon">
+                send
+              </span>
+              <span>اتصال تلگرام</span>
+            </Link>
             {canManageAccounts && (
               <button
                 type="button"
