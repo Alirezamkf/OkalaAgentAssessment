@@ -5,6 +5,12 @@ import Link from "next/link";
 import { authenticatedApiRequest } from "@/lib/staffAuth";
 
 type LinkStatus = "loading" | "linked" | "unlinked" | "error";
+type ChallengeDiagnostic = {
+  httpStatus: number;
+  exists: boolean | null;
+  ttlSeconds: number | null;
+  error: string | null;
+};
 
 export default function HrTelegramPage() {
   const [status, setStatus] = useState<LinkStatus>("loading");
@@ -12,6 +18,8 @@ export default function HrTelegramPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [correlationId, setCorrelationId] = useState("");
+  const [diagnostic, setDiagnostic] = useState<ChallengeDiagnostic | null>(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -76,6 +84,55 @@ export default function HrTelegramPage() {
     }
   }
 
+  async function checkChallenge() {
+    setDiagnosticBusy(true);
+    setDiagnostic(null);
+    try {
+      const response = await authenticatedApiRequest("/api/v1/telegram/diagnostic/challenge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(correlationId ? { "X-Correlation-ID": correlationId } : {}),
+        },
+        body: JSON.stringify({ code }),
+        cache: "no-store",
+      });
+
+      let payload: { exists?: unknown; ttl_seconds?: unknown; detail?: unknown } = {};
+      try {
+        payload = await response.json();
+      } catch {
+        // Keep the HTTP status visible when the server does not return JSON.
+      }
+
+      const statusError = response.status === 401
+        ? "نشست HR معتبر نیست یا منقضی شده است؛ دوباره وارد شوید."
+        : response.status === 400
+          ? "کد باید دقیقاً شش رقم باشد."
+          : response.status === 503
+            ? "سرویس تشخیص یا Redis در دسترس نیست؛ بعداً دوباره تلاش کنید."
+            : !response.ok
+              ? (typeof payload.detail === "string" ? payload.detail : "بررسی کد ناموفق بود.")
+              : null;
+
+      setDiagnostic({
+        httpStatus: response.status,
+        exists: typeof payload.exists === "boolean" ? payload.exists : null,
+        ttlSeconds: typeof payload.ttl_seconds === "number" ? payload.ttl_seconds : null,
+        error: statusError,
+      });
+    } catch {
+      setDiagnostic({
+        httpStatus: 0,
+        exists: null,
+        ttlSeconds: null,
+        error: "ارتباط با سرور برقرار نشد.",
+      });
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  }
+
   async function unlink() {
     setBusy(true);
     setMessage("");
@@ -135,7 +192,24 @@ export default function HrTelegramPage() {
             >
               {busy ? "در حال انجام..." : "تأیید اتصال"}
             </button>
+            <button
+              type="button"
+              onClick={() => void checkChallenge()}
+              disabled={busy || diagnosticBusy || code.length !== 6}
+              className="rounded-lg border border-slate-400 px-5 py-3 text-slate-800 disabled:opacity-50"
+            >
+              {diagnosticBusy ? "در حال بررسی..." : "بررسی وضعیت کد"}
+            </button>
           </form>
+        )}
+
+        {diagnostic && (
+          <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm" role="status" aria-live="polite">
+            <p>HTTP status: {diagnostic.httpStatus || "بدون پاسخ"}</p>
+            <p>exists: {diagnostic.exists === null ? "—" : diagnostic.exists ? "true" : "false"}</p>
+            <p>ttl_seconds: {diagnostic.ttlSeconds ?? "—"}</p>
+            {diagnostic.error && <p className="mt-2 text-red-700">خطا: {diagnostic.error}</p>}
+          </div>
         )}
 
         {status === "linked" && (
