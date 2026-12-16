@@ -1046,6 +1046,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #185: one authenticated, exam-scoped export of approved event
         # metadata. The workbook excludes answers, answer keys, and recordings.
         "/api/v1/hr/exams/{exam_id}/events/export",
+        # Attempt-scoped event export is HR-authenticated, constrained to the
+        # requested exam and attempt, and returned with Cache-Control: no-store.
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
         # Issue #171: authenticated exam-scoped attempt details. The response
         # includes only the explicit HR-safe metadata contract and excludes
         # question/option content, answers, keys, credentials, and storage refs.
@@ -1104,11 +1107,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     for forbidden in ("retention", "purge"):
         assert not any(forbidden in path.lower() for path in paths)
 
-    # Issue #185 explicitly approves one authenticated, exam-scoped HR event
-    # export endpoint. Do not ban that approved route, but fail closed if any
-    # additional export surface is registered.
+    # Issues #185 and #362 explicitly approve authenticated exam-scoped and
+    # attempt-scoped HR event export endpoints. Fail closed if any other export
+    # surface is registered.
     assert {path for path in paths if "export" in path.lower()} == {
         "/api/v1/hr/exams/{exam_id}/events/export",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
     }
     # Recording routes are limited to candidate metadata/chunk/finalize and
     # authenticated HR metadata/playback endpoints. Playback is scoped to the
@@ -1128,6 +1132,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     assert {path for path in paths if "attempts" in path.lower()} == {
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings/{source}/media",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
