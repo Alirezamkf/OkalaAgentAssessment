@@ -12,9 +12,14 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "TELEGRAM_BOT_TOKEN"):
                 load_settings()
 
-    def test_token_is_trimmed(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "  test-token  "}):
-            self.assertEqual(load_settings().token, "test-token")
+    def test_token_and_backend_url_are_loaded(self):
+        with patch.dict(os.environ, {
+            "TELEGRAM_BOT_TOKEN": "  test-token  ",
+            "BACKEND_API_URL": " http://backend:8000/ ",
+        }):
+            settings = load_settings()
+        self.assertEqual(settings.token, "test-token")
+        self.assertEqual(settings.backend_api_url, "http://backend:8000")
 
 
 class DispatcherTests(unittest.TestCase):
@@ -26,15 +31,12 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(len(self.dispatcher.message.handlers), 6)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
-    def test_text_fallback_returns_safe_helpful_message(self):
+    def test_start_prompts_for_permanent_key(self):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[4].callback(message))
-        message.answer.assert_awaited_once_with(
-            "پیام شما دریافت شد، اما این قابلیت هنوز فعال نیست. "
-            "برای مشاهده فرمان‌های موجود، /help را ارسال کنید."
-        )
+        asyncio.run(self.dispatcher.message.handlers[0].callback(message))
+        self.assertIn("کلید دائمی", message.answer.await_args.args[0])
 
     def test_unsupported_message_fallback_returns_help_hint(self):
         import asyncio
@@ -42,8 +44,7 @@ class DispatcherTests(unittest.TestCase):
         message = AsyncMock()
         asyncio.run(self.dispatcher.message.handlers[5].callback(message))
         message.answer.assert_awaited_once_with(
-            "این نوع پیام در نسخه فعلی پشتیبانی نمی‌شود. "
-            "لطفاً از فرمان‌های موجود استفاده کنید: /help"
+            "این نوع پیام پشتیبانی نمی‌شود. لطفاً از فرمان‌های متنی استفاده کنید: /help"
         )
 
 
