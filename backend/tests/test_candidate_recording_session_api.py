@@ -618,7 +618,13 @@ def test_recovery_after_cumulative_budget_is_rejected_and_interrupts_attempt(
         and event.event_metadata.get("source") == "screen"
         for event in events
     )
-    assert {row.source: row.status for row in rows(db)}["screen"] is RecordingStatus.INTERRUPTED
+    # The source has no persisted media chunks. Once its attempt is terminal,
+    # finalization cannot produce a playable WebM, so the per-source state is
+    # irrecoverably Failed rather than a stale, recoverable Interrupted state.
+    screen = {row.source: row for row in rows(db)}["screen"]
+    assert screen.status is RecordingStatus.FAILED
+    assert as_utc(screen.ended_at) == NOW + timedelta(seconds=131)
+    assert screen.file_size_bytes is None
 
 
 def test_internet_outage_is_separate_from_api_recording_recovery_state(

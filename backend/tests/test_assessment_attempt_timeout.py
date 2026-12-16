@@ -19,8 +19,10 @@ actually demonstrate.
 """
 
 import copy
+from io import BytesIO
 import logging
 import os
+from pathlib import Path
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -78,6 +80,10 @@ from app.services.invitation_token import hash_invitation_token  # noqa: E402
 from app.services.recording_interruption import (  # noqa: E402
     InterruptionSource,
     report_source_recovered,
+)
+from app.services.candidate_recording_media import (  # noqa: E402
+    persist_chunk,
+    recording_root,
 )
 from app.services.recording_finalization import (  # noqa: E402
     InconsistentRecordingFinalizationStateError,
@@ -2130,10 +2136,29 @@ def test_no_log_record_carries_question_or_option_text(db, clock, caplog):
     assert "option 1" not in text
 
 
-def test_timeout_finalizes_both_recording_sources_independently(db, clock):
+def test_timeout_finalizes_both_recording_sources_independently(
+    db, clock, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("CANDIDATE_RECORDING_STORAGE_DIR", str(tmp_path))
+    webm = (Path(__file__).parent / "fixtures" / "test-vp9.webm").read_bytes()
+    midpoint = len(webm) // 2
     world = seed_world(db, deadline_at=BASE - timedelta(seconds=1))
     recording_row(db, world.attempt.id, "webcam")
     recording_row(db, world.attempt.id, "screen")
+    for source in ("webcam", "screen"):
+        # Persist out of order; finalization must reconstruct the original WebM.
+        persist_chunk(
+            attempt_id=world.attempt.id,
+            source=source,
+            chunk_index=1,
+            upload=BytesIO(webm[midpoint:]),
+        )
+        persist_chunk(
+            attempt_id=world.attempt.id,
+            source=source,
+            chunk_index=0,
+            upload=BytesIO(webm[:midpoint]),
+        )
 
     result = timeout(db, world, clock)
 
@@ -2153,6 +2178,11 @@ def test_timeout_finalizes_both_recording_sources_independently(db, clock):
         if ended_at.tzinfo is None or ended_at.utcoffset() is None:
             ended_at = ended_at.replace(tzinfo=timezone.utc)
         assert ended_at == BASE
+        assert row.media_type == "video/webm"
+        assert row.file_size_bytes == len(webm)
+        output = recording_root() / row.storage_reference
+        assert output.name == "final.webm"
+        assert output.read_bytes() == webm
     assert stored_status(db, world.attempt.id) is AttemptStatus.TIMED_OUT
 
 

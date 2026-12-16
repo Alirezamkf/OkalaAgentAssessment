@@ -58,6 +58,8 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event, select, text
@@ -86,6 +88,10 @@ from app.services.exam_cancellation import (  # noqa: E402
     ExamCancellationNotFoundError,
     ExamCancellationRecordingFinalizationError,
     cancel_exam,
+)
+from app.services.candidate_recording_media import (  # noqa: E402
+    persist_chunk,
+    recording_root,
 )
 from app.services.recording_finalization import (  # noqa: E402
     InconsistentRecordingFinalizationStateError,
@@ -288,6 +294,26 @@ def make_recording(
     db.add(recording)
     db.flush()
     return recording
+
+
+def persist_valid_webm_chunks(tmp_path, monkeypatch, attempt_id: int, source: str) -> bytes:
+    """Store a real WebM fixture as two out-of-order MediaRecorder chunks."""
+    monkeypatch.setenv("CANDIDATE_RECORDING_STORAGE_DIR", str(tmp_path))
+    webm = (Path(__file__).parent / "fixtures" / "test-vp9.webm").read_bytes()
+    midpoint = len(webm) // 2
+    persist_chunk(
+        attempt_id=attempt_id,
+        source=source,
+        chunk_index=1,
+        upload=BytesIO(webm[midpoint:]),
+    )
+    persist_chunk(
+        attempt_id=attempt_id,
+        source=source,
+        chunk_index=0,
+        upload=BytesIO(webm[:midpoint]),
+    )
+    return webm
 
 
 def make_answer(
@@ -794,7 +820,7 @@ def test_recording_metadata_rows_are_preserved(db: Session) -> None:
 
 
 def test_active_recordings_are_completed_with_the_injected_instant(
-    db: Session,
+    db: Session, monkeypatch, tmp_path
 ) -> None:
     """A source still recording is closed, so nothing records past cancellation."""
 
@@ -802,6 +828,8 @@ def test_active_recordings_are_completed_with_the_injected_instant(
     attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
     make_recording(db, attempt, source="webcam", status=RecordingStatus.RECORDING)
     make_recording(db, attempt, source="screen", status=RecordingStatus.RECORDING)
+    webm = persist_valid_webm_chunks(tmp_path, monkeypatch, attempt.id, "webcam")
+    persist_valid_webm_chunks(tmp_path, monkeypatch, attempt.id, "screen")
     db.commit()
 
     cancel_exam(db, exam_id=exam.id, now_fn=lambda: NOW)
@@ -815,10 +843,94 @@ def test_active_recordings_are_completed_with_the_injected_instant(
         recording.ended_at.replace(tzinfo=timezone.utc) == NOW
         for recording in recordings
     )
+    assert all(recording.media_type == "video/webm" for recording in recordings)
+    assert all(recording.file_size_bytes == len(webm) for recording in recordings)
+    assert all(
+        (recording_root() / recording.storage_reference).read_bytes() == webm
+        for recording in recordings
+    )
 
 
-def test_already_ended_recordings_are_not_rewritten(db: Session) -> None:
-    """``Interrupted`` and ``Failed`` sources keep their own status and instant."""
+def test_recording_sources_finalize_independently_when_one_has_no_chunks(
+    db: Session, monkeypatch, tmp_path
+) -> None:
+    exam = make_exam(db)
+    attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
+    make_recording(db, attempt, source="webcam")
+    make_recording(db, attempt, source="screen")
+    webm = persist_valid_webm_chunks(tmp_path, monkeypatch, attempt.id, "webcam")
+    db.commit()
+
+    cancel_exam(db, exam_id=exam.id, now_fn=lambda: NOW)
+    db.commit()
+
+    recordings = {
+        row.source: row
+        for row in db.scalars(
+            select(RecordingMetadata).where(RecordingMetadata.attempt_id == attempt.id)
+        ).all()
+    }
+    assert recordings["webcam"].status is RecordingStatus.COMPLETED
+    assert recordings["screen"].status is RecordingStatus.FAILED
+    assert (recording_root() / recordings["webcam"].storage_reference).read_bytes() == webm
+    assert not (recording_root() / str(attempt.id) / "screen" / "final.webm").exists()
+
+
+def test_interrupted_source_with_valid_chunks_remains_playable_after_cancellation(
+    db: Session, monkeypatch, tmp_path
+) -> None:
+    exam = make_exam(db)
+    attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
+    recording = make_recording(
+        db,
+        attempt,
+        source="webcam",
+        status=RecordingStatus.INTERRUPTED,
+        started_at=NOW - timedelta(minutes=10),
+        ended_at=NOW - timedelta(seconds=30),
+    )
+    webm = persist_valid_webm_chunks(tmp_path, monkeypatch, attempt.id, "webcam")
+    db.commit()
+
+    cancel_exam(db, exam_id=exam.id, now_fn=lambda: NOW)
+    db.commit()
+
+    assert recording.status is RecordingStatus.COMPLETED
+    assert recording.ended_at.replace(tzinfo=timezone.utc) == NOW
+    assert recording.media_type == "video/webm"
+    assert (recording_root() / recording.storage_reference).read_bytes() == webm
+
+
+@pytest.mark.parametrize("chunk_indexes", [None, (0, 2)], ids=["no-chunks", "missing-index"])
+def test_unusable_recording_chunks_fail_closed(
+    db: Session, monkeypatch, tmp_path, chunk_indexes
+) -> None:
+    exam = make_exam(db)
+    attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
+    recording = make_recording(db, attempt, source="webcam")
+    monkeypatch.setenv("CANDIDATE_RECORDING_STORAGE_DIR", str(tmp_path))
+    if chunk_indexes:
+        webm = (Path(__file__).parent / "fixtures" / "test-vp9.webm").read_bytes()
+        midpoint = len(webm) // 2
+        for index, content in ((chunk_indexes[0], webm[:midpoint]), (chunk_indexes[1], webm[midpoint:])):
+            persist_chunk(
+                attempt_id=attempt.id,
+                source="webcam",
+                chunk_index=index,
+                upload=BytesIO(content),
+            )
+    db.commit()
+
+    cancel_exam(db, exam_id=exam.id, now_fn=lambda: NOW)
+    db.commit()
+
+    assert recording.status is RecordingStatus.FAILED
+    assert recording.ended_at.replace(tzinfo=timezone.utc) == NOW
+    assert not (recording_root() / str(attempt.id) / "webcam" / "final.webm").exists()
+
+
+def test_already_finalized_recordings_are_not_rewritten(db: Session) -> None:
+    """Terminal ``Completed`` and ``Failed`` sources keep their stored metadata."""
 
     exam = make_exam(db)
     attempt = make_attempt(db, exam, status=AttemptStatus.IN_PROGRESS)
@@ -828,7 +940,7 @@ def test_already_ended_recordings_are_not_rewritten(db: Session) -> None:
         db,
         attempt,
         source="webcam",
-        status=RecordingStatus.INTERRUPTED,
+        status=RecordingStatus.COMPLETED,
         started_at=started,
         ended_at=ended,
     )
@@ -851,7 +963,7 @@ def test_already_ended_recordings_are_not_rewritten(db: Session) -> None:
             select(RecordingMetadata).where(RecordingMetadata.attempt_id == attempt.id)
         ).all()
     }
-    assert recordings["webcam"].status is RecordingStatus.INTERRUPTED
+    assert recordings["webcam"].status is RecordingStatus.COMPLETED
     assert recordings["screen"].status is RecordingStatus.FAILED
     assert recordings["webcam"].ended_at.replace(tzinfo=timezone.utc) == ended
     assert recordings["screen"].ended_at.replace(tzinfo=timezone.utc) == ended
