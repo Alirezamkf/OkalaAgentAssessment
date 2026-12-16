@@ -1,7 +1,7 @@
 """Focused tests for the standalone Telegram worker."""
 import os
 import unittest
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace\nfrom unittest.mock import AsyncMock, patch
 
 from bot import Settings, _parse_candidate_name, _parse_contact, create_dispatcher, load_settings
 
@@ -47,7 +47,7 @@ class ParsingTests(unittest.TestCase):
     def test_contact_parser_accepts_email_and_iranian_phone(self):
         self.assertEqual(_parse_contact("ali@example.com"), {"email": "ali@example.com"})
         self.assertEqual(_parse_contact("+989121234567"), {"phone": "+989121234567"})
-        self.assertIsNone(_parse_contact("09121234567"))
+        self.assertEqual(_parse_contact("09121234567"), {"phone": "09121234567", "phone_region": "IR"})
 
 
 class DispatcherTests(unittest.TestCase):
