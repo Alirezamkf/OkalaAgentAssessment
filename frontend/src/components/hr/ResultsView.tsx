@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { AssistantChatError, resolveAssistantExamId, sendAssistantChatMessage } from '../../services/assistant';
+import { AssistantChatError, resolveAssistantExamTemplateId, sendAssistantChatMessage } from '../../services/assistant';
+import { listExamTemplates } from '../../services/examTemplates';
+import type { ExamTemplate } from '../../types';
 import {
   canRecordDecision,
   decisionAdministratorName,
@@ -17,7 +19,7 @@ interface ChatMessage {
   text: string;
   isGuardrailRefusal?: boolean;
   reportAttemptIds?: number[];
-  reportExamId?: number;
+  agentUnavailable?: boolean;
 }
 
 const FAQ_CHIPS = [
@@ -33,7 +35,6 @@ export const ResultsView: React.FC = () => {
   const [dataState, setDataState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [expandedReportId, setExpandedReportId] = useState<string>('');
   const [selectedAttempt, setSelectedAttempt] = useState<AttemptReportSelection | null>(null);
-  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,18 +50,21 @@ export const ResultsView: React.FC = () => {
 
   const examReports = results.map((item) => item.report);
   const attempts = results.flatMap((item) => item.attempts);
-  const selectedExam = results.find((item) => item.exam.id === selectedExamId)?.exam;
 
   // Data-Bound LLM Assistant state
   const [chatInput, setChatInput] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
   const sendingChatRef = useRef(false);
   const nextChatMessageId = useRef(1);
+  const [pendingTemplateQuery, setPendingTemplateQuery] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<ExamTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
+  const [templateState, setTemplateState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'init-1',
       sender: 'assistant',
-      text: 'سلام! فقط درباره چهار گزارش AI-FR-04 پاسخ می‌دهم: تعداد تلاش‌ها به تفکیک وضعیت، آمار نمره آزمون، تلاش‌های دارای بیشترین رخداد و ضبط ناقص. گزارش ضبط ناقص تا تأیید قواعد وضعیت ضبط در دسترس نیست. پیش از ارسال پرسش، یک آزمون انتخاب کنید.',
+      text: 'سلام! فقط درباره چهار گزارش AI-FR-04 پاسخ می‌دهم: تعداد تلاش‌ها به تفکیک وضعیت، آمار نمره آزمون، تلاش‌های دارای بیشترین رخداد و ضبط ناقص. گزارش ضبط ناقص تا تأیید قواعد وضعیت ضبط در دسترس نیست. برای گزارش آمار نمره، قالب آزمون را انتخاب کنید؛ سایر گزارش‌ها به انتخاب قالب نیاز ندارند.',
     },
   ]);
 
@@ -145,9 +149,36 @@ export const ResultsView: React.FC = () => {
     }
   };
 
-  const handleSendQuery = async (customText?: string) => {
+  useEffect(() => {
+    if (pendingTemplateQuery === null) return;
+    const controller = new AbortController();
+    setTemplateState('loading');
+    void (async () => {
+      try {
+        const first = await listExamTemplates({ page: 1, page_size: 100 }, controller.signal);
+        const all = [...first.items];
+        for (let page = 2; all.length < first.total; page += 1) {
+          const next = await listExamTemplates({ page, page_size: 100 }, controller.signal);
+          all.push(...next.items);
+          if (next.items.length === 0) break;
+        }
+        if (controller.signal.aborted) return;
+        setTemplates(all);
+        setTemplateState('ready');
+      } catch {
+        if (!controller.signal.aborted) setTemplateState('error');
+      }
+    })();
+    return () => controller.abort();
+  }, [pendingTemplateQuery]);
+
+  const handleSendQuery = async (
+    customText?: string,
+    examTemplateId?: number,
+    isTemplateFollowup = false,
+  ) => {
     const q = (customText ?? chatInput).trim();
-    if (!q || selectedExamId === null || sendingChatRef.current) return;
+    if (!q || sendingChatRef.current) return;
 
     sendingChatRef.current = true;
     setIsSendingChat(true);
@@ -157,10 +188,17 @@ export const ResultsView: React.FC = () => {
       text: q,
     };
     if (!customText) setChatInput('');
-    setMessages((prev) => [...prev, userMsg]);
+    if (!isTemplateFollowup) setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const response = await sendAssistantChatMessage(q, selectedExamId);
+      const response = await sendAssistantChatMessage(q, examTemplateId);
+      if (response.requires_exam_template_selection) {
+        setPendingTemplateQuery(q);
+        setSelectedTemplateId(null);
+      } else {
+        setPendingTemplateQuery(null);
+        setSelectedTemplateId(null);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -168,7 +206,7 @@ export const ResultsView: React.FC = () => {
           sender: 'assistant',
           text: response.answer,
           reportAttemptIds: response.report_attempt_ids,
-          reportExamId: selectedExamId,
+          agentUnavailable: response.agent_unavailable,
         },
       ]);
     } catch (error) {
@@ -184,6 +222,11 @@ export const ResultsView: React.FC = () => {
       sendingChatRef.current = false;
       setIsSendingChat(false);
     }
+  };
+
+  const handleTemplateReport = () => {
+    if (pendingTemplateQuery === null || selectedTemplateId === null || sendingChatRef.current) return;
+    void handleSendQuery(pendingTemplateQuery, selectedTemplateId, true);
   };
   return (
     <div className="hr-results">
@@ -368,42 +411,44 @@ export const ResultsView: React.FC = () => {
           </span>
         </div>
 
-        <div className="hr-results__chat-controls">
-          <label htmlFor="assistant-exam-select">آزمون مورد تحلیل</label>
-          <select
-            id="assistant-exam-select"
-            value={selectedExamId ?? ''}
-            onChange={(event) => {
-              setSelectedExamId(
-                resolveAssistantExamId(
-                  event.target.value,
-                  results.map((result) => result.exam.id),
-                ),
-              );
-            }}
-            disabled={dataState !== 'ready' || isSendingChat}
-            className="hr-results__chat-input"
-          >
-            <option value="">ابتدا آزمون را انتخاب کنید</option>
-            {results.map(({ exam }) => (
-              <option key={exam.id} value={exam.id}>
-                {exam.name} (#{toFa(exam.id)})
-              </option>
-            ))}
-          </select>
-          <p role="status">
-            {selectedExam
-              ? `دستیار در حال تحلیل آزمون «${selectedExam.name}» با شناسه ${toFa(selectedExam.id)} است.`
-              : 'برای ارسال پرسش، ابتدا یک آزمون را انتخاب کنید.'}
-          </p>
-        </div>
+        {pendingTemplateQuery !== null && (
+          <div className="hr-results__chat-controls flex flex-wrap items-end gap-3" aria-live="polite">
+            <div className="min-w-60 flex-1">
+              <label htmlFor="assistant-template-select">قالب آزمون برای گزارش نمره</label>
+              <select
+                id="assistant-template-select"
+                value={selectedTemplateId ?? ''}
+                onChange={(event) => setSelectedTemplateId(
+                  resolveAssistantExamTemplateId(event.target.value, templates.map((template) => template.id)),
+                )}
+                disabled={templateState !== 'ready' || isSendingChat}
+                className="hr-results__chat-input"
+              >
+                <option value="">قالب آزمون را انتخاب کنید</option>
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>{template.name}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleTemplateReport}
+              disabled={templateState !== 'ready' || selectedTemplateId === null || isSendingChat}
+              className="hr-results__chat-submit"
+            >
+              اجرای گزارش نمره
+            </button>
+            {templateState === 'loading' && <p role="status">در حال دریافت قالب‌ها…</p>}
+            {templateState === 'error' && <p role="alert">دریافت قالب‌های آزمون انجام نشد.</p>}
+            {templateState === 'ready' && templates.length === 0 && <p role="status">قالبی برای انتخاب وجود ندارد.</p>}
+          </div>
+        )}
 
         {/* Chat Log */}
         <div className="hr-results__chat-log" aria-busy={isSendingChat}>
           {messages.map((msg) => {
-            const reportExam = results.find((result) => result.exam.id === msg.reportExamId);
             const reportAttempts = (msg.reportAttemptIds ?? [])
-              .map((attemptId) => reportExam?.attempts.find((attempt) => attempt.backendAttemptId === attemptId))
+              .map((attemptId) => attempts.find((attempt) => attempt.backendAttemptId === attemptId))
               .filter((attempt) => attempt !== undefined);
             return (
               <div
@@ -420,6 +465,7 @@ export const ResultsView: React.FC = () => {
                   }`}
                 >
                   {msg.text}
+                  {msg.agentUnavailable && <p role="status" className="pt-2 text-sm">توضیح هوشمند در دسترس نبود؛ نتیجه‌ی محاسبه‌شده‌ی Backend نمایش داده شده است.</p>}
                   {reportAttempts.length > 0 && (
                     <ul aria-label="تلاش‌های دارای بیشترین تعداد رخداد">
                       {reportAttempts.map((attempt) => (
@@ -429,7 +475,7 @@ export const ResultsView: React.FC = () => {
                             onClick={() => setSelectedAttempt({
                               examId: attempt.backendExamId,
                               attemptId: attempt.backendAttemptId,
-                              examTitle: reportExam?.exam.name ?? '',
+                              examTitle: results.find((result) => result.exam.id === attempt.backendExamId)?.exam.name ?? '',
                             })}
                             className="text-primary underline"
                           >
@@ -460,7 +506,7 @@ export const ResultsView: React.FC = () => {
                 key={chip}
                 type="button"
                 onClick={() => { void handleSendQuery(chip); }}
-                disabled={isSendingChat || selectedExamId === null}
+                disabled={isSendingChat}
                 className="hr-results__faq-chip"
               >
                 {chip}
@@ -485,7 +531,7 @@ export const ResultsView: React.FC = () => {
             />
             <button
               type="submit"
-              disabled={isSendingChat || selectedExamId === null || !chatInput.trim()}
+              disabled={isSendingChat || !chatInput.trim()}
               className="hr-results__chat-submit"
             >
               <span className="material-symbols-outlined hr-results__chat-submit-icon">send</span>

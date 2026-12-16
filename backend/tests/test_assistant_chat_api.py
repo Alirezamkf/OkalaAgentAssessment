@@ -1,9 +1,10 @@
-"""Authenticated exam-scoped AI-FR-04 API tests with a mocked Agent Service."""
+"""Authenticated AI-FR-04 API tests with a mocked Agent Service."""
 
 import asyncio
 import json
 import os
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -95,6 +97,16 @@ def db():
             "issued_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
             "revoked_at DATETIME)"
         )
+        connection.exec_driver_sql(
+            "CREATE TABLE exam_templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+            "description TEXT, created_by_hr_user_id INTEGER NOT NULL, "
+            "created_at DATETIME, updated_at DATETIME)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO exam_templates VALUES "
+            "(10, 'Selected', NULL, 900, '2026-01-01', '2026-01-01'), "
+            "(20, 'Other', NULL, 900, '2026-01-01', '2026-01-01')"
+        )
         connection.exec_driver_sql(EXAM_DDL)
         connection.exec_driver_sql(f"INSERT INTO exams VALUES {EXAM_ROWS}")
     session = Session(engine)
@@ -134,12 +146,12 @@ def enable_status_report(monkeypatch):
     monkeypatch.setattr(
         orchestrator,
         "load_attempt_status_counts",
-        lambda _db, *, exam_id: AttemptStatusCounts(
+        lambda _db: AttemptStatusCounts(
             state="available",
             status_counts=tuple(
                 AttemptStatusCount(
                     status,
-                    1 if exam_id == 20 and status is AttemptStatus.SUBMITTED else 0,
+                    1 if status is AttemptStatus.SUBMITTED else 0,
                 )
                 for status in AttemptStatus
             ),
@@ -147,7 +159,7 @@ def enable_status_report(monkeypatch):
     )
 
 
-def test_valid_request_sends_scoped_structured_input_and_maps_explanation(
+def test_valid_request_sends_global_structured_input_and_maps_explanation(
     db, monkeypatch
 ):
     enable_status_report(monkeypatch)
@@ -157,11 +169,16 @@ def test_valid_request_sends_scoped_structured_input_and_maps_explanation(
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": raw_question, "exam_id": 20},
+        json={"message": raw_question},
     )
 
     assert response.status_code == 200
-    assert response.json() == {"answer": "گزارش آزمون آماده است.", "report_attempt_ids": []}
+    assert response.json() == {
+        "answer": "گزارش آزمون آماده است.",
+        "report_attempt_ids": [],
+        "requires_exam_template_selection": False,
+        "agent_unavailable": False,
+    }
     assert len(agent.reporting_calls) == 1
     assert agent.chat_calls == 0
     payload = agent.reporting_calls[0].model_dump(mode="json")
@@ -184,17 +201,14 @@ def test_valid_request_sends_scoped_structured_input_and_maps_explanation(
 
 
 @pytest.mark.parametrize("role", ["HR", "HRAdmin", "HRManagement"])
-@pytest.mark.parametrize("exam_id", [10, 20])
-def test_all_hr_roles_can_report_for_any_existing_exam(
-    db, monkeypatch, role, exam_id
-):
+def test_all_hr_roles_can_run_global_reports(db, monkeypatch, role):
     enable_status_report(monkeypatch)
     client, agent = make_client(db)
 
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, role),
-        json={"message": "تعداد تلاش‌ها به تفکیک وضعیت", "exam_id": exam_id},
+        json={"message": "تعداد تلاش‌ها به تفکیک وضعیت"},
     )
 
     assert response.status_code == 200
@@ -208,7 +222,7 @@ def test_non_hr_roles_cannot_access_reporting(db, role):
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, role),
-        json={"message": "سلام", "exam_id": 10},
+        json={"message": "سلام"},
     )
 
     assert response.status_code == 401
@@ -219,29 +233,28 @@ def test_missing_or_invalid_session_is_401(db):
     client, _agent = make_client(db)
     assert client.post(
         "/api/v1/assistant/chat",
-        json={"message": "سلام", "exam_id": 10},
+        json={"message": "سلام"},
     ).status_code == 401
     assert client.post(
         "/api/v1/assistant/chat",
         headers={"Authorization": "Bearer invalid"},
-        json={"message": "سلام", "exam_id": 10},
+        json={"message": "سلام"},
     ).status_code == 401
 
 
 @pytest.mark.parametrize(
     "payload",
     [
-        {"message": "سلام"},
-        {"message": "سلام", "exam_id": 0},
-        {"message": "سلام", "exam_id": -1},
-        {"message": "سلام", "exam_id": True},
-        {"message": "سلام", "exam_id": "10"},
-        {"message": "سلام", "exam_id": 10.5},
-        {"message": "سلام", "exam_id": None},
-        {"message": "", "exam_id": 10},
-        {"message": "  ", "exam_id": 10},
-        {"message": "x" * 8001, "exam_id": 10},
-        {"message": "سلام", "exam_id": 10, "history": []},
+        {"message": "سلام", "exam_template_id": 0},
+        {"message": "سلام", "exam_template_id": -1},
+        {"message": "سلام", "exam_template_id": True},
+        {"message": "سلام", "exam_template_id": "10"},
+        {"message": "سلام", "exam_template_id": 10.5},
+        {"message": "سلام", "exam_template_id": 10, "history": []},
+        {"message": "تعداد تلاش‌ها به تفکیک وضعیت", "exam_id": 10},
+        {"message": ""},
+        {"message": "  "},
+        {"message": "x" * 8001},
     ],
 )
 def test_invalid_request_is_rejected_without_agent_call(db, payload):
@@ -257,16 +270,31 @@ def test_invalid_request_is_rejected_without_agent_call(db, payload):
     assert agent.reporting_calls == []
 
 
-def test_unknown_exam_is_rejected_without_agent_call(db):
+def test_unknown_template_is_rejected_without_agent_call(db):
     client, agent = make_client(db)
 
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": "سلام", "exam_id": 404},
+        json={"message": "میانگین نمره آزمون", "exam_template_id": 404},
     )
 
     assert response.status_code == 404
+    assert agent.reporting_calls == []
+
+
+def test_score_report_requests_template_before_calling_agent(db):
+    client, agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth_header(db, "HR"),
+        json={"message": "میانگین نمره آزمون"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["requires_exam_template_selection"] is True
+    assert response.json()["agent_unavailable"] is False
     assert agent.reporting_calls == []
 
 
@@ -286,11 +314,16 @@ def test_unsupported_and_ambiguous_never_call_agent(db, message, expected):
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": message, "exam_id": 10},
+        json={"message": message},
     )
 
     assert response.status_code == 200
-    assert response.json() == {"answer": expected, "report_attempt_ids": []}
+    assert response.json() == {
+        "answer": expected,
+        "report_attempt_ids": [],
+        "requires_exam_template_selection": False,
+        "agent_unavailable": False,
+    }
     assert agent.reporting_calls == []
     assert agent.chat_calls == 0
 
@@ -301,7 +334,7 @@ def test_highest_event_ties_are_returned_separately_from_agent_payload(db, monke
     monkeypatch.setattr(
         orchestrator,
         "load_highest_event_count_report",
-        lambda _db, *, exam_id: HighestEventCountReport(
+        lambda _db: HighestEventCountReport(
             state="available",
             maximum_recorded_event_count=4,
             tied_attempt_count=2,
@@ -312,13 +345,15 @@ def test_highest_event_ties_are_returned_separately_from_agent_payload(db, monke
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": "کدام تلاش‌ها بیشترین تعداد رخداد ثبت‌شده را دارند؟", "exam_id": 20},
+        json={"message": "کدام تلاش‌ها بیشترین تعداد رخداد ثبت‌شده را دارند؟"},
     )
 
     assert response.status_code == 200
     assert response.json() == {
         "answer": "گزارش آزمون آماده است.",
         "report_attempt_ids": [991, 992],
+        "requires_exam_template_selection": False,
+        "agent_unavailable": False,
     }
     sent = str(agent.reporting_calls[0].model_dump(mode="json"))
     assert "991" not in sent and "992" not in sent
@@ -330,7 +365,7 @@ def test_recording_report_stays_blocked_pending_issue_48_decision(db):
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": "کدام تلاش‌ها دارای ضبط ناقص هستند؟", "exam_id": 10},
+        json={"message": "کدام تلاش‌ها دارای ضبط ناقص هستند؟"},
     )
 
     assert response.status_code == 200
@@ -342,7 +377,7 @@ def test_recording_report_stays_blocked_pending_issue_48_decision(db):
 def test_empty_supported_report_keeps_empty_state_for_agent_workflow(db, monkeypatch):
     monkeypatch.setattr(
         orchestrator,
-        "load_exam_score_statistics",
+        "load_exam_template_score_statistics",
         lambda _db, _exam_id: ExamScoreStatistics(
             state="empty",
             eligible_finalized_score_count=0,
@@ -353,7 +388,7 @@ def test_empty_supported_report_keeps_empty_state_for_agent_workflow(db, monkeyp
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": "میانگین نمره آزمون", "exam_id": 10},
+        json={"message": "میانگین نمره آزمون", "exam_template_id": 10},
     )
 
     assert response.status_code == 200
@@ -365,7 +400,7 @@ def test_empty_supported_report_keeps_empty_state_for_agent_workflow(db, monkeyp
 def test_full_api_to_agent_client_path_uses_only_hr_reporting(db, monkeypatch):
     monkeypatch.setattr(
         orchestrator,
-        "load_exam_score_statistics",
+        "load_exam_template_score_statistics",
         lambda _db, _exam_id: ExamScoreStatistics(
             state="empty",
             eligible_finalized_score_count=0,
@@ -398,7 +433,7 @@ def test_full_api_to_agent_client_path_uses_only_hr_reporting(db, monkeypatch):
         response = client.post(
             "/api/v1/assistant/chat",
             headers=auth_header(db, "HR"),
-            json={"message": raw_question, "exam_id": 20},
+            json={"message": raw_question, "exam_template_id": 20},
         )
     finally:
         asyncio.run(agent.aclose())
@@ -407,6 +442,8 @@ def test_full_api_to_agent_client_path_uses_only_hr_reporting(db, monkeypatch):
     assert response.json() == {
         "answer": "برای این گزارش نتیجه‌ای در دسترس نیست.",
         "report_attempt_ids": [],
+        "requires_exam_template_selection": False,
+        "agent_unavailable": False,
     }
     assert captured["url"] == "http://agent-service.test/api/v1/workflows/hr-reporting"
     assert captured["authorization"] == "AgentService assistant-test-secret"
@@ -421,53 +458,47 @@ def test_full_api_to_agent_client_path_uses_only_hr_reporting(db, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("error", "expected_status", "expected_detail"),
+    "error",
     [
-        (
-            AgentServiceTimeoutError(),
-            504,
-            "Agent Service request timed out.",
-        ),
-        (
-            AgentServiceResponseError(),
-            502,
-            "Agent Service returned an invalid response.",
-        ),
-        (
-            AgentServiceUnavailableError(),
-            502,
-            "Agent Service could not complete the request.",
-        ),
-        (
-            AgentServiceAuthenticationNotConfiguredError(),
-            502,
-            "Agent Service could not complete the request.",
-        ),
-        (
-            AgentServiceHTTPError(503),
-            502,
-            "Agent Service could not complete the request.",
-        ),
-        (
-            AgentServiceHTTPError(504),
-            504,
-            "Agent Service request timed out.",
-        ),
+        AgentServiceTimeoutError(),
+        AgentServiceResponseError(),
+        AgentServiceUnavailableError(),
+        AgentServiceAuthenticationNotConfiguredError(),
+        AgentServiceHTTPError(503),
+        AgentServiceHTTPError(504),
     ],
 )
-def test_agent_failures_map_to_safe_responses(
-    db, monkeypatch, error, expected_status, expected_detail
-):
+def test_agent_failures_keep_calculated_backend_result(db, monkeypatch, error):
     enable_status_report(monkeypatch)
     client, agent = make_client(db, agent=MockReportingAgent(error=error))
 
     response = client.post(
         "/api/v1/assistant/chat",
         headers=auth_header(db, "HR"),
-        json={"message": "تعداد تلاش‌ها به تفکیک وضعیت", "exam_id": 10},
+        json={"message": "تعداد تلاش‌ها به تفکیک وضعیت"},
     )
 
-    assert response.status_code == expected_status
-    assert response.json() == {"detail": expected_detail}
-    assert "Traceback" not in response.text
+    assert response.status_code == 200
+    assert response.json()["agent_unavailable"] is True
+    assert "Submitted" in response.json()["answer"]
+    assert response.json()["requires_exam_template_selection"] is False
     assert agent.chat_calls == 0
+
+
+def test_calculation_failure_is_separate_from_agent_failure(db, monkeypatch):
+    monkeypatch.setattr(
+        orchestrator,
+        "load_attempt_status_counts",
+        Mock(side_effect=SQLAlchemyError("database failure")),
+    )
+    client, agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth_header(db, "HR"),
+        json={"message": "تعداد تلاش‌ها به تفکیک وضعیت"},
+    )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Report calculation failed"}
+    assert agent.reporting_calls == []

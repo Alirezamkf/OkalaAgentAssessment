@@ -274,6 +274,23 @@ def test_every_attempt_tied_at_the_maximum_is_returned(session):
     assert result.tied_attempt_ids == (1, 3, 4)
 
 
+def test_global_report_finds_ties_across_exam_boundaries(session):
+    _add_attempt(session, 1, exam_id=1)
+    _add_attempt(session, 2, exam_id=1)
+    _add_attempt(session, 3, exam_id=2)
+    for event_type in ("TabHidden", "Idle"):
+        _add_event(session, 1, event_type)
+        _add_event(session, 3, event_type)
+    _add_event(session, 2, "CopyAttempt")
+    session.commit()
+
+    result = load_highest_event_count_report(session)
+
+    assert result.maximum_recorded_event_count == 2
+    assert result.tied_attempt_count == 2
+    assert result.tied_attempt_ids == (1, 3)
+
+
 def test_tie_order_is_ascending_regardless_of_insertion_order(session):
     # Insert the tied attempts in descending id order; the report must still be
     # ascending, so the ordering cannot depend on the database's row order.
