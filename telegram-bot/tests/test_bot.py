@@ -52,6 +52,13 @@ class ParsingTests(unittest.TestCase):
 
 class DispatcherTests(unittest.TestCase):
     def setUp(self):
+        self.redis = AsyncMock()
+        self.redis.get.return_value = None
+        self.redis.set.return_value = True
+        self.redis.delete.return_value = 1
+        self.redis_patcher = patch("bot.Redis.from_url", return_value=self.redis)
+        self.redis_patcher.start()
+        self.addCleanup(self.redis_patcher.stop)
         self.dispatcher = create_dispatcher(
             Settings("test-token", "http://backend:8000", "test-secret")
         )
@@ -65,6 +72,8 @@ class DispatcherTests(unittest.TestCase):
         import asyncio
 
         message = AsyncMock()
+        message.from_user = SimpleNamespace(id=12345)
+        message.text = "hello"
         asyncio.run(self.dispatcher.message.handlers[10].callback(message))
         message.answer.assert_awaited_once_with(
             "برای ساخت لینک آزمون /new_exam را بزنید یا درخواستتان را مانند «برای علی رضایی لینک آزمون بساز» بنویسید."
