@@ -18,6 +18,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-okala}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-okala_assessment}
       AGENT_SERVICE_URL: http://agent-service:8001
       AGENT_SERVICE_SHARED_SECRET: ${AGENT_SERVICE_SHARED_SECRET:-}
+      REDIS_URL: redis://redis:6379/0
+      TELEGRAM_BOT_SHARED_SECRET: ${TELEGRAM_BOT_SHARED_SECRET:-}
       INITIAL_HR_MANAGEMENT_USERNAME: ${INITIAL_HR_MANAGEMENT_USERNAME:?Set INITIAL_HR_MANAGEMENT_USERNAME in the root .env file}
       INITIAL_HR_MANAGEMENT_PASSWORD: ${INITIAL_HR_MANAGEMENT_PASSWORD:?Set INITIAL_HR_MANAGEMENT_PASSWORD in the root .env file}
       PROFILE_IMAGE_STORAGE_DIRECTORY: /var/lib/okala/profile-images
@@ -32,6 +34,8 @@ services:
       - "8000:8000"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test:
@@ -115,7 +119,25 @@ services:
     profiles: ["telegram"]
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_SHARED_SECRET: ${TELEGRAM_BOT_SHARED_SECRET:-}
+      BACKEND_URL: http://backend:8000
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [okala]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
     networks: [okala]
 
@@ -143,3 +165,4 @@ volumes:
   profile_images:
   question_images:
   candidate_recordings:
+  redis_data:
