@@ -502,3 +502,133 @@ def test_calculation_failure_is_separate_from_agent_failure(db, monkeypatch):
     assert response.status_code == 500
     assert response.json() == {"detail": "Report calculation failed"}
     assert agent.reporting_calls == []
+
+
+class FakeTelegramRedis:
+    def __init__(self, values):
+        self.values = dict(values)
+        self.closed = False
+
+    def get(self, name):
+        return self.values.get(name)
+
+    def delete(self, *names):
+        for name in names:
+            self.values.pop(name, None)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("role", ["HR", "HRAdmin", "HRManagement"])
+def test_telegram_assistant_accepts_linked_hr_and_shared_secret(db, monkeypatch, role):
+    import app.api.v1.assistant_chat as assistant_module
+    from app.schemas.assistant_chat import AssistantChatResponse
+
+    user = User(
+        username=f"telegram.{role}",
+        password_hash=hash_password("very-strong-password"),
+        first_name="Telegram",
+        last_name="HR",
+        position="HR",
+        role=role,
+    )
+    db.add(user)
+    db.commit()
+    telegram_id = 7654321
+    redis = FakeTelegramRedis({f"okala:telegram:link:{telegram_id}": str(user.id)})
+    monkeypatch.setenv("TELEGRAM_BOT_SHARED_SECRET", "test-telegram-secret")
+    monkeypatch.setenv("REDIS_URL", "redis://test/0")
+    monkeypatch.setattr(assistant_module, "create_redis_client", lambda _url: redis)
+
+    async def fake_assistant_chat(request, identity, session, agent):
+        assert request.message == "گزارش وضعیت آزمون‌ها"
+        assert identity.user.id == user.id
+        assert identity.role == role
+        return AssistantChatResponse(answer="گزارش آماده است.")
+
+    monkeypatch.setattr(assistant_module, "assistant_chat", fake_assistant_chat)
+    client, _agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/telegram-chat",
+        headers={"X-Telegram-Service-Secret": "test-telegram-secret"},
+        json={"telegram_user_id": telegram_id, "message": "گزارش وضعیت آزمون‌ها"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "گزارش آماده است."
+    assert redis.closed is True
+
+
+def test_telegram_assistant_rejects_invalid_secret_before_redis_lookup(db, monkeypatch):
+    import app.api.v1.assistant_chat as assistant_module
+
+    monkeypatch.setenv("TELEGRAM_BOT_SHARED_SECRET", "expected-secret")
+    monkeypatch.setattr(
+        assistant_module,
+        "create_redis_client",
+        lambda _url: pytest.fail("Redis must not be accessed for an invalid service secret"),
+    )
+    monkeypatch.setenv("REDIS_URL", "redis://test/0")
+    client, _agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/telegram-chat",
+        headers={"X-Telegram-Service-Secret": "wrong-secret"},
+        json={"telegram_user_id": 7654321, "message": "سلام"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_telegram_assistant_rejects_unlinked_user(db, monkeypatch):
+    import app.api.v1.assistant_chat as assistant_module
+
+    redis = FakeTelegramRedis({})
+    monkeypatch.setenv("TELEGRAM_BOT_SHARED_SECRET", "test-telegram-secret")
+    monkeypatch.setenv("REDIS_URL", "redis://test/0")
+    monkeypatch.setattr(assistant_module, "create_redis_client", lambda _url: redis)
+    client, _agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/telegram-chat",
+        headers={"X-Telegram-Service-Secret": "test-telegram-secret"},
+        json={"telegram_user_id": 7654321, "message": "سلام"},
+    )
+
+    assert response.status_code == 401
+    assert redis.closed is True
+
+
+def test_telegram_assistant_rejects_non_hr_role_and_removes_stale_link(db, monkeypatch):
+    import app.api.v1.assistant_chat as assistant_module
+
+    user = User(
+        username="telegram.nonhr",
+        password_hash=hash_password("very-strong-password"),
+        first_name="Non",
+        last_name="HR",
+        position="Support",
+        role="TechnicalSupport",
+    )
+    db.add(user)
+    db.commit()
+    telegram_id = 7654321
+    link_key = f"okala:telegram:link:{telegram_id}"
+    redis = FakeTelegramRedis({link_key: str(user.id), f"okala:telegram:user:{user.id}": str(telegram_id)})
+    monkeypatch.setenv("TELEGRAM_BOT_SHARED_SECRET", "test-telegram-secret")
+    monkeypatch.setenv("REDIS_URL", "redis://test/0")
+    monkeypatch.setattr(assistant_module, "create_redis_client", lambda _url: redis)
+    client, _agent = make_client(db)
+
+    response = client.post(
+        "/api/v1/assistant/telegram-chat",
+        headers={"X-Telegram-Service-Secret": "test-telegram-secret"},
+        json={"telegram_user_id": telegram_id, "message": "سلام"},
+    )
+
+    assert response.status_code == 401
+    assert link_key not in redis.values
+    assert f"okala:telegram:user:{user.id}" not in redis.values
+    assert redis.closed is True
