@@ -1,7 +1,7 @@
 """Focused tests for the standalone Telegram worker."""
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from bot import create_dispatcher, load_settings
 
@@ -18,12 +18,33 @@ class SettingsTests(unittest.TestCase):
 
 
 class DispatcherTests(unittest.TestCase):
-    def test_dispatcher_registers_message_and_error_handlers(self):
-        dispatcher = create_dispatcher()
-        self.assertTrue(dispatcher.resolve_used_update_types())
-        # Four commands, a text fallback, and an unsupported-content fallback.
-        self.assertEqual(len(dispatcher.message.handlers), 6)
-        self.assertEqual(len(dispatcher.errors.handlers), 1)
+    def setUp(self):
+        self.dispatcher = create_dispatcher()
+
+    def test_dispatcher_registers_command_and_fallback_handlers(self):
+        self.assertTrue(self.dispatcher.resolve_used_update_types())
+        self.assertEqual(len(self.dispatcher.message.handlers), 6)
+        self.assertEqual(len(self.dispatcher.errors.handlers), 1)
+
+    def test_text_fallback_returns_safe_helpful_message(self):
+        import asyncio
+
+        message = AsyncMock()
+        asyncio.run(self.dispatcher.message.handlers[4].callback(message))
+        message.answer.assert_awaited_once_with(
+            "پیام شما دریافت شد، اما این قابلیت هنوز فعال نیست. "
+            "برای مشاهده فرمان‌های موجود، /help را ارسال کنید."
+        )
+
+    def test_unsupported_message_fallback_returns_help_hint(self):
+        import asyncio
+
+        message = AsyncMock()
+        asyncio.run(self.dispatcher.message.handlers[5].callback(message))
+        message.answer.assert_awaited_once_with(
+            "این نوع پیام در نسخه فعلی پشتیبانی نمی‌شود. "
+            "لطفاً از فرمان‌های موجود استفاده کنید: /help"
+        )
 
 
 if __name__ == "__main__":
