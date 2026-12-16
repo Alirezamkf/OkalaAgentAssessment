@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.database.connection import get_db
+from app.domain.hr_roles import HRRole
+from app.models.user import User
 from app.services.telegram_linking import (
     consume_pairing_code,
     create_redis_client,
@@ -115,11 +117,16 @@ def remove_pairing(authenticated=Depends(get_authenticated_hr)) -> None:
 def resolve_pairing(
     payload: PairingChallengeRequest,
     _: None = Depends(_require_bot_secret),
+    db: Session = Depends(get_db),
 ) -> TelegramIdentityResponse:
     client = _redis()
     try:
         user_id = resolve_telegram_user(client, payload.telegram_user_id)
         if user_id is None:
+            raise HTTPException(status_code=404, detail="Telegram account is not linked")
+        user = db.get(User, user_id)
+        if user is None or user.role not in {role.value for role in HRRole}:
+            unlink_user(client, user_id)
             raise HTTPException(status_code=404, detail="Telegram account is not linked")
         return TelegramIdentityResponse(user_id=user_id)
     except RedisError:
