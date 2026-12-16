@@ -44,6 +44,72 @@ WORKFLOW_OPERATIONS = {
     HR_REPORTING_PATH: "hr_reporting",
     ASSISTANT_CHAT_PATH: "assistant_chat",
 }
+
+_WORKFLOW_REGISTRATIONS: dict[str, tuple[frozenset[str], dict[str, str]]] = {}
+
+
+def register_workflow(
+    module_name: str,
+    endpoints: frozenset[str],
+    operations: dict[str, str],
+) -> None:
+    """Record a feature module's Agent Service workflow declarations.
+
+    A feature registers only its own workflow paths here, so it never edits the
+    shared whitelist above and no central module lists features. The shape is
+    validated immediately: a module that declares a malformed or empty
+    registration fails at import, exactly as a missing whitelist entry would.
+    """
+
+    if (
+        not isinstance(module_name, str)
+        or not module_name
+        or not isinstance(endpoints, frozenset)
+        or not endpoints
+        or not isinstance(operations, dict)
+        or not operations
+        or not all(isinstance(path, str) and path.startswith("/api/v1/workflows/") for path in endpoints)
+        or not all(
+            isinstance(path, str) and isinstance(label, str) and label.strip()
+            for path, label in operations.items()
+        )
+    ):
+        raise RuntimeError(f"Invalid workflow registration in {module_name}")
+    if module_name in _WORKFLOW_REGISTRATIONS:
+        raise RuntimeError(f"Duplicate workflow registration for {module_name}")
+    _WORKFLOW_REGISTRATIONS[module_name] = (endpoints, operations)
+
+
+def workflow_registrations() -> tuple[tuple[frozenset[str], dict[str, str]], ...]:
+    """Return each feature's registered ``(endpoints, operations)`` pair."""
+
+    return tuple(_WORKFLOW_REGISTRATIONS.values())
+
+
+def registered_workflow_modules() -> frozenset[str]:
+    """Return the names of feature modules that have registered workflows."""
+
+    return frozenset(_WORKFLOW_REGISTRATIONS)
+
+
+def allowed_workflow_endpoints() -> frozenset[str]:
+    """Every workflow path the shared client may call, core workflows included."""
+
+    endpoints = set(WORKFLOW_ENDPOINTS)
+    for feature_endpoints, _feature_operations in workflow_registrations():
+        endpoints |= feature_endpoints
+    return frozenset(endpoints)
+
+
+def workflow_operations() -> dict[str, str]:
+    """Operation labels for every allowed workflow path, features included."""
+
+    operations = dict(WORKFLOW_OPERATIONS)
+    for _feature_endpoints, feature_operations in workflow_registrations():
+        operations.update(feature_operations)
+    return operations
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -229,7 +295,7 @@ class AgentServiceClient:
     ) -> httpx.Response:
         """Send JSON to a contract-approved workflow path."""
 
-        if path not in WORKFLOW_ENDPOINTS:
+        if path not in allowed_workflow_endpoints():
             raise ValueError("unsupported Agent Service workflow endpoint")
 
         secret = self._shared_secret
@@ -243,7 +309,7 @@ class AgentServiceClient:
 
         start_clock = time.perf_counter()
         log_context = {
-            "operation": WORKFLOW_OPERATIONS[path],
+            "operation": workflow_operations()[path],
             "correlation_fingerprint": correlation_id_fingerprint(correlation_id),
             "started_at": datetime.now(timezone.utc).isoformat(),
         }

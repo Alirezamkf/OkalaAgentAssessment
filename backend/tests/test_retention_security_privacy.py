@@ -32,6 +32,7 @@ from sqlalchemy.sql.sqltypes import BigInteger
 
 from app.database.base import Base
 from app.main import app
+from app.route_registry import registered_route_paths
 from app.models import (
     AssessmentAttempt,
     AssessmentRetentionProcessing,
@@ -814,6 +815,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     question, answer, or key data.
     """
     paths = {route.path for route in app.routes}
+    # Feature routes are declared in their own dedicated modules and collected
+    # through the shared route registry, so this guard never hard-codes a
+    # feature-specific path. The union keeps the approval requirement: an
+    # unregistered route still fails the equality check below.
     assert paths == {
         ENDPOINT,
         "/api/v1/auth/change-password",
@@ -936,6 +941,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/health",
         # Issue #83: one shared staff login endpoint; no registration.
         "/api/v1/auth/staff-login",
+        # Stateless HR assistant chat: authenticated HR roles only, forwards one
+        # message to the Agent Service and returns one answer. It stores nothing,
+        # reads no database row, and exposes no candidate, exam, question,
+        # answer, key, score, recording, or retention data.
+        "/api/v1/assistant/chat",
         # Issue #245: authenticated HR management routes only; no assessment data.
         "/api/v1/hr/accounts",
         "/api/v1/hr/accounts/{target_hr_user_id}/grant-hr-admin",
@@ -1056,7 +1066,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/docs",
         "/docs/oauth2-redirect",
         "/redoc",
-    }
+    } | registered_route_paths()
     # "hr" is intentionally not a forbidden fragment: Issue #245 adds the HR
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):

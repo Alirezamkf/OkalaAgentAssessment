@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { QuestionAssistantPanel } from './QuestionAssistantPanel';
 import type { ExamTemplate, TemplateQuestion } from '../../types';
 import { toFa } from '../../utils/persian';
 import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
@@ -1460,6 +1461,11 @@ export const TemplatesView: React.FC = () => {
                   {questionError}
                 </p>
               )}
+
+              {/* HR Question Assistant: text suggestions only; this panel never
+                  writes to the question form. It unmounts with the modal, so
+                  each modal session starts a fresh conversation. */}
+              <QuestionAssistantPanel />
             </div>
 
             <div className="hr-templates__modal-footer hr-templates__modal-footer--question">

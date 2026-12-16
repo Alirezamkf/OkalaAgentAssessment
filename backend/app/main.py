@@ -18,6 +18,7 @@ from app.api.v1.exam_template_questions import (
 )
 from app.api.v1.exam_templates import router as exam_templates_router
 from app.api.v1.question_images import router as question_images_router
+from app.api.v1.question_assistant import router as question_assistant_router
 from app.api.v1.hr_accounts import router as hr_accounts_router
 from app.api.v1.hr_attempt_decision import router as hr_attempt_decision_router
 from app.api.v1.hr_exam_attempt_listing import router as hr_exam_attempt_listing_router
@@ -96,6 +97,7 @@ app.include_router(exams_router)
 app.include_router(exam_templates_router)
 app.include_router(exam_template_questions_router)
 app.include_router(question_images_router)
+app.include_router(question_assistant_router)
 app.include_router(technical_router)
 
 
