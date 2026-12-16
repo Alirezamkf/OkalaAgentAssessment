@@ -55,7 +55,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
     async def help_command(message: Message) -> None:
         await message.answer(
             "راهنمای ربات Okala\n/start - شروع\n/link - دریافت کد اتصال حساب\n"
-            "/about - درباره ربات\n/support - پشتیبانی"
+            "/ask <متن> - پرسش از دستیار HR\n/about - درباره ربات\n/support - پشتیبانی"
         )
 
     @dispatcher.message(Command("link"))
@@ -98,6 +98,39 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             return
         await message.answer("حساب تلگرام شما به حساب کارمندی Okala متصل است.")
 
+    async def ask_assistant(message: Message, text: str) -> None:
+        if message.from_user is None:
+            await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
+            return
+        prompt = text.strip()
+        if not prompt:
+            await message.answer("پرسش خود را پس از /ask بنویسید.")
+            return
+        try:
+            response = await client.post(
+                "/api/v1/assistant/telegram-chat",
+                json={"telegram_user_id": message.from_user.id, "message": prompt},
+            )
+            if response.status_code == 401:
+                await message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                return
+            response.raise_for_status()
+            answer = response.json().get("answer", "")
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("Invalid assistant response")
+        except (httpx.HTTPError, ValueError, TypeError):
+            await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
+            return
+        # Telegram text messages are limited to 4096 characters.
+        for offset in range(0, len(answer), 4000):
+            await message.answer(answer[offset:offset + 4000])
+
+    @dispatcher.message(Command("ask"))
+    async def ask_command(message: Message) -> None:
+        text = message.text or ""
+        _, _, prompt = text.partition(" ")
+        await ask_assistant(message, prompt)
+
     @dispatcher.message(Command("about"))
     async def about(message: Message) -> None:
         await message.answer("ربات رسمی اتصال و دسترسی تلگرامی Okala است.")
@@ -108,7 +141,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
 
     @dispatcher.message(F.text)
     async def handle_text_message(message: Message) -> None:
-        await message.answer("برای اتصال حساب، /link را ارسال کنید. برای راهنما /help را ببینید.")
+        await ask_assistant(message, message.text or "")
 
     @dispatcher.message()
     async def handle_unsupported_message(message: Message) -> None:
