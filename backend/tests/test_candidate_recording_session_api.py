@@ -48,6 +48,7 @@ from app.services.invitation_token import generate_invitation_token, hash_invita
 from app.services.candidate_reentry import hash_session_id
 
 ENDPOINT = "/api/v1/candidates/recording-session"
+EVENT_ENDPOINT = "/api/v1/candidates/attempt-events"
 NOW = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
@@ -247,6 +248,64 @@ def post(
     }
 
     return client.post(ENDPOINT, json=payload)
+
+
+def post_browser_event(client, token, session_id, event_type, *, event_id=None, idle_ended=False, generation=1):
+    return client.post(EVENT_ENDPOINT, json={
+        "token": token,
+        "session_id": str(session_id),
+        "session_generation": generation,
+        "event_id": str(event_id or uuid4()),
+        "event_type": event_type,
+        "idle_ended": idle_ended,
+    })
+
+
+def test_candidate_browser_events_are_persisted_idempotently_and_idle_duration_uses_server_clock(
+    client, db, server_clock, monkeypatch
+):
+    from app.services import candidate_attempt_events
+
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    session_id = uuid4()
+    initialize_recording_sources(client, seeded["token"], session_id)
+    monkeypatch.setattr(candidate_attempt_events, "_utc_now", lambda: server_clock["now"])
+
+    types = ("TabHidden", "TabVisible", "CopyAttempt", "PasteAttempt")
+    for event_type in types:
+        response = post_browser_event(client, seeded["token"], session_id, event_type)
+        assert response.status_code == 200
+        assert response.json()["occurred_at"] == iso_z(NOW)
+
+    idle_id = uuid4()
+    started = post_browser_event(client, seeded["token"], session_id, "Idle", event_id=idle_id)
+    assert started.status_code == 200
+    assert post_browser_event(client, seeded["token"], session_id, "Idle", event_id=idle_id).status_code == 200
+    server_clock["now"] += timedelta(seconds=73)
+    ended_id = uuid4()
+    ended = post_browser_event(client, seeded["token"], session_id, "Idle", event_id=ended_id, idle_ended=True)
+    assert ended.status_code == 200
+    assert ended.json()["duration_seconds"] == 73
+    assert post_browser_event(client, seeded["token"], session_id, "Idle", event_id=ended_id, idle_ended=True).status_code == 200
+
+    browser_events = [event for event in attempt_events(db) if event.event_type.value in {
+        "TabHidden", "TabVisible", "CopyAttempt", "PasteAttempt", "Idle"
+    }]
+    assert [event.event_type.value for event in browser_events] == [*types, "Idle"]
+    assert browser_events[-1].duration_seconds == 73
+    assert browser_events[-1].event_metadata["idle_open"] is False
+
+
+def test_candidate_browser_events_require_current_owner_generation_and_active_attempt(client, db):
+    seeded = seed(db, attempt_status=AttemptStatus.IN_PROGRESS)
+    owner_session = uuid4()
+    initialize_recording_sources(client, seeded["token"], owner_session)
+    assert post_browser_event(client, seeded["token"], uuid4(), "CopyAttempt").status_code == 409
+    assert post_browser_event(client, seeded["token"], owner_session, "CopyAttempt", generation=2).status_code == 409
+    current_attempt(db).status = AttemptStatus.SUBMITTED
+    db.commit()
+    assert post_browser_event(client, seeded["token"], owner_session, "CopyAttempt").status_code == 409
+    assert not [event for event in attempt_events(db) if event.event_type.value == "CopyAttempt"]
 
 
 def initialize_recording_sources(client, token, session_id):

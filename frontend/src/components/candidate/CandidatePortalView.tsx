@@ -17,6 +17,7 @@ import {
   initializeCandidateRecording,
   startCandidateRecordingSource,
   reportCandidateRecordingInterruption,
+  saveCandidateAttemptEvent,
   uploadCandidateRecordingChunk,
   finalizeCandidateRecording,
   startCandidateAssessment,
@@ -28,6 +29,7 @@ import {
   reenterCandidateAssessment,
   saveCandidateSession,
 } from '../../services/candidate';
+import type { CandidateBrowserEventType } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import { isBackendTerminalOutcome, secondsUntilBackendDeadline } from './recoveryExpiry.mjs';
 import {
@@ -48,6 +50,13 @@ import {
 import '@/styles/candidate/portal.css';
 
 type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted' | 'terminal';
+interface QueuedBrowserEvent {
+  event_id: string;
+  event_type: CandidateBrowserEventType;
+  idle_ended: boolean;
+}
+const MAX_QUEUED_BROWSER_EVENTS = 100;
+const BROWSER_IDLE_THRESHOLD_MS = 60_000;
 
 /**
  * Login state for one invitation token. Keeping the token alongside the values
@@ -268,6 +277,195 @@ export const CandidatePortalView: React.FC = () => {
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
   const [tabExitCount, setTabExitCount] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
+  const browserEventQueueKey = candidateSession
+    ? `okala:candidate-attempt-events:${candidateSession.session_id}`
+    : '';
+  const browserEventDrainRef = useRef(false);
+  const browserEventBlockedRef = useRef(false);
+  const browserEventWarningAtRef = useRef(0);
+  const pendingRecordingKey = candidateSession
+    ? `okala:candidate-recording-interruptions:${candidateSession.session_id}`
+    : '';
+  const idleStartedRef = useRef(false);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastVisibilityRef = useRef<boolean | null>(null);
+  const idleStorageKey = candidateSession
+    ? `okala:candidate-idle-open:${candidateSession.session_id}`
+    : '';
+
+  const readQueuedBrowserEvents = useCallback((): QueuedBrowserEvent[] => {
+    if (!browserEventQueueKey || typeof window === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(window.sessionStorage.getItem(browserEventQueueKey) ?? '[]') as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is QueuedBrowserEvent =>
+        typeof item === 'object' && item !== null
+        && typeof item.event_id === 'string'
+        && ['TabHidden', 'TabVisible', 'CopyAttempt', 'PasteAttempt', 'Idle'].includes(item.event_type)
+        && typeof item.idle_ended === 'boolean',
+      ).slice(0, MAX_QUEUED_BROWSER_EVENTS);
+    } catch {
+      showToast('صف رویدادهای ذخیره‌نشده قابل خواندن نیست؛ گزارش ممکن است ناقص بماند.', 'error');
+      return [];
+    }
+  }, [browserEventQueueKey, showToast]);
+
+  const persistQueuedBrowserEvents = useCallback((queue: QueuedBrowserEvent[]) => {
+    if (!browserEventQueueKey || typeof window === 'undefined') return false;
+    try {
+      window.sessionStorage.setItem(browserEventQueueKey, JSON.stringify(queue));
+      return true;
+    } catch {
+      showToast('ذخیره موقت رویدادهای آزمون ممکن نشد؛ اتصال اینترنت را بررسی کنید.', 'error');
+      return false;
+    }
+  }, [browserEventQueueKey, showToast]);
+
+  const flushQueuedBrowserEvents = useCallback(async () => {
+    if (!invitationToken || !candidateSession || !navigator.onLine || browserEventDrainRef.current || browserEventBlockedRef.current) return;
+    browserEventDrainRef.current = true;
+    try {
+      while (true) {
+        const queue = readQueuedBrowserEvents();
+        if (!queue.length) break;
+        const next = queue[0];
+        try {
+          await saveCandidateAttemptEvent(
+            invitationToken,
+            candidateSession,
+            next.event_id,
+            next.event_type,
+            next.idle_ended,
+          );
+        } catch (error) {
+          const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+          const now = Date.now();
+          if (status === 401 || status === 409 || status === 429) browserEventBlockedRef.current = true;
+          if (now - browserEventWarningAtRef.current > 30_000) {
+            browserEventWarningAtRef.current = now;
+            showToast(
+              status === 409 || status === 401
+                ? 'رویدادهای ذخیره‌نشده توسط وضعیت نشست یا آزمون پذیرفته نشدند.'
+                : 'ارسال بعضی رویدادهای آزمون ناموفق بود؛ پس از اتصال دوباره تلاش می‌شود.',
+              'error',
+            );
+          }
+          return;
+        }
+        const latestQueue = readQueuedBrowserEvents().filter((item) => item.event_id !== next.event_id);
+        if (!persistQueuedBrowserEvents(latestQueue)) return;
+      }
+    } finally {
+      browserEventDrainRef.current = false;
+    }
+  }, [candidateSession, invitationToken, persistQueuedBrowserEvents, readQueuedBrowserEvents, showToast]);
+
+  const queueCandidateBrowserEvent = useCallback((eventType: CandidateBrowserEventType, idleEnded = false) => {
+    const queue = readQueuedBrowserEvents();
+    if (queue.length >= MAX_QUEUED_BROWSER_EVENTS) {
+      showToast('صف رویدادهای آزمون پر شده است؛ گزارش رویداد جدید ثبت نشد.', 'error');
+      return;
+    }
+    const eventId = crypto.randomUUID();
+    queue.push({ event_id: eventId, event_type: eventType, idle_ended: idleEnded });
+    if (persistQueuedBrowserEvents(queue)) void flushQueuedBrowserEvents();
+  }, [flushQueuedBrowserEvents, persistQueuedBrowserEvents, readQueuedBrowserEvents, showToast]);
+
+  const reportPendingRecordingInterruption = useCallback(async (source: 'webcam' | 'screen') => {
+    if (!invitationToken || !candidateSession) throw new Error('Candidate session is unavailable');
+    const pending = (() => {
+      try { return JSON.parse(window.sessionStorage.getItem(pendingRecordingKey) ?? '[]') as string[]; }
+      catch { return []; }
+    })();
+    if (!pending.includes(source)) {
+      pending.push(source);
+      try { window.sessionStorage.setItem(pendingRecordingKey, JSON.stringify(pending)); }
+      catch { showToast('ذخیره موقت وقفه ضبط ممکن نشد؛ اتصال اینترنت را بررسی کنید.', 'error'); throw new Error('Interruption queue unavailable'); }
+    }
+    await reportCandidateRecordingInterruption(invitationToken, candidateSession, source);
+    const remaining = pending.filter((item) => item !== source);
+    try { window.sessionStorage.setItem(pendingRecordingKey, JSON.stringify(remaining)); }
+    catch { /* duplicate reporting is safe; keep server authoritative */ }
+  }, [candidateSession, invitationToken, pendingRecordingKey, showToast]);
+
+  const flushPendingRecordingInterruptions = useCallback(async () => {
+    if (!invitationToken || !candidateSession || !navigator.onLine) return false;
+    let pending: string[];
+    try { pending = JSON.parse(window.sessionStorage.getItem(pendingRecordingKey) ?? '[]') as string[]; }
+    catch { showToast('صف وقفه‌های ضبط قابل خواندن نیست؛ گزارش ممکن است ناقص باشد.', 'error'); return false; }
+    for (const source of pending) {
+      if (source !== 'webcam' && source !== 'screen') continue;
+      try { await reportPendingRecordingInterruption(source); }
+      catch { return false; }
+    }
+    return true;
+  }, [candidateSession, invitationToken, pendingRecordingKey, reportPendingRecordingInterruption, showToast]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !candidateSession || !invitationToken) return;
+    void flushQueuedBrowserEvents();
+    void flushPendingRecordingInterruptions();
+    const handleOnline = () => {
+      browserEventBlockedRef.current = false;
+      void flushQueuedBrowserEvents();
+      void flushPendingRecordingInterruptions();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [step, candidateSession, invitationToken, flushQueuedBrowserEvents, flushPendingRecordingInterruptions]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !candidateSession || !invitationToken) return;
+    const closeIdle = () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      if (!idleStartedRef.current) return;
+      idleStartedRef.current = false;
+      try { window.sessionStorage.removeItem(idleStorageKey); } catch { /* the queued event remains authoritative */ }
+      queueCandidateBrowserEvent('Idle', true);
+    };
+    const recordIdle = () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      if (!idleStartedRef.current) {
+        idleStartedRef.current = true;
+        try { window.sessionStorage.setItem(idleStorageKey, 'open'); } catch { /* API persistence is still attempted */ }
+        queueCandidateBrowserEvent('Idle');
+      }
+    };
+    const handleActivity = () => {
+      closeIdle();
+      idleTimerRef.current = window.setTimeout(recordIdle, BROWSER_IDLE_THRESHOLD_MS);
+    };
+    const handleVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (lastVisibilityRef.current === hidden) return;
+      lastVisibilityRef.current = hidden;
+      queueCandidateBrowserEvent(hidden ? 'TabHidden' : 'TabVisible');
+      if (!hidden) handleActivity();
+      if (hidden) setTabExitCount((count) => count + 1);
+    };
+    const handleCopy = () => { setCopyCount((count) => count + 1); queueCandidateBrowserEvent('CopyAttempt'); };
+    const handlePaste = () => queueCandidateBrowserEvent('PasteAttempt');
+    const activityEvents: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'mousemove', 'wheel', 'touchstart'];
+    activityEvents.forEach((name) => window.addEventListener(name, handleActivity, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('copy', handleCopy);
+    document.addEventListener('paste', handlePaste);
+    const hadOpenIdle = (() => { try { return window.sessionStorage.getItem(idleStorageKey) === 'open'; } catch { return false; } })();
+    if (hadOpenIdle) {
+      idleStartedRef.current = true;
+      closeIdle();
+    }
+    handleActivity();
+    return () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      activityEvents.forEach((name) => window.removeEventListener(name, handleActivity));
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('copy', handleCopy);
+      document.removeEventListener('paste', handlePaste);
+    };
+  }, [step, candidateSession, invitationToken, idleStorageKey, queueCandidateBrowserEvent]);
 
   const isSourceLocallyActive = useCallback((source: 'webcam' | 'screen') => {
     const stream = streamRefs.current[source];
@@ -301,7 +499,7 @@ export const CandidatePortalView: React.FC = () => {
     await (uploadChains.current[source] ?? Promise.resolve()).catch(() => undefined);
     try {
       if (invitationToken && candidateSession) {
-        await reportCandidateRecordingInterruption(invitationToken, candidateSession, source);
+        await reportPendingRecordingInterruption(source);
         const latestInvitation = await validateCandidateInvitation(invitationToken);
         if (latestInvitation.outcome === 'Terminal Attempt') {
           terminalConfirmed.current = true;
@@ -326,7 +524,7 @@ export const CandidatePortalView: React.FC = () => {
     }
     streamRefs.current[source]?.getTracks().forEach((track) => track.stop());
     streamRefs.current[source] = undefined;
-  }, [candidateSession, invitationToken, showToast]);
+  }, [candidateSession, invitationToken, reportPendingRecordingInterruption, showToast]);
 
   useEffect(() => {
     const video = previewVideoRef.current;
@@ -476,21 +674,8 @@ export const CandidatePortalView: React.FC = () => {
       if (interactionPermitted) setExamSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
-    const handleVis = () => {
-      if (document.hidden) {
-        setTabExitCount((c) => c + 1);
-      }
-    };
-    const handleCopy = () => {
-      setCopyCount((c) => c + 1);
-    };
-    document.addEventListener('visibilitychange', handleVis);
-    document.addEventListener('copy', handleCopy);
-
     return () => {
       window.clearInterval(id);
-      document.removeEventListener('visibilitychange', handleVis);
-      document.removeEventListener('copy', handleCopy);
     };
   }, [step, isResuming, interactionPermitted]);
 
@@ -696,6 +881,7 @@ export const CandidatePortalView: React.FC = () => {
     recorder.start(1000);
     if (recovering) {
       try {
+        if (!await flushPendingRecordingInterruptions()) throw new Error('Pending interruption could not be synchronized');
         await startCandidateRecordingSource(invitationToken, candidateSession, source, true);
       } catch (error) {
         recorder.stop();
@@ -876,6 +1062,14 @@ export const CandidatePortalView: React.FC = () => {
     if (completionStarted.current || !interactionPermitted) return;
     completionStarted.current = true;
     setIsSubmittingAssessment(true);
+    if (idleStartedRef.current) {
+      idleStartedRef.current = false;
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      try { window.sessionStorage.removeItem(idleStorageKey); } catch { /* queued API event remains authoritative */ }
+      queueCandidateBrowserEvent('Idle', true);
+      await flushQueuedBrowserEvents();
+    }
     await answerSaveChain.current;
     if (answerSaveFailed || !interactionPermitted || !candidateSession || !invitationToken) {
       setIsSubmittingAssessment(false);

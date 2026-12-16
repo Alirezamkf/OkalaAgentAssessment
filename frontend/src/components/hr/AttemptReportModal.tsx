@@ -301,6 +301,13 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
 
               <section className="hr-attempt-modal__events">
                 <h3>رخدادها ({toFa(currentDetail.eventCounts.total_event_count)})</h3>
+                <ul className="flex flex-wrap gap-x-5 gap-y-2 py-2 text-sm text-slate-700" aria-label="خلاصه شمارش رخدادها">
+                  <li>خروج از تب: {toFa(currentDetail.eventCounts.tab_hidden_count)}</li>
+                  <li>بازگشت به تب: {toFa(currentDetail.eventCounts.tab_visible_count)}</li>
+                  <li>تلاش کپی: {toFa(currentDetail.eventCounts.copy_attempt_count)}</li>
+                  <li>تلاش جای‌گذاری: {toFa(currentDetail.eventCounts.paste_attempt_count)}</li>
+                  <li>بازه بی‌فعالیتی: {toFa(currentDetail.eventCounts.idle_count)}</li>
+                </ul>
                 {currentDetail.events.length === 0 ? <p>رخدادی برای این تلاش ثبت نشده است.</p> : (
                   <div className="hr-attempt-modal__table-scroll"><table className="hr-attempt-modal__table">
                     <thead><tr><th>زمان</th><th>نوع رخداد</th><th>مدت (ثانیه)</th></tr></thead>
