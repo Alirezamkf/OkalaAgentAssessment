@@ -1046,6 +1046,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #185: one authenticated, exam-scoped export of approved event
         # metadata. The workbook excludes answers, answer keys, and recordings.
         "/api/v1/hr/exams/{exam_id}/events/export",
+        # Attempt-scoped event export is HR-authenticated, constrained to the
+        # requested exam and attempt, and returned with Cache-Control: no-store.
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
         # Issue #171: authenticated exam-scoped attempt details. The response
         # includes only the explicit HR-safe metadata contract and excludes
         # question/option content, answers, keys, credentials, and storage refs.
