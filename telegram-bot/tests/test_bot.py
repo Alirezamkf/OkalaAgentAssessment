@@ -1,7 +1,8 @@
 """Focused tests for the standalone Telegram worker."""
 import os
 import unittest
-from types import SimpleNamespace\nfrom unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from bot import Settings, _parse_candidate_name, _parse_contact, create_dispatcher, load_settings
 
