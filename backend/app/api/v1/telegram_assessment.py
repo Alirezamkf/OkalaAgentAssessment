@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
-from app.models.exam_template_question import ExamTemplateQuestion
 from app.models.user import User
 from app.schemas.candidate import CandidateInvitationRequest
 from app.schemas.exam import ExamCreateRequest
@@ -120,13 +119,6 @@ def _resolve_hr(telegram_user_id: int, db: Session, service_secret: str | None) 
     return AuthenticatedHR(hr_user=user, role=HRRole(role), session=None)  # type: ignore[arg-type]
 
 
-def _frontend_invitation_url(token: str) -> str:
-    base = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
-    if not base.startswith(("http://", "https://")):
-        raise HTTPException(status_code=503, detail="Candidate invitation links are not configured")
-    return f"{base}/exam/inv/{quote(token, safe='')}"
-
-
 @router.post("/templates", response_model=TelegramTemplateListResponse)
 def telegram_assessment_templates(
     payload: TelegramIdentityRequest,
@@ -137,6 +129,8 @@ def telegram_assessment_templates(
     actor = _resolve_hr(payload.telegram_user_id, db, x_telegram_service_secret)
     try:
         items, total = list_exam_templates(db, actor, page=1, page_size=50)
+    except ExamTemplateAuthorizationError:
+        raise _unauthorized() from None
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="Template list unavailable") from None
     return TelegramTemplateListResponse(
@@ -163,11 +157,7 @@ def create_telegram_candidate_invitation(
         raise HTTPException(status_code=503, detail="Candidate invitation links are not configured")
 
     try:
-        templates, _ = list_exam_templates(db, actor, page=1, page_size=100)
-        template = next((item for item in templates if item.id == payload.exam_template_id), None)
-        if template is None:
-            raise HTTPException(status_code=404, detail="Exam template not found")
-
+        template = get_exam_template(db, actor, template_id=payload.exam_template_id)
         question_ids = list(db.scalars(
             select(ExamTemplateQuestion.id)
             .where(ExamTemplateQuestion.exam_template_id == payload.exam_template_id)
