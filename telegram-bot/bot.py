@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 import httpx
 from aiogram import Bot, Dispatcher, F
-from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import ErrorEvent, Message
 
@@ -55,7 +54,10 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
     async def help_command(message: Message) -> None:
         await message.answer(
             "راهنمای ربات Okala\n/start - شروع\n/link - دریافت کد اتصال حساب\n"
-            "/ask <متن> - پرسش از دستیار HR\n/about - درباره ربات\n/support - پشتیبانی"
+            "/templates - فهرست قالب‌های آزمون\n"
+            "/ask <متن> - پرسش از دستیار HR\n"
+            "/ask --template <شناسه> <متن> - گزارش آمار نمره قالب انتخابی\n"
+            "/about - درباره ربات\n/support - پشتیبانی"
         )
 
     @dispatcher.message(Command("link"))
@@ -64,10 +66,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
             return
         try:
-            response = await client.post(
-                "/api/v1/telegram/challenge",
-                json={"telegram_user_id": message.from_user.id},
-            )
+            response = await client.post("/api/v1/telegram/challenge", json={"telegram_user_id": message.from_user.id})
             response.raise_for_status()
             code = response.json()["code"]
         except (httpx.HTTPError, ValueError, KeyError):
@@ -85,10 +84,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
             return
         try:
-            response = await client.post(
-                "/api/v1/telegram/resolve",
-                json={"telegram_user_id": message.from_user.id},
-            )
+            response = await client.post("/api/v1/telegram/resolve", json={"telegram_user_id": message.from_user.id})
             if response.status_code == 404:
                 await message.answer("حسابی به تلگرام شما متصل نیست. برای اتصال /link را ارسال کنید.")
                 return
@@ -98,7 +94,32 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             return
         await message.answer("حساب تلگرام شما به حساب کارمندی Okala متصل است.")
 
-    async def ask_assistant(message: Message, text: str) -> None:
+    @dispatcher.message(Command("templates"))
+    async def templates_command(message: Message) -> None:
+        if message.from_user is None:
+            await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
+            return
+        try:
+            response = await client.post(
+                "/api/v1/assistant/telegram-templates",
+                json={"telegram_user_id": message.from_user.id},
+            )
+            if response.status_code == 401:
+                await message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
+                return
+            response.raise_for_status()
+            data = response.json()
+            items = data.get("items", [])
+            if not items:
+                await message.answer("قالب آزمونی برای نمایش وجود ندارد.")
+                return
+            lines = ["قالب‌های آزمون (برای گزارش نمره از شناسه استفاده کنید):"]
+            lines.extend(f"{item['id']} — {item['name']} ({item['question_count']} سؤال)" for item in items)
+            await message.answer("\n".join(lines))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            await message.answer("فعلاً امکان دریافت فهرست قالب‌ها وجود ندارد.")
+
+    async def ask_assistant(message: Message, text: str, exam_template_id: int | None = None) -> None:
         if message.from_user is None:
             await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
             return
@@ -109,19 +130,25 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
         try:
             response = await client.post(
                 "/api/v1/assistant/telegram-chat",
-                json={"telegram_user_id": message.from_user.id, "message": prompt},
+                json={
+                    "telegram_user_id": message.from_user.id,
+                    "message": prompt,
+                    "exam_template_id": exam_template_id,
+                },
             )
             if response.status_code == 401:
                 await message.answer("حساب شما متصل نیست یا دسترسی HR ندارید. ابتدا /link را انجام دهید.")
                 return
             response.raise_for_status()
-            answer = response.json().get("answer", "")
+            data = response.json()
+            answer = data.get("answer", "")
+            if data.get("requires_exam_template_selection"):
+                answer += "\nبرای مشاهده قالب‌ها /templates را ارسال کنید و سپس از دستور زیر استفاده کنید:\n/ask --template <شناسه> " + prompt
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("Invalid assistant response")
         except (httpx.HTTPError, ValueError, TypeError):
             await message.answer("دستیار فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.")
             return
-        # Telegram text messages are limited to 4096 characters.
         for offset in range(0, len(answer), 4000):
             await message.answer(answer[offset:offset + 4000])
 
@@ -129,7 +156,19 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
     async def ask_command(message: Message) -> None:
         text = message.text or ""
         _, _, prompt = text.partition(" ")
-        await ask_assistant(message, prompt)
+        template_id = None
+        if prompt.startswith("--template "):
+            _, _, remainder = prompt.partition(" ")
+            raw_id, separator, prompt = remainder.partition(" ")
+            try:
+                template_id = int(raw_id)
+            except ValueError:
+                await message.answer("شناسه قالب نامعتبر است. نمونه: /ask --template 12 میانگین نمرات")
+                return
+            if not separator or template_id <= 0:
+                await message.answer("متن گزارش را پس از شناسه قالب وارد کنید.")
+                return
+        await ask_assistant(message, prompt, template_id)
 
     @dispatcher.message(Command("about"))
     async def about(message: Message) -> None:
@@ -149,8 +188,7 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
 
     @dispatcher.errors()
     async def handle_update_error(event: ErrorEvent) -> bool:
-        error = event.exception
-        logger.warning("Telegram update handler failed (%s)", type(error).__name__)
+        logger.warning("Telegram update handler failed (%s)", type(event.exception).__name__)
         return True
 
     return dispatcher
