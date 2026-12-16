@@ -27,6 +27,7 @@ from app.api.v1.hr_assessment_attempt_details import router as hr_assessment_att
 from app.api.v1.hr_recording_access import router as hr_recording_access_router
 from app.api.v1.hr_exam_score_statistics import router as hr_exam_score_statistics_router
 from app.api.v1.technical import router as technical_router
+from app.api.v1.telegram_linking import router as telegram_linking_router
 from app.core.correlation import CorrelationIdMiddleware
 from app.core.exceptions import (
     request_validation_exception_handler,
@@ -99,6 +100,7 @@ app.include_router(exam_template_questions_router)
 app.include_router(question_images_router)
 app.include_router(question_assistant_router)
 app.include_router(technical_router)
+app.include_router(telegram_linking_router)
 
 
 @app.get("/api/v1/health")
