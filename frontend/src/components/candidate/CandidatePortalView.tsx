@@ -30,6 +30,7 @@ import {
 } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import { isBackendTerminalOutcome, secondsUntilBackendDeadline } from './recoveryExpiry.mjs';
+import { isAssessmentInteractionAllowed, terminalStateCopy } from './reentryState.mjs';
 import '@/styles/candidate/portal.css';
 
 type CandidateLoginPreview =
@@ -153,6 +154,8 @@ export const CandidatePortalView: React.FC = () => {
   const [examSecondsLeft, setExamSecondsLeft] = useState(examDurationSeconds);
   const [isResuming, setIsResuming] = useState(false);
   const [interactionPermitted, setInteractionPermitted] = useState(false);
+  const [internetAvailable, setInternetAvailable] = useState(true);
+  const [terminalStatus, setTerminalStatus] = useState<string | null>(null);
   const [recoveryExpiryBlocked, setRecoveryExpiryBlocked] = useState(false);
   const recoveryExpiryCheckStarted = useRef(false);
   const recoveryExpiryAbort = useRef<AbortController | null>(null);
@@ -184,6 +187,19 @@ export const CandidatePortalView: React.FC = () => {
   const [isLoadingQuestion, setIsLoadingQuestion] = useState(false);
   const [questionError, setQuestionError] = useState<string | null>(null);
 
+  // The Backend's confirmation plus the three required signals (Internet,
+  // webcam, screen sharing) gate every assessment action. The attempt-wide
+  // 120-second interruption budget is enforced by the Backend only; nothing
+  // here calculates or displays it.
+  const interactionAllowed = isAssessmentInteractionAllowed({
+    backendPermitted: interactionPermitted,
+    internetAvailable,
+    webcamReady: camReady,
+    screenReady,
+    resuming: isResuming,
+  });
+  const terminalCopy = terminalStateCopy(terminalStatus);
+
   // What the Backend says about this invitation: exam name and duration come
   // from the exam, not from any template, and never from seed data.
   useEffect(() => {
@@ -200,6 +216,7 @@ export const CandidatePortalView: React.FC = () => {
             setInvitation(result);
             setInvitationTokenForState(invitationToken);
             setInvitationError(null);
+            setTerminalStatus('Terminal Attempt');
             setStep('terminal');
           } else if (result.outcome === 'Eligible' || result.outcome === 'In Progress') {
             setInvitation(result);
@@ -292,15 +309,26 @@ export const CandidatePortalView: React.FC = () => {
     if (!candidateSession || !invitationToken) return;
     const heartbeat = () => {
       void heartbeatCandidateAssessment(invitationToken, candidateSession).then((response) => {
+        setInternetAvailable(true);
         setInteractionPermitted(response.interaction_permitted);
       }).catch(() => {
-        // Keep ownership during short network interruptions; the server lease
-        // expires only after several missed heartbeats.
+        // A failed heartbeat is an Internet signal, reported separately from
+        // recording state. Keep ownership during short network interruptions;
+        // the server lease expires only after several missed heartbeats.
+        setInternetAvailable(false);
       });
     };
+    const handleOnline = () => setInternetAvailable(true);
+    const handleOffline = () => setInternetAvailable(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     heartbeat();
     const heartbeatId = window.setInterval(heartbeat, 15_000);
-    return () => window.clearInterval(heartbeatId);
+    return () => {
+      window.clearInterval(heartbeatId);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, [step, invitationToken, candidateSession]);
 
   useEffect(() => {
@@ -372,6 +400,12 @@ export const CandidatePortalView: React.FC = () => {
             return;
           }
           if (state.outcome === 'Terminal') {
+            // Terminal outcomes carry no question, answer, or permission. The
+            // persisted status (e.g. Interrupted, Timed Out) selects the copy.
+            terminalConfirmed.current = true;
+            setInteractionPermitted(false);
+            setCurrentQuestion(null);
+            setTerminalStatus(state.status);
             setStep('terminal');
             return;
           }
@@ -383,7 +417,10 @@ export const CandidatePortalView: React.FC = () => {
             setScreenReady(false);
             setIsResuming(true);
             setInteractionPermitted(false);
+            // Remaining time comes only from the Backend; it is never reset.
             setExamSecondsLeft(state.remaining_seconds);
+            // Internet is reported separately from recording state.
+            setInternetAvailable(state.connectivity?.internet_available ?? true);
             if (state.current_question) {
               const question = state.current_question as unknown as CandidateQuestionView;
               setCurrentQuestion(question);
@@ -526,7 +563,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const queueAnswerSave = (optionId: number) => {
-    if (!interactionPermitted || !candidateSession || !invitationToken) return;
+    if (!interactionAllowed || !candidateSession || !invitationToken) return;
     const requestId = ++latestAnswerRequest.current;
     setIsSavingAnswer(true);
     setAnswerSaveFailed(false);
@@ -545,7 +582,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const handleNextQuestion = async () => {
-    if (!interactionPermitted || isNavigating || isSavingAnswer || !candidateSession || !invitationToken) return;
+    if (!interactionAllowed || isNavigating || isSavingAnswer || !candidateSession || !invitationToken) return;
     setIsNavigating(true);
     try {
       await answerSaveChain.current;
@@ -559,7 +596,7 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const loadReview = async () => {
-    if (!interactionPermitted || !candidateSession || !invitationToken) return;
+    if (!interactionAllowed || !candidateSession || !invitationToken) return;
     try { setReview(await getCandidateReview(invitationToken, candidateSession)); }
     catch { showToast('مرور پاسخ‌ها در دسترس نیست.', 'error'); }
   };
@@ -608,11 +645,11 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const handleFinishExam = async () => {
-    if (completionStarted.current || !interactionPermitted) return;
+    if (completionStarted.current || !interactionAllowed) return;
     completionStarted.current = true;
     setIsSubmittingAssessment(true);
     await answerSaveChain.current;
-    if (answerSaveFailed || !interactionPermitted || !candidateSession || !invitationToken) {
+    if (answerSaveFailed || !interactionAllowed || !candidateSession || !invitationToken) {
       setIsSubmittingAssessment(false);
       showToast('ابتدا پاسخ‌های ذخیره‌نشده را اصلاح کنید.', 'error');
       completionStarted.current = false;
@@ -678,6 +715,8 @@ export const CandidatePortalView: React.FC = () => {
         }
         terminalConfirmed.current = true;
         setInteractionPermitted(false);
+        setCurrentQuestion(null);
+        setTerminalStatus(result.outcome);
         (['webcam', 'screen'] as const).forEach((source) => {
           const recorder = recorderRefs.current[source];
           if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -1161,6 +1200,41 @@ export const CandidatePortalView: React.FC = () => {
                 </div>
               </div>
 
+              {/* Persistent three-signal status area: Internet, webcam and screen
+                  sharing are reported separately. Interaction stays disabled
+                  until all three are healthy and the Backend confirms. */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="status" aria-live="polite">
+                {[
+                  { key: 'internet', label: 'اینترنت', healthy: internetAvailable, icon: 'wifi' },
+                  { key: 'webcam', label: 'وب‌کم', healthy: camReady, icon: 'videocam' },
+                  { key: 'screen', label: 'اشتراک صفحه', healthy: screenReady, icon: 'screen_share' },
+                ].map((signal) => (
+                  <div
+                    key={signal.key}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[12px] font-bold ${
+                      signal.healthy
+                        ? 'border-success/30 bg-success-light text-success'
+                        : 'border-error/30 bg-error-light text-error'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px]">{signal.icon}</span>
+                      {signal.label}
+                    </span>
+                    <span>{signal.healthy ? 'سالم' : 'قطع'}</span>
+                  </div>
+                ))}
+              </div>
+
+              {!interactionAllowed && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-warning/30 bg-warning-light px-4 py-3 text-[12.5px] font-bold text-warning"
+                >
+                  آزمون موقتاً متوقف است. تعامل با سؤال تا سالم‌شدن اینترنت، وب‌کم و اشتراک صفحه و تأیید سامانه غیرفعال است.
+                </div>
+              )}
+
               {isLoadingQuestion && (
                 <p className="text-[13px] text-text-muted" role="status" aria-live="polite">
                   در حال دریافت سؤال...
@@ -1206,7 +1280,7 @@ export const CandidatePortalView: React.FC = () => {
                         <button
                           key={option.id}
                           type="button"
-                          disabled={!interactionPermitted || isSubmittingAssessment}
+                          disabled={!interactionAllowed || isSubmittingAssessment}
                           onClick={() =>
                             (() => {
                               setAnswers((prev) => ({ ...prev, [currentQuestion.id]: option.id }));
@@ -1235,7 +1309,7 @@ export const CandidatePortalView: React.FC = () => {
               <div className="flex items-center justify-between pt-4 border-t border-border-hairline">
                 <button
                   type="button"
-                  disabled={!interactionPermitted || currentQIdx === 0}
+                  disabled={!interactionAllowed || currentQIdx === 0}
                   onClick={() => setCurrentQIdx((i) => Math.max(0, i - 1))}
                   className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1244,7 +1318,7 @@ export const CandidatePortalView: React.FC = () => {
 
                 <button
                   type="button"
-                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionAllowed || isNavigating || isSavingAnswer || isSubmittingAssessment}
                   onClick={() => void handleNextQuestion()}
                   className="h-10 px-4 rounded-xl border border-primary text-primary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1254,7 +1328,7 @@ export const CandidatePortalView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleFinishExam}
-                  disabled={!interactionPermitted || isLoadingQuestion || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionAllowed || isLoadingQuestion || isSavingAnswer || isSubmittingAssessment}
                   className="h-10 px-6 rounded-xl bg-success hover:bg-success/90 text-white font-bold text-[13.5px] shadow-sm disabled:opacity-40"
                 >
                   ثبت قطعی و اتمام آزمون
@@ -1270,9 +1344,9 @@ export const CandidatePortalView: React.FC = () => {
 
         {step === 'terminal' && (
           <div className="max-w-lg mx-auto bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-8 text-center space-y-4">
-            <h2 className="text-[22px] font-extrabold text-text-main">این آزمون به پایان رسیده است</h2>
+            <h2 className="text-[22px] font-extrabold text-text-main">{terminalCopy.title}</h2>
             <p className="text-[13.5px] text-text-secondary leading-relaxed">
-              این تلاش دیگر قابل ادامه نیست. برای پیگیری نتیجه با مسئول آزمون تماس بگیرید.
+              {terminalCopy.description}
             </p>
           </div>
         )}
