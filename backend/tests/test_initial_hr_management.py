@@ -21,6 +21,7 @@ from app.services.initial_hr_management import (
     InitialHRManagementError,
     bootstrap_initial_hr_management,
 )
+from app.services import initial_hr_management as initial_hr_management_service
 from app.services.staff_password import (
     StaffPasswordChangeError,
     change_staff_password,
@@ -103,7 +104,9 @@ def profile_image_service(tmp_path):
 
 
 def test_bootstrap_creates_argon2id_system_account(
-    db_session: Session, profile_image_service: QuestionImageService
+    db_session: Session,
+    profile_image_service: QuestionImageService,
+    tmp_path: Path,
 ):
     password = "bootstrap-password-not-stored"
 
@@ -124,10 +127,17 @@ def test_bootstrap_creates_argon2id_system_account(
     assert stored.password_hash.startswith("$argon2id$")
     assert password not in stored.password_hash
     assert verify_password(password, stored.password_hash)
+    assert stored.profile_image_reference
+    stored_image = profile_image_service.retrieve(stored.profile_image_reference)
+    assert stored_image.content_type == "image/jpeg"
+    assert stored_image.content == initial_hr_management_service.INITIAL_PROFILE_IMAGE_PATH.read_bytes()
+    assert len(list((tmp_path / "profile-images").glob("*"))) == 1
 
 
 def test_bootstrap_is_idempotent_and_does_not_overwrite_account(
-    db_session: Session, profile_image_service: QuestionImageService
+    db_session: Session,
+    profile_image_service: QuestionImageService,
+    tmp_path: Path,
 ):
     original = bootstrap_initial_hr_management(
         db_session, username="initial-hr", password="original-password",
@@ -146,6 +156,76 @@ def test_bootstrap_is_idempotent_and_does_not_overwrite_account(
     assert repeated.id == original.id
     assert repeated.password_hash == "preserved-hash"
     assert repeated.position == "Preserved position"
+    assert repeated.profile_image_reference == original.profile_image_reference
+    assert len(list((tmp_path / "profile-images").glob("*"))) == 1
+
+
+def test_existing_system_account_without_image_gets_default_without_other_changes(
+    db_session: Session,
+    profile_image_service: QuestionImageService,
+):
+    account = User(
+        username="initial-hr",
+        password_hash="preserved-hash",
+        first_name="Existing",
+        last_name="Manager",
+        position="Preserved position",
+        role="HRManagement",
+        is_system_account=True,
+        profile_image_reference=None,
+    )
+    db_session.add(account)
+    db_session.commit()
+
+    bootstrapped = bootstrap_initial_hr_management(
+        db_session,
+        username="initial-hr",
+        password="replacement-password",
+        profile_image_service=profile_image_service,
+    )
+
+    assert bootstrapped.id == account.id
+    assert bootstrapped.password_hash == "preserved-hash"
+    assert bootstrapped.first_name == "Existing"
+    assert bootstrapped.position == "Preserved position"
+    assert bootstrapped.profile_image_reference
+    assert profile_image_service.retrieve(bootstrapped.profile_image_reference).content_type == "image/jpeg"
+
+
+@pytest.mark.parametrize(
+    ("image_content", "missing", "log_message"),
+    [
+        (None, True, "is missing"),
+        (b"not an image", False, "is invalid"),
+    ],
+)
+def test_missing_or_invalid_default_image_does_not_block_account_creation(
+    db_session: Session,
+    profile_image_service: QuestionImageService,
+    tmp_path: Path,
+    monkeypatch,
+    caplog,
+    image_content: bytes | None,
+    missing: bool,
+    log_message: str,
+):
+    source = tmp_path / "broken.jpeg"
+    if not missing:
+        source.write_bytes(image_content)
+    monkeypatch.setattr(
+        initial_hr_management_service, "INITIAL_PROFILE_IMAGE_PATH", source
+    )
+
+    account = bootstrap_initial_hr_management(
+        db_session,
+        username="initial-hr",
+        password="initial-password",
+        profile_image_service=profile_image_service,
+    )
+
+    assert account.is_system_account is True
+    assert account.profile_image_reference is None
+    assert log_message in caplog.text
 
 
 def test_bootstrap_refuses_to_take_over_existing_non_system_username(
