@@ -75,6 +75,17 @@ def unlink_user(redis: RedisLike, user_id: int) -> None:
     redis.delete(_USER_PREFIX + str(user_id))
 
 
+def linked_telegram_user(redis: RedisLike, user_id: int) -> int | None:
+    value = redis.get(_USER_PREFIX + str(user_id))
+    if value is None:
+        return None
+    try:
+        telegram_user_id = int(value)
+    except (TypeError, ValueError):
+        return None
+    return telegram_user_id if telegram_user_id > 0 else None
+
+
 def resolve_telegram_user(redis: RedisLike, telegram_user_id: int) -> int | None:
     value = redis.get(_LINK_PREFIX + str(telegram_user_id))
     if value is None:
