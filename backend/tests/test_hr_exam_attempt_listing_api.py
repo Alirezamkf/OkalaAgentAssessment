@@ -1,6 +1,9 @@
 ﻿"""API tests for the authenticated HR exam-attempt listing endpoint."""
 
 import os
+from io import BytesIO
+from xml.etree import ElementTree
+from zipfile import ZipFile
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -23,6 +26,7 @@ from app.services.user_session import issue_session  # noqa: E402
 
 PASSWORD = "a-very-strong-password"
 URL = "/api/v1/exams/{exam_id}/attempts"
+EVENT_EXPORT_URL = "/api/v1/hr/exams/{exam_id}/events/export"
 
 DDL = (
     "CREATE TABLE users ("
@@ -228,6 +232,59 @@ def test_listing_is_scoped_to_exam_and_empty_exam_returns_empty_list(client, db)
     assert [row["attempt_id"] for row in other_exam.json()] == [22]
     assert empty.status_code == 200
     assert empty.json() == []
+
+
+def test_event_excel_contains_every_event_for_only_the_selected_exam(client, db):
+    headers = make_user(db, "hr-event-export", HRRole.HR)
+    seed_exam(db, 100)
+    seed_exam(db, 200)
+    seed_candidate(db, 1, "Sara", "One")
+    seed_candidate(db, 2, "Reza", "Two")
+    seed_attempt(db, 11, 1, exam_id=100)
+    seed_attempt(db, 22, 2, exam_id=200)
+    db.execute(
+        text(
+            "INSERT INTO attempt_events "
+            "(id, attempt_id, event_type, occurred_at, duration_seconds, event_metadata) "
+            "VALUES (101, 11, 'TabHidden', '2026-03-01 09:01:00', 12, '{}'), "
+            "(102, 11, 'RecordingGap', '2026-03-01 09:02:00', NULL, '{}'), "
+            "(201, 22, 'CopyAttempt', '2026-03-01 09:03:00', 0, '{}')"
+        )
+    )
+    db.commit()
+
+    response = client.get(EVENT_EXPORT_URL.format(exam_id=100), headers=headers)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert "exam-100-events.xlsx" in response.headers["content-disposition"]
+    with ZipFile(BytesIO(response.content)) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+    namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    rows = []
+    for row in sheet.findall(".//x:sheetData/x:row", namespace)[1:]:
+        values = []
+        for cell in row.findall("x:c", namespace):
+            if cell.get("t") == "inlineStr":
+                values.append("".join(cell.itertext()))
+            else:
+                values.append(cell.findtext("x:v", namespaces=namespace))
+        rows.append(values)
+
+    assert len(rows) == 2
+    assert {row[0] for row in rows} == {"101", "102"}
+    assert {row[1] for row in rows} == {"100"}
+    assert {row[2] for row in rows} == {"11"}
+    assert {row[3] for row in rows} == {"1"}
+    assert {row[4] for row in rows} == {"Sara One"}
+    assert {row[5] for row in rows} == {"TabHidden", "RecordingGap"}
+    assert {row[6] for row in rows} == {
+        "2026-03-01T12:31:00+03:30",
+        "2026-03-01T12:32:00+03:30",
+    }
+    assert {row[0]: row[7] for row in rows} == {"101": "12", "102": ""}
 
 
 @pytest.mark.parametrize(

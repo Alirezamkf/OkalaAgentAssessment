@@ -31,6 +31,7 @@ EXPORT_TIMEZONE = ZoneInfo("Asia/Tehran")
 class ExportEventDetail:
     """One approved persisted event, excluding arbitrary event metadata."""
 
+    event_id: int
     event_type: AttemptEventType
     occurred_at: datetime
     duration_seconds: int | None
@@ -96,6 +97,7 @@ def _event_details_by_attempt(
     rows = db.execute(
         select(
             AttemptEvent.attempt_id,
+            AttemptEvent.id,
             AttemptEvent.event_type,
             AttemptEvent.occurred_at,
             AttemptEvent.duration_seconds,
@@ -129,6 +131,7 @@ def _event_details_by_attempt(
 
         grouped.setdefault(row.attempt_id, []).append(
             ExportEventDetail(
+                event_id=row.id,
                 event_type=event_type,
                 occurred_at=_to_export_timezone(row.occurred_at),
                 duration_seconds=duration,

@@ -6,6 +6,7 @@ import {
   filterExamAttempts,
   formatDecisionTimestamp,
   getExamResult,
+  downloadExamEventsExcel,
   summarizeExamAttempts,
   type ExamResultsRecord,
   type ResultsAttempt,
@@ -28,6 +29,7 @@ export const ExamDetailReportView: React.FC = () => {
   const [decisionFilter, setDecisionFilter] = useState<'all' | ResultsAttempt['hrDecision']>('all');
   const [minScore, setMinScore] = useState('');
   const [modalAttempt, setModalAttempt] = useState<AttemptReportSelection | null>(null);
+  const [isExportingEvents, setIsExportingEvents] = useState(false);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -74,6 +76,19 @@ export const ExamDetailReportView: React.FC = () => {
     showToast('فایل گزارش آزمون دانلود شد.', 'success');
   };
 
+  const handleExportEventsExcel = async () => {
+    if (!currentRecord || isExportingEvents) return;
+    setIsExportingEvents(true);
+    try {
+      await downloadExamEventsExcel(currentRecord.exam.id);
+      showToast('فایل رویدادهای آزمون دانلود شد.', 'success');
+    } catch {
+      showToast('دریافت فایل رویدادهای آزمون ناموفق بود.', 'error');
+    } finally {
+      setIsExportingEvents(false);
+    }
+  };
+
   if (visibleState === 'loading') return <div className="space-y-5"><button type="button" onClick={() => setHrExamSection('results')}>بازگشت به نتایج</button><p role="status">در حال دریافت گزارش آزمون…</p></div>;
   if (visibleState === 'error' || !currentRecord) return <div className="space-y-5"><button type="button" onClick={() => setHrExamSection('results')}>بازگشت به نتایج</button><p role="alert">گزارش آزمون دریافت نشد. شناسه آزمون، دسترسی و اتصال سرور را بررسی کنید.</p><button type="button" onClick={() => { setDataState('loading'); void reload(); }}>تلاش دوباره</button></div>;
 
@@ -88,7 +103,10 @@ export const ExamDetailReportView: React.FC = () => {
           </button>
           <div className="flex flex-wrap items-center gap-2.5"><h1 className="text-[20px] sm:text-[23px] font-extrabold text-text-main">{currentRecord.exam.name}</h1><span className="px-2.5 py-0.5 rounded-lg bg-white border border-border-hairline font-mono text-[12px] font-bold text-text-secondary">شناسه آزمون {toFa(currentRecord.exam.id)}</span></div>
         </div>
-        <button type="button" onClick={handleExportCsv} className="h-10 px-4 rounded-xl bg-success hover:bg-success/90 text-white text-[13px] font-bold inline-flex items-center gap-2 self-start whitespace-nowrap shadow-sm"><span className="material-symbols-outlined text-[18px]">download</span><span>دریافت خروجی CSV</span></button>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <button type="button" onClick={handleExportEventsExcel} disabled={isExportingEvents} className="h-10 px-4 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-[13px] font-bold inline-flex items-center gap-2 whitespace-nowrap shadow-sm"><span className="material-symbols-outlined text-[18px]">table_view</span><span>{isExportingEvents ? 'در حال آماده‌سازی…' : 'خروجی Excel رویدادها'}</span></button>
+          <button type="button" onClick={handleExportCsv} className="h-10 px-4 rounded-xl bg-success hover:bg-success/90 text-white text-[13px] font-bold inline-flex items-center gap-2 whitespace-nowrap shadow-sm"><span className="material-symbols-outlined text-[18px]">download</span><span>دریافت خروجی CSV</span></button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
