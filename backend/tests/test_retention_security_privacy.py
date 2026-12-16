@@ -1075,6 +1075,13 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/telegram/confirm",
         "/api/v1/telegram/link",
         "/api/v1/telegram/resolve",
+        # Telegram assessment template listing and invitation creation are
+        # bot-secret protected and resolve the linked HR account server-side.
+        # The template response contains only id/name/count; invitation creation
+        # returns the one-time candidate URL to the authorized HR bot and never
+        # returns question content, options, answer keys, or scores.
+        "/api/v1/telegram/assessment/templates",
+        "/api/v1/telegram/assessment/invitations",
         # The Telegram assistant proxy resolves an existing HR account and
         # delegates to the existing allowlisted assistant contract only.
         "/api/v1/assistant/telegram-chat",
