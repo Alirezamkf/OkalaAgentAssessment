@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, StrictStr
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -37,7 +37,8 @@ from app.services.exam_publication import (
     ExamPublishValidationFailedError,
     publish_exam,
 )
-from app.services.exam_template_listing import get_exam_template, list_exam_templates\nfrom app.services.exam_template_question_creation import ExamTemplateAuthorizationError
+from app.services.exam_template_listing import get_exam_template, list_exam_templates
+from app.services.exam_template_question_creation import ExamTemplateAuthorizationError
 from app.services.invitation_token import InvitationTokenUnavailableError
 from app.services.telegram_linking import (
     create_redis_client,
