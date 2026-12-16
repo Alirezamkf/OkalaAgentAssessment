@@ -66,6 +66,7 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
             "ابتدا کلید دائمی حساب خود را ارسال کنید.\n"
             "/start - شروع و اتصال حساب\n"
             "/templates - مشاهده قالب‌های آزمون (ویژه HR)\n"
+            "/exams - مشاهده آزمون‌های ساخته‌شده\n"
             "/help - راهنما\n"
             "/about - درباره ربات\n"
             "/support - پشتیبانی"
@@ -121,6 +122,21 @@ def create_dispatcher(settings: Settings | None = None) -> Dispatcher:
                 return
             lines = ["قالب‌های آزمون:"]
             lines.extend(f"{item.get('id')}. {item.get('name')}" for item in items)
+            await message.answer("\n".join(lines))
+            return
+        if command == "/exams":
+            try:
+                result = await asyncio.to_thread(_api_request, config.backend_api_url, "exams", key)
+            except RuntimeError:
+                linked_keys.pop(telegram_id, None)
+                await message.answer("اعتبار اتصال تأیید نشد؛ لطفاً کلید را دوباره ارسال کنید.")
+                return
+            items = result.get("items", [])
+            if not items:
+                await message.answer("آزمونی ثبت نشده است.")
+                return
+            lines = ["آزمون‌های موجود:"]
+            lines.extend(f"{item.get('id')}. {item.get('name')} — {item.get('status')}" for item in items)
             await message.answer("\n".join(lines))
             return
         await message.answer("حساب شما متصل است. برای مشاهده قالب‌ها /templates را ارسال کنید.")
