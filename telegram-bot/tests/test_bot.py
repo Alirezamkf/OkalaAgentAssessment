@@ -52,7 +52,7 @@ class DispatcherTests(unittest.TestCase):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[7].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[6].callback(message))
         message.answer.assert_awaited_once_with(
             "برای اتصال حساب، /link را ارسال کنید. برای راهنما /help را ببینید."
         )
@@ -61,7 +61,7 @@ class DispatcherTests(unittest.TestCase):
         import asyncio
 
         message = AsyncMock()
-        asyncio.run(self.dispatcher.message.handlers[6].callback(message))
+        asyncio.run(self.dispatcher.message.handlers[7].callback(message))
         message.answer.assert_awaited_once_with(
             "این نوع پیام پشتیبانی نمی‌شود. /help"
         )
