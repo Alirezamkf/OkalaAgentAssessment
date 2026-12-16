@@ -38,7 +38,7 @@ from app.services.exam_publication import (
     publish_exam,
 )
 from app.services.exam_template_listing import get_exam_template, list_exam_templates
-from app.services.exam_template_question_creation import (\n    ExamTemplateAuthorizationError,\n    ExamTemplateNotFoundError as TemplateNotFoundError,\n)
+from app.services.exam_template_question_creation import ExamTemplateAuthorizationError, ExamTemplateNotFoundError as TemplateNotFoundError
 from app.services.invitation_token import InvitationTokenUnavailableError
 from app.services.telegram_linking import (
     create_redis_client,
