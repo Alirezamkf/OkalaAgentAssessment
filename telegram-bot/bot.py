@@ -33,11 +33,17 @@ def load_settings() -> Settings:
     return Settings(token=token, backend_api_url=backend_api_url)
 
 
-def _api_request(base_url: str, path: str, key: str) -> dict:
+def _api_request(base_url: str, path: str, key: str, *, method: str = "GET", payload: dict | None = None) -> dict:
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(
         f"{base_url}/api/v1/telegram/{path}",
-        headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
-        method="GET",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+        method=method,
     )
     try:
         with urllib.request.urlopen(request, timeout=12) as response:
