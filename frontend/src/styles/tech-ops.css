@@ -1,0 +1,101 @@
+.assessment-root .tech-ops {
+  --tech-accent: var(--color-primary-container, #f01436);
+  --tech-accent-soft: var(--color-primary-light, #fff0f2);
+  --tech-accent-border: color-mix(in srgb, var(--tech-accent) 18%, white);
+  background:
+    radial-gradient(ellipse at 82% 0, color-mix(in srgb, var(--tech-accent) 5%, transparent), transparent 34rem),
+    var(--color-surface, #f5f5f5);
+}
+
+.assessment-root .tech-ops aside,
+.assessment-root .tech-ops .lg\:hidden {
+  background: color-mix(in srgb, var(--color-surface-card, #fff) 94%, var(--tech-accent-soft));
+  border-color: var(--tech-accent-border);
+  box-shadow: 0 8px 28px rgb(61 61 61 / 5%);
+}
+
+.assessment-root .tech-ops aside button,
+.assessment-root .tech-ops .lg\:hidden button {
+  transition: color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.assessment-root .tech-ops aside button[class*="bg-[#28252E]"],
+.assessment-root .tech-ops .lg\:hidden button[class*="bg-[#28252E]"] {
+  background: var(--tech-accent) !important;
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--tech-accent) 20%, transparent);
+}
+
+.assessment-root .tech-ops aside button:not([class*="bg-[#28252E]"]):hover,
+.assessment-root .tech-ops .lg\:hidden button:not([class*="bg-[#28252E]"]):hover {
+  background: var(--tech-accent-soft);
+  color: var(--color-primary, #bb0025);
+}
+
+.assessment-root .tech-ops main > div {
+  padding-top: clamp(1.25rem, 2.2vw, 2rem);
+}
+
+.assessment-root .tech-ops main [class*="rounded-2xl"][class*="border"],
+.assessment-root .tech-ops main [class*="rounded-xl"][class*="border"] {
+  border-color: var(--color-border, #e4e4e7);
+  box-shadow: 0 2px 5px rgb(61 61 61 / 3%), 0 12px 28px rgb(61 61 61 / 4%);
+}
+
+.assessment-root .tech-ops main button[class*="rounded-2xl"] {
+  transition: transform 170ms ease, border-color 170ms ease, box-shadow 170ms ease, background-color 170ms ease;
+}
+
+.assessment-root .tech-ops main button[class*="rounded-2xl"]:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tech-accent) 38%, white);
+  box-shadow: 0 8px 22px rgb(61 61 61 / 8%);
+  transform: translateY(-1px);
+}
+
+.assessment-root .tech-ops main button:focus-visible,
+.assessment-root .tech-ops aside button:focus-visible {
+  outline-color: var(--tech-accent);
+}
+
+.assessment-root .tech-ops main [class*="bg-[#1E1E24]"] {
+  border: 1px solid rgb(255 255 255 / 9%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+
+.assessment-root .tech-ops main input:focus,
+.assessment-root .tech-ops main select:focus {
+  border-color: var(--tech-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tech-accent) 13%, transparent);
+}
+
+.assessment-root .tech-ops main table thead {
+  background: var(--tech-accent-soft);
+  color: var(--color-primary, #bb0025);
+}
+
+.assessment-root .tech-ops main table tbody tr:hover {
+  background: color-mix(in srgb, var(--tech-accent-soft) 64%, white);
+}
+
+.assessment-root .tech-ops main pre {
+  border-radius: 0.875rem;
+}
+
+@media (max-width: 639px) {
+  .assessment-root .tech-ops main > div {
+    padding-top: 0.75rem;
+  }
+
+  .assessment-root .tech-ops main [class*="rounded-2xl"][class*="border"] {
+    border-radius: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assessment-root .tech-ops button {
+    transition: none;
+  }
+
+  .assessment-root .tech-ops main button[class*="rounded-2xl"]:hover:not(:disabled) {
+    transform: none;
+  }
+}

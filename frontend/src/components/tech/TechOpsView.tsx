@@ -33,7 +33,7 @@ export const TechOpsView: React.FC = () => {
   const handleSelectErrorsFromOverview = () => setTechOpsTab('errors');
 
   return (
-    <div className="min-h-screen bg-surface text-text-main flex flex-col">
+    <div className="tech-ops min-h-screen bg-surface text-text-main flex flex-col">
       <StaffHeader
         title="پنل تیم فنی اکالا"
         subtitle="مرکز پایش سلامت زیرساخت و رخدادهای عملیات (TechnicalOps)"
