@@ -86,6 +86,17 @@ services:
     restart: unless-stopped
     networks: [okala]
 
+  telegram-bot:
+    build:
+      context: ./telegram-bot
+    profiles: ["telegram"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      BACKEND_API_URL: http://backend:8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+    networks: [okala]
+
   postgres:
     image: postgres:17-alpine
     environment:

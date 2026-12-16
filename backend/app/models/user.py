@@ -68,6 +68,8 @@ class User(Base):
     )
     # External path or identifier for the profile image; image bytes are not stored here.
     profile_image_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # SHA-256 digest of the permanent Telegram access key; never store the raw key.
+    telegram_access_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     hr_decided_attempts: Mapped[list["AssessmentAttempt"]] = relationship(
         back_populates="hr_decided_by",

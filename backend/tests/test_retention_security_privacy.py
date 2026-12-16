@@ -1062,6 +1062,16 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
         "/api/v1/technical/diagnostics",
+        # Telegram-only staff access: authenticated key identity, exam/template
+        # discovery, staff account provisioning, and candidate invitations.
+        "/api/v1/telegram/me",
+        "/api/v1/telegram/exam-templates",
+        "/api/v1/telegram/accounts/hr",
+        "/api/v1/telegram/accounts/technical-support",
+        "/api/v1/telegram/exams",
+        "/api/v1/telegram/exams/{exam_id}/invitations",
+        # HR manager issuance of a Telegram access key for a staff account.
+        "/api/v1/hr/accounts/{target_user_id}/telegram-access-key",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",
