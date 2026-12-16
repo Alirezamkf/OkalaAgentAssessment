@@ -4,18 +4,24 @@ A standalone Telegram bot worker. It uses **long polling** through Telegram's
 outbound HTTPS API; it does not expose an HTTP server, webhook, public IP, or
 custom domain.
 
-## Scope
+## Current scope
 
-The first phase provides static informational commands only:
+The bot provides informational commands:
 
 - `/start`
 - `/help`
 - `/about`
 - `/support`
 
-It does not authenticate users, read candidate or HR information, call the
-Okala backend, access PostgreSQL, or invoke the Agent Service. No database
-schema or data changes are required.
+Phase two adds safe handling for ordinary text and unsupported message types.
+Unrecognized text receives a short notice that the feature is not available;
+unsupported content receives a help hint. Telegram API and unexpected update
+handler failures are logged by exception type only. Exception messages,
+message contents, user details, and bot tokens are not written to logs.
+
+This remains a standalone informational bot. It does not authenticate users,
+read candidate or HR information, call the Okala backend, access PostgreSQL,
+or invoke the Agent Service. No database schema or data changes are required.
 
 ## Run locally
 
