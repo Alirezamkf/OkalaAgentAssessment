@@ -5,6 +5,11 @@
 .assessment-root .qa-panel {
   display: flex;
   flex-direction: column;
+  /* The panel is a flex child of the scrolling question workspace. Without a
+     floor it is compressed to ~0px (its own overflow:hidden resets the flex
+     min-height:auto floor) and its chat history and input are clipped away.
+     Keep it at its natural height so the parent container scrolls instead. */
+  flex-shrink: 0;
   overflow: hidden;
   border: 1px solid var(--color-primary-light, #dbeafe);
   border-radius: 1rem;
