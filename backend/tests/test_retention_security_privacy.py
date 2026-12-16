@@ -1107,11 +1107,12 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     for forbidden in ("retention", "purge"):
         assert not any(forbidden in path.lower() for path in paths)
 
-    # Issue #185 explicitly approves one authenticated, exam-scoped HR event
-    # export endpoint. Do not ban that approved route, but fail closed if any
-    # additional export surface is registered.
+    # Issues #185 and #362 explicitly approve authenticated exam-scoped and
+    # attempt-scoped HR event export endpoints. Fail closed if any other export
+    # surface is registered.
     assert {path for path in paths if "export" in path.lower()} == {
         "/api/v1/hr/exams/{exam_id}/events/export",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/events/export",
     }
     # Recording routes are limited to candidate metadata/chunk/finalize and
     # authenticated HR metadata/playback endpoints. Playback is scoped to the
