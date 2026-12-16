@@ -444,6 +444,7 @@ export const ResultsView: React.FC = () => {
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
+              disabled={isSendingChat}
               placeholder="پرسش آماری خود را درباره نتایج بنویسید (مثال: چند نفر بالای ۷۰ گرفتند؟)"
               className="hr-results__chat-input"
             />
