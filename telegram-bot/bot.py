@@ -79,6 +79,25 @@ def create_dispatcher(settings: Settings) -> Dispatcher:
             "آن را در پنل Okala، بخش اتصال تلگرام وارد کنید. هرگز آن را برای دیگران نفرستید."
         )
 
+    @dispatcher.message(Command("status"))
+    async def status_command(message: Message) -> None:
+        if message.from_user is None:
+            await message.answer("شناسه تلگرام شما قابل شناسایی نیست.")
+            return
+        try:
+            response = await client.post(
+                "/api/v1/telegram/resolve",
+                json={"telegram_user_id": message.from_user.id},
+            )
+            if response.status_code == 404:
+                await message.answer("حسابی به تلگرام شما متصل نیست. برای اتصال /link را ارسال کنید.")
+                return
+            response.raise_for_status()
+        except httpx.HTTPError:
+            await message.answer("فعلاً امکان بررسی وضعیت اتصال وجود ندارد.")
+            return
+        await message.answer("حساب تلگرام شما به حساب کارمندی Okala متصل است.")
+
     @dispatcher.message(Command("about"))
     async def about(message: Message) -> None:
         await message.answer("ربات رسمی اتصال و دسترسی تلگرامی Okala است.")
