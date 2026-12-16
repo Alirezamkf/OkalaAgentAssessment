@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "@/styles/auth/staff-login.css";
 import "@/styles/components/common.css";
+import "@/styles/tech-ops.css";
 import "@/styles/hr/assessment.css";
 import "@/styles/hr/candidates.css";
 import "@/styles/hr/candidates-backend.css";
