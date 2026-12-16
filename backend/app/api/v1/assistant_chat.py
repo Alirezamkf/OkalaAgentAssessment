@@ -33,6 +33,7 @@ from app.services.highest_event_count_report import UnknownReportedEventTypeErro
 from app.services.staff_authentication_errors import HRAuthenticationError
 from app.services.user_session import AuthenticatedHR, AuthenticatedUser, validate_user_session
 from app.services.exam_template_listing import list_exam_templates
+from app.services.exam_template_question_creation import ExamTemplateAuthorizationError
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 _ALLOWED_ROLES = {HRRole.HR.value, HRRole.HR_ADMIN.value, HRRole.HR_MANAGEMENT.value}
@@ -182,7 +183,9 @@ def telegram_template_list(
             session=identity.session,  # type: ignore[arg-type]
         )
         items, total = list_exam_templates(db, actor, page=1, page_size=50)
-    except Exception:
+    except ExamTemplateAuthorizationError:
+        raise _unauthorized() from None
+    except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="Template list unavailable") from None
     return {"items": [{"id": item.id, "name": item.name, "question_count": item.question_count} for item in items], "total": total}
 
