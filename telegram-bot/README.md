@@ -4,9 +4,9 @@ A standalone Telegram bot worker. It uses **long polling** through Telegram's
 outbound HTTPS API; it does not expose an HTTP server, webhook, public IP, or
 custom domain.
 
-## Scope of this first step
+## Scope
 
-The bot currently provides static informational commands only:
+The first phase provides static informational commands only:
 
 - `/start`
 - `/help`
@@ -22,10 +22,9 @@ schema or data changes are required.
 Python 3.12 or newer is recommended.
 
 1. Create a bot with Telegram's BotFather and copy its token.
-2. In this directory, create a local environment file based on `.env.example`.
-3. Set `TELEGRAM_BOT_TOKEN` in your shell or environment manager. Do not commit
+2. Set `TELEGRAM_BOT_TOKEN` in your shell or environment manager. Do not commit
    the token or paste it into source code.
-4. Install dependencies and start the worker:
+3. Install dependencies and start the worker:
 
    ```powershell
    python -m venv .venv
@@ -48,6 +47,25 @@ docker run --rm -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" okala-telegram-bot
 
 The container makes outbound HTTPS requests to Telegram. No inbound port needs
 to be published.
+
+## Run with the project Compose stack
+
+The bot is opt-in and does not start with the normal Compose stack. Add
+`TELEGRAM_BOT_TOKEN` to the local, uncommitted root `.env` file, then enable
+the `telegram` profile:
+
+```sh
+docker compose --profile telegram up --build telegram-bot
+```
+
+For production:
+
+```sh
+docker compose -f docker-compose.prod.yml --profile telegram up --build -d telegram-bot
+```
+
+The service has no published ports and only needs outbound HTTPS access to
+Telegram. Without the profile, it is not started.
 
 ## Next integration boundary
 
