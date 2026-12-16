@@ -1078,6 +1078,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # The Telegram assistant proxy resolves an existing HR account and
         # delegates to the existing allowlisted assistant contract only.
         "/api/v1/assistant/telegram-chat",
+        # Telegram template listing returns only HR-authorized template metadata.
+        "/api/v1/assistant/telegram-templates",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
