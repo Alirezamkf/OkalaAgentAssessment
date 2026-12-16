@@ -76,7 +76,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_dispatcher_registers_command_and_fallback_handlers(self):
         self.assertTrue(self.dispatcher.resolve_used_update_types())
-        self.assertEqual(len(self.dispatcher.message.handlers), 12)
+        self.assertEqual(len(self.dispatcher.message.handlers), 13)
         self.assertEqual(len(self.dispatcher.errors.handlers), 1)
 
     def test_text_fallback_returns_linking_hint(self):
