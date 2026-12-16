@@ -73,7 +73,7 @@ def create_challenge(
         client.close()
 
 
-@router.post("/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/confirm", status_code=status.HTTP_200_OK)
 def confirm_pairing(
     payload: PairingConfirmRequest,
     authenticated=Depends(get_authenticated_hr),
@@ -102,7 +102,7 @@ def get_pairing_status(authenticated=Depends(get_authenticated_hr)) -> dict[str,
         client.close()
 
 
-@router.delete("/link", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/link", status_code=status.HTTP_200_OK)
 def remove_pairing(authenticated=Depends(get_authenticated_hr)) -> None:
     client = _redis()
     try:
