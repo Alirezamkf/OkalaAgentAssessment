@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AssistantChatError, resolveAssistantExamId, sendAssistantChatMessage } from '../../services/assistant';
-import { listExamResults, type ExamResultsRecord } from '../../services/examResults';
+import {
+  canRecordDecision,
+  decisionAdministratorName,
+  formatDecisionTimestamp,
+  listExamResults,
+  type ExamResultsRecord,
+} from '../../services/examResults';
 import { toFa } from '../../utils/persian';
 import { AttemptReportModal, type AttemptReportSelection } from './AttemptReportModal';
 
@@ -529,7 +535,7 @@ export const ResultsView: React.FC = () => {
                       <tr className="hr-results__report-table-heading">
                         <th className="hr-results__report-cell--candidate">داوطلب</th>
                         <th className="hr-results__report-cell--center">وضعیت</th>
-                        <th className="hr-results__report-cell--center">نمره</th>
+                        <th className="hr-results__report-cell--center">نمره رسمی</th>
                         <th className="hr-results__report-cell--center">رخداد نظارتی</th>
                         <th className="hr-results__report-cell--center">تصمیم HR</th>
                         <th className="hr-results__report-cell--details">جزئیات</th>
@@ -548,9 +554,20 @@ export const ResultsView: React.FC = () => {
                               ({att.id})
                             </span>
                           </td>
-                          <td className="hr-results__report-cell hr-results__report-cell--center">{att.status}</td>
+                          <td className="hr-results__report-cell hr-results__report-cell--center">
+                            {att.status}
+                            {!canRecordDecision(att.status) && (
+                              <span className="hr-results__decision-locked" title="امکان ثبت تصمیم HR برای این وضعیت وجود ندارد">
+                                بدون امکان تصمیم
+                              </span>
+                            )}
+                          </td>
                           <td className="hr-results__report-cell hr-results__report-cell--center hr-results__attempt-score tabular-nums">
-                            {att.score !== null ? `${toFa(att.score)} / ۱۰۰` : '—'}
+                            {att.officialScore !== null
+                              ? att.maxScore !== null
+                                ? `${toFa(att.officialScore)} از ${toFa(att.maxScore)}`
+                                : toFa(att.officialScore)
+                              : 'ثبت نشده'}
                           </td>
                           <td className="hr-results__report-cell hr-results__report-cell--center tabular-nums">
                             {att.eventsCount > 0 ? (
@@ -575,6 +592,13 @@ export const ResultsView: React.FC = () => {
                             >
                               {att.hrDecision}
                             </span>
+                            {att.hrDecision !== 'نامشخص' && (
+                              <p className="hr-results__decision-meta">
+                                {decisionAdministratorName(att) ?? 'ثبت‌کننده نامشخص'}
+                                {' • '}
+                                {formatDecisionTimestamp(att.hrDecisionUpdatedAt)}
+                              </p>
+                            )}
                           </td>
                           <td className="hr-results__report-cell hr-results__report-cell--details">
                             <span className="hr-results__view-record">
@@ -592,9 +616,22 @@ export const ResultsView: React.FC = () => {
         })}
       </section>
 
-      <AttemptReportModal attempt={selectedAttempt} onClose={() => setSelectedAttempt(null)} onDecisionSaved={() => {
-        void listExamResults().then(setResults).catch(() => setDataState('error'));
-      }} />
+      <AttemptReportModal
+        attempt={selectedAttempt}
+        onClose={() => setSelectedAttempt(null)}
+        onDecisionSaved={() => {
+          // Refresh the table from the Backend after a saved decision. A failed
+          // refresh keeps the rows already on screen rather than blanking them.
+          void listExamResults()
+            .then((value) => {
+              setResults(value);
+              setDataState('ready');
+            })
+            .catch(() => {
+              // Keep the last loaded results; the modal already reported the save.
+            });
+        }}
+      />
 
     </div>
   );

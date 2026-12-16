@@ -60,6 +60,12 @@ export interface AttemptDetails {
   hr_decision_updated_at: string | null;
 }
 
+export interface DecisionAdministrator {
+  userId: number;
+  firstName: string;
+  lastName: string;
+}
+
 export interface AttemptDetailsViewModel {
   attemptId: number; examId: number; candidateId: number; candidateName: string;
   startedAt: string | null; completedAt: string | null;
@@ -69,7 +75,7 @@ export interface AttemptDetailsViewModel {
   eventCounts: AttemptDetails["event_counts"];
   events: AttemptDetails["events"];
   hrDecision: ResultsAttempt["hrDecision"];
-  hrDecidedBy: { userId: number; firstName: string; lastName: string } | null;
+  hrDecidedBy: DecisionAdministrator | null;
   hrDecidedById: number | null;
   hrDecisionUpdatedAt: string | null;
 }
@@ -94,6 +100,8 @@ export interface ResultsAttempt {
   startTime: string;
   endTime: string;
   score: number | null;
+  officialScore: number | null;
+  maxScore: number | null;
   netDurationMinutes: number | null;
   recordingStatus: "کامل" | "ناقص" | "ندارد";
   eventsCount: number;
@@ -103,6 +111,56 @@ export interface ResultsAttempt {
   pasteCount: number;
   idleCount: number;
   hrDecision: "پذیرفته‌شده" | "ردشده" | "نیازمند بررسی" | "نامشخص";
+  hrDecidedBy: DecisionAdministrator | null;
+  hrDecisionUpdatedAt: string | null;
+}
+
+/**
+ * Attempt statuses the Backend accepts a new HR decision for.
+ *
+ * Mirrors the Backend rule so the interface can hide the controls for
+ * ineligible attempts. This is presentation only: the Backend stays the
+ * authority and rejects any decision it does not accept.
+ */
+export const DECISION_ELIGIBLE_STATUSES: readonly ResultsAttempt["status"][] = [
+  "ثبت‌شده",
+  "اتمام زمان",
+  "قطع‌شده",
+];
+
+export function canRecordDecision(status: ResultsAttempt["status"]): boolean {
+  return DECISION_ELIGIBLE_STATUSES.includes(status);
+}
+
+/** Persian explanation shown when an attempt cannot receive a decision. */
+export function decisionIneligibilityReason(status: ResultsAttempt["status"]): string {
+  switch (status) {
+    case "شروع‌نشده":
+      return "این تلاش هنوز شروع نشده است؛ ثبت تصمیم HR فقط برای تلاش‌های ثبت‌شده، اتمام زمان و قطع‌شده ممکن است.";
+    case "در حال انجام":
+      return "این تلاش در حال انجام است؛ ثبت تصمیم HR فقط پس از پایان تلاش (ثبت‌شده، اتمام زمان یا قطع‌شده) ممکن است.";
+    case "لغوشده":
+      return "این آزمون لغو شده است؛ برای تلاش لغوشده امکان ثبت تصمیم HR وجود ندارد.";
+    default:
+      return "";
+  }
+}
+
+/** Formats a Backend decision timestamp for display, or a dash when absent. */
+export function formatDecisionTimestamp(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("fa-IR");
+}
+
+/** Full name of the HR administrator responsible for the latest decision, or null. */
+export function decisionAdministratorName(attempt: {
+  hrDecidedBy: DecisionAdministrator | null;
+}): string | null {
+  if (!attempt.hrDecidedBy) return null;
+  const name = `${attempt.hrDecidedBy.firstName} ${attempt.hrDecidedBy.lastName}`.trim();
+  return name || null;
 }
 
 export interface ExamAttemptFilters {
@@ -223,6 +281,7 @@ function parseAttempt(value: unknown): ExamAttemptListing {
         !(typeof value[key] === "string" && value[key].trim() !== "" && Number.isFinite(Number(value[key])))) throw new Error("Invalid score");
   }
   if ((value.email !== null && typeof value.email !== "string") || (value.phone !== null && typeof value.phone !== "string")) throw new Error("Invalid candidate data");
+  if (value.hr_decided_by !== null && (!record(value.hr_decided_by) || !Number.isSafeInteger(value.hr_decided_by.user_id) || typeof value.hr_decided_by.first_name !== "string" || typeof value.hr_decided_by.last_name !== "string")) throw new Error("Invalid decision administrator");
   const officialScore = value.official_score === null ? null : Number(value.official_score);
   const maxScore = value.max_score === null ? null : Number(value.max_score);
   return {
@@ -290,11 +349,19 @@ export function adaptAttempt(examId: number, row: ExamAttemptListing): ResultsAt
     candidateId: row.candidate_id, id: String(row.attempt_id), examId: String(examId),
     candidateName: name, initials: name.split(/\s+/).map((part) => part[0] ?? "").slice(0, 2).join(""),
     status: STATUS[row.status], startTime: dateLabel(row.started_at), endTime: dateLabel(row.completed_at),
-    score: pct, recordingStatus: row.recording_completeness === "Complete" ? "کامل" : row.recording_completeness === "Incomplete" ? "ناقص" : "ندارد",
+    score: pct, officialScore: points, maxScore: max, recordingStatus: row.recording_completeness === "Complete" ? "کامل" : row.recording_completeness === "Incomplete" ? "ناقص" : "ندارد",
     netDurationMinutes: row.net_duration_seconds === null ? null : row.net_duration_seconds / 60,
     eventsCount, tabExitCount: row.tab_hidden_count, tabReturnCount: row.tab_visible_count,
     copyCount: row.copy_attempt_count, pasteCount: row.paste_attempt_count, idleCount: row.idle_count,
     hrDecision: DECISION[row.hr_decision],
+    hrDecidedBy: row.hr_decided_by
+      ? {
+          userId: row.hr_decided_by.user_id,
+          firstName: row.hr_decided_by.first_name,
+          lastName: row.hr_decided_by.last_name,
+        }
+      : null,
+    hrDecisionUpdatedAt: row.hr_decision_updated_at,
   };
 }
 

@@ -717,6 +717,22 @@
   color: var(--color-text-muted);
 }
 
+.assessment-root .hr-results__decision-meta {
+  margin: 0.25rem 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.assessment-root .hr-results__decision-locked {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
 .assessment-root .hr-results__view-record {
   color: var(--color-primary);
   font-size: 0.75rem;

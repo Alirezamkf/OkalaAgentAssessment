@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { ExamTemplate } from '../../types';
 import { copyToClipboard, toFa } from '../../utils/persian';
@@ -99,6 +99,18 @@ interface IssuedInvitation {
   token: string;
 }
 
+/**
+ * One invitation row plus the exam it was read from.
+ *
+ * The Backend returns invitees per exam, so the exam identity is attached here
+ * rather than guessed. A candidate invited to two exams keeps two independent
+ * rows: nothing is merged or de-duplicated by name, email, or phone.
+ */
+interface CandidateRow extends ExamCandidateSummary {
+  examId: number;
+  examName: string;
+}
+
 export const CandidatesView: React.FC = () => {
   const { navigate, showToast } = useApp();
 
@@ -107,13 +119,20 @@ export const CandidatesView: React.FC = () => {
   const [exams, setExams] = useState<ExamListing[]>([]);
   const [isLoadingExams, setIsLoadingExams] = useState(true);
   const [examsError, setExamsError] = useState<string | null>(null);
-  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
+  const [examsLoaded, setExamsLoaded] = useState(false);
 
-  // ---- Candidates of the selected exam -------------------------------------
+  // ---- Candidates of the selected exam, or of every exam -------------------
 
-  const [candidates, setCandidates] = useState<ExamCandidateSummary[]>([]);
+  const [candidates, setCandidates] = useState<CandidateRow[]>([]);
   const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
   const [candidatesError, setCandidatesError] = useState<string | null>(null);
+  const [candidatesPartialError, setCandidatesPartialError] = useState<string | null>(null);
+  // `null` means «همه آزمون‌ها», which is the default selection.
+  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
+  // Latest-wins guard: a response for an older selection is discarded.
+  const candidatesRequestSeq = useRef(0);
+  // The exam list as the loader sees it, without making the loader depend on it.
+  const examsRef = useRef<ExamListing[]>([]);
 
   // ---- Templates (the reusable question source) ----------------------------
 
@@ -147,11 +166,15 @@ export const CandidatesView: React.FC = () => {
     try {
       const result = await listExams(signal);
       if (signal?.aborted) return;
+      examsRef.current = result;
       setExams(result);
-      setSelectedExamId((current) => {
-        if (current !== null && result.some((exam) => exam.id === current)) return current;
-        return result[0]?.id ?? null;
-      });
+      setExamsLoaded(true);
+      // The default selection is «همه آزمون‌ها» (`null`). A specific exam stays
+      // selected only while it still exists; it never falls back to the first
+      // exam, which would silently narrow the table.
+      setSelectedExamId((current) =>
+        current !== null && result.some((exam) => exam.id === current) ? current : null,
+      );
     } catch (error) {
       if (signal?.aborted) return;
       setExamsError(error instanceof Error ? error.message : 'دریافت فهرست آزمون‌ها ناموفق بود.');
@@ -159,6 +182,8 @@ export const CandidatesView: React.FC = () => {
       if (!signal?.aborted) setIsLoadingExams(false);
     }
   }, []);
+
+  const examsReady = examsLoaded && !examsError;
 
   const loadTemplates = useCallback(async (signal?: AbortSignal) => {
     setIsLoadingTemplates(true);
@@ -183,23 +208,89 @@ export const CandidatesView: React.FC = () => {
     }
   }, []);
 
-  const loadCandidates = useCallback(async (examId: number, signal?: AbortSignal) => {
-    setIsLoadingCandidates(true);
-    setCandidatesError(null);
-    try {
-      const result = await listExamCandidates(examId, signal);
-      if (signal?.aborted) return;
-      setCandidates(result);
-    } catch (error) {
-      if (signal?.aborted) return;
-      setCandidates([]);
-      setCandidatesError(
-        error instanceof Error ? error.message : 'دریافت فهرست داوطلبان ناموفق بود.',
-      );
-    } finally {
-      if (!signal?.aborted) setIsLoadingCandidates(false);
-    }
-  }, []);
+  /**
+   * Read the invitees of one exam and tag every row with its exam identity.
+   */
+  const fetchExamCandidates = useCallback(
+    async (exam: ExamListing, signal?: AbortSignal): Promise<CandidateRow[]> => {
+      const rows = await listExamCandidates(exam.id, signal);
+      return rows.map((row) => ({ ...row, examId: exam.id, examName: exam.name }));
+    },
+    [],
+  );
+
+  /**
+   * Load the table rows for the current selection.
+   *
+   * `examId === null` means «همه آزمون‌ها»: the exam list is read first, then each
+   * exam's invitees, and the results are concatenated in exam order. Every exam
+   * is fetched independently so one failure cannot silently pass for a complete
+   * answer — a partial result is reported as an error instead of being shown as
+   * the whole truth.
+   */
+  const loadCandidates = useCallback(
+    async (examId: number | null, signal?: AbortSignal) => {
+      const requestId = candidatesRequestSeq.current + 1;
+      candidatesRequestSeq.current = requestId;
+      setIsLoadingCandidates(true);
+      setCandidatesError(null);
+      setCandidatesPartialError(null);
+      try {
+        if (examId !== null) {
+          const exam = examsRef.current.find((item) => item.id === examId);
+          if (!exam) {
+            setCandidates([]);
+            return;
+          }
+          const rows = await fetchExamCandidates(exam, signal);
+          if (signal?.aborted || candidatesRequestSeq.current !== requestId) return;
+          setCandidates(rows);
+          return;
+        }
+
+        // «همه آزمون‌ها»: the exam list is already loaded — `loadExams` owns that
+        // request and refreshes it after every create and cancel — so it is read
+        // here rather than requested a second time.
+        const allExams = examsRef.current;
+        if (allExams.length === 0) {
+          setCandidates([]);
+          return;
+        }
+
+        const settled = await Promise.allSettled(
+          allExams.map((exam) => fetchExamCandidates(exam, signal)),
+        );
+        if (signal?.aborted || candidatesRequestSeq.current !== requestId) return;
+
+        const rows: CandidateRow[] = [];
+        const failed: ExamListing[] = [];
+        settled.forEach((outcome, index) => {
+          if (outcome.status === 'fulfilled') rows.push(...outcome.value);
+          else failed.push(allExams[index]);
+        });
+
+        setCandidates(rows);
+        if (failed.length > 0) {
+          setCandidatesPartialError(
+            `دریافت داوطلبان ${toFa(failed.length)} آزمون ناموفق بود ` +
+              `(${failed.map((exam) => exam.name).join('، ')}). ` +
+              'فهرست نمایش‌داده‌شده کامل نیست؛ دوباره تلاش کنید.',
+          );
+        }
+      } catch (error) {
+        if (signal?.aborted || candidatesRequestSeq.current !== requestId) return;
+        setCandidates([]);
+        setCandidatesError(
+          error instanceof Error ? error.message : 'دریافت فهرست داوطلبان ناموفق بود.',
+        );
+      } finally {
+        if (!signal?.aborted && candidatesRequestSeq.current === requestId) {
+          setIsLoadingCandidates(false);
+        }
+      }
+    },
+    [fetchExamCandidates],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -214,7 +305,9 @@ export const CandidatesView: React.FC = () => {
   }, [loadExams, loadTemplates]);
 
   useEffect(() => {
-    if (selectedExamId === null) return;
+    // The candidates load needs the exam list to exist first, in both modes:
+    // «همه آزمون‌ها» reads it again, and a specific exam needs its name.
+    if (!examsReady) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(
       () => void loadCandidates(selectedExamId, controller.signal),
@@ -224,7 +317,7 @@ export const CandidatesView: React.FC = () => {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [selectedExamId, loadCandidates]);
+  }, [selectedExamId, examsReady, loadCandidates]);
 
   const selectedExam = useMemo(
     () => exams.find((exam) => exam.id === selectedExamId) ?? null,
@@ -241,6 +334,11 @@ export const CandidatesView: React.FC = () => {
     if (Number.isSafeInteger(parsed) && parsed > 0) setSelectedTemplateId(parsed);
   };
 
+  /**
+   * One filter path for both modes: it runs over whatever rows are loaded, so
+   * «همه آزمون‌ها» filters the aggregated set and a single exam filters its own
+   * rows with the same logic.
+   */
   const filteredCandidates = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return candidates.filter((candidate) => {
@@ -251,6 +349,7 @@ export const CandidatesView: React.FC = () => {
         candidate.last_name,
         candidate.email ?? '',
         candidate.phone ?? '',
+        candidate.examName,
       ]
         .join(' ')
         .toLowerCase();
@@ -350,10 +449,11 @@ export const CandidatesView: React.FC = () => {
       setEmail('');
 
       // The new exam is now the one worth looking at, and its candidate list must
-      // come from the Backend rather than from what was just typed.
-      setSelectedExamId(exam.id);
+      // come from the Backend rather than from what was just typed. The list is
+      // refreshed first so the selection effect below finds the exam and issues
+      // exactly one candidate request.
       await loadExams();
-      await loadCandidates(exam.id);
+      setSelectedExamId(exam.id);
       showToast(`دعوت‌نامه ${invitation.candidate_name} در سامانه ثبت شد.`, 'success');
     } catch (error) {
       setIssueError(
@@ -380,7 +480,7 @@ export const CandidatesView: React.FC = () => {
       await cancelExam(selectedExam.id);
       setIsCancelDialogOpen(false);
       await loadExams();
-      await loadCandidates(selectedExam.id);
+      await loadCandidates(selectedExamId);
       showToast('آزمون انتخابی لغو شد.', 'info');
     } catch (error) {
       showToast(
@@ -431,6 +531,11 @@ export const CandidatesView: React.FC = () => {
 
   const canCancelSelectedExam =
     selectedExam !== null && selectedExam.status !== 'Cancelled';
+
+  // The exam-name column only exists in «همه آزمون‌ها» mode, where rows come from
+  // different exams. With one exam selected the column is not rendered at all.
+  const showExamColumn = selectedExamId === null;
+  const columnCount = showExamColumn ? 6 : 5;
 
   return (
     <div className="hr-candidates">
@@ -729,6 +834,9 @@ export const CandidatesView: React.FC = () => {
             >
               {isLoadingExams && <option value="">در حال دریافت آزمون‌ها...</option>}
               {!isLoadingExams && exams.length === 0 && <option value="">آزمونی ثبت نشده است</option>}
+              {!isLoadingExams && exams.length > 0 && (
+                <option value="">همه آزمون‌ها</option>
+              )}
               {exams.map((exam) => (
                 <option key={exam.id} value={exam.id}>
                   {exam.name} — {EXAM_STATUS_LABELS[exam.status] ?? exam.status}
@@ -819,6 +927,9 @@ export const CandidatesView: React.FC = () => {
             <thead>
               <tr className="hr-candidates__table-heading-row">
                 <th className="hr-candidates__table-cell--candidate">داوطلب</th>
+                {showExamColumn && (
+                  <th className="hr-candidates__table-cell--center">نام آزمون</th>
+                )}
                 <th className="hr-candidates__table-cell--center">وضعیت دعوت</th>
                 <th className="hr-candidates__table-cell--center">وضعیت آزمون</th>
                 <th className="hr-candidates__table-cell--center">وضعیت</th>
@@ -828,7 +939,7 @@ export const CandidatesView: React.FC = () => {
             <tbody className="hr-candidates__table-body">
               {isLoadingCandidates && (
                 <tr>
-                  <td colSpan={5} className="hr-candidates__empty-state" aria-live="polite">
+                  <td colSpan={columnCount} className="hr-candidates__empty-state" aria-live="polite">
                     در حال دریافت داوطلبان از سامانه...
                   </td>
                 </tr>
@@ -840,7 +951,7 @@ export const CandidatesView: React.FC = () => {
                   const contact = [cand.phone, cand.email].filter(Boolean).join(' / ');
                   return (
                     <tr
-                      key={`${cand.first_name}-${cand.last_name}-${index}`}
+                      key={`${cand.examId}-${cand.first_name}-${cand.last_name}-${index}`}
                       className="hr-candidates__table-row"
                     >
                       <td className="hr-candidates__table-cell hr-candidates__table-cell--candidate">
@@ -858,6 +969,11 @@ export const CandidatesView: React.FC = () => {
                           </div>
                         </div>
                       </td>
+                      {showExamColumn && (
+                        <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
+                          <span className="hr-candidates__duration">{cand.examName}</span>
+                        </td>
+                      )}
                       <td className="hr-candidates__table-cell hr-candidates__table-cell--center">
                         <span className="hr-candidates__duration">
                           {INVITATION_STATUS_LABELS[cand.invitation_status] ??
@@ -893,13 +1009,26 @@ export const CandidatesView: React.FC = () => {
 
               {!isLoadingCandidates && candidatesError && (
                 <tr>
-                  <td colSpan={5} className="hr-candidates__empty-state" role="alert">
+                  <td colSpan={columnCount} className="hr-candidates__empty-state" role="alert">
                     <span>{candidatesError}</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        selectedExamId !== null && void loadCandidates(selectedExamId)
-                      }
+                      onClick={() => void loadCandidates(selectedExamId)}
+                      className="hr-management__list-retry"
+                    >
+                      تلاش دوباره
+                    </button>
+                  </td>
+                </tr>
+              )}
+
+              {!isLoadingCandidates && !candidatesError && candidatesPartialError && (
+                <tr>
+                  <td colSpan={columnCount} className="hr-candidates__empty-state" role="alert">
+                    <span>{candidatesPartialError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void loadCandidates(selectedExamId)}
                       className="hr-management__list-retry"
                     >
                       تلاش دوباره
@@ -910,9 +1039,11 @@ export const CandidatesView: React.FC = () => {
 
               {!isLoadingCandidates && !candidatesError && filteredCandidates.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="hr-candidates__empty-state">
+                  <td colSpan={columnCount} className="hr-candidates__empty-state">
                     {candidates.length === 0
-                      ? 'برای این آزمون هنوز داوطلبی ثبت نشده است.'
+                      ? selectedExamId === null
+                        ? 'برای هیچ آزمونی هنوز داوطلبی ثبت نشده است.'
+                        : 'برای این آزمون هنوز داوطلبی ثبت نشده است.'
                       : 'موردی با فیلترهای انتخابی یافت نشد.'}
                   </td>
                 </tr>

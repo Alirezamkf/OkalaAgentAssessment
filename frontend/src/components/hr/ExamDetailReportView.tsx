@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { filterExamAttempts, getExamResult, summarizeExamAttempts, type ExamResultsRecord, type ResultsAttempt } from '../../services/examResults';
+import {
+  canRecordDecision,
+  decisionAdministratorName,
+  filterExamAttempts,
+  formatDecisionTimestamp,
+  getExamResult,
+  summarizeExamAttempts,
+  type ExamResultsRecord,
+  type ResultsAttempt,
+} from '../../services/examResults';
 import { downloadTextFile, toFa } from '../../utils/persian';
 import { AttemptReportModal, type AttemptReportSelection } from './AttemptReportModal';
 
@@ -59,8 +68,8 @@ export const ExamDetailReportView: React.FC = () => {
 
   const handleExportCsv = () => {
     if (!currentRecord) return;
-    const headers = ['Attempt ID', 'Candidate ID', 'Candidate', 'Status', 'Duration (minutes)', 'Score (%)', 'Recording', 'Events', 'HR decision'];
-    const rows = filteredAttempts.map((item) => [item.id, item.candidateId, item.candidateName, item.status, item.netDurationMinutes ?? '', item.score ?? '', item.recordingStatus, item.eventsCount, item.hrDecision]);
+    const headers = ['Attempt ID', 'Candidate ID', 'Candidate', 'Status', 'Duration (minutes)', 'Official score', 'Max score', 'Score (%)', 'Recording', 'Events', 'HR decision', 'HR decision administrator', 'HR decision timestamp'];
+    const rows = filteredAttempts.map((item) => [item.id, item.candidateId, item.candidateName, item.status, item.netDurationMinutes ?? '', item.officialScore ?? '', item.maxScore ?? '', item.score ?? '', item.recordingStatus, item.eventsCount, item.hrDecision, decisionAdministratorName(item) ?? '', item.hrDecisionUpdatedAt ?? '']);
     downloadTextFile(`exam-${currentRecord.exam.id}-report.csv`, [headers, ...rows].map((row) => row.join(',')).join('\n'));
     showToast('فایل گزارش آزمون دانلود شد.', 'success');
   };
@@ -111,8 +120,8 @@ export const ExamDetailReportView: React.FC = () => {
           <input type="number" min={0} max={100} value={minScore} onChange={(event) => setMinScore(event.target.value)} placeholder="حداقل نمره (درصد)" className="h-9 px-3 rounded-xl border border-border-hairline bg-surface text-[12.5px]" />
         </div>
         {attempts.length === 0 ? <p className="p-8 text-center" role="status">برای این آزمون تلاشی ثبت نشده است.</p> : filteredAttempts.length === 0 ? <p className="p-8 text-center" role="status">تلاشی با فیلترهای انتخاب‌شده پیدا نشد.</p> : (
-          <div className="overflow-x-auto"><table className="w-full text-right border-collapse text-[12.5px]"><thead><tr className="bg-surface/75 border-b border-border-hairline text-text-secondary">{['داوطلب / شناسه', 'وضعیت', 'مدت خالص', 'نمره', 'ضبط', 'رخداد', 'تصمیم HR', 'عملیات'].map((title) => <th key={title} className="py-3.5 px-4">{title}</th>)}</tr></thead><tbody className="divide-y divide-border-hairline">
-            {filteredAttempts.map((item) => <tr key={item.id} className="hover:bg-surface/60"><td className="py-3.5 px-5"><p className="font-bold">{item.candidateName}</p><p className="text-[11px] text-text-muted">شناسه داوطلب {toFa(item.candidateId)} • تلاش {toFa(item.backendAttemptId)}</p></td><td className="py-3.5 px-4 text-center">{item.status}</td><td className="py-3.5 px-4 text-center">{item.netDurationMinutes === null ? '—' : `${toFa(item.netDurationMinutes)} دقیقه`}</td><td className="py-3.5 px-4 text-center">{item.score === null ? '—' : `${toFa(item.score)}٪`}</td><td className="py-3.5 px-4 text-center">{item.recordingStatus}</td><td className="py-3.5 px-4 text-center">{toFa(item.eventsCount)}</td><td className="py-3.5 px-4 text-center">{item.hrDecision}</td><td className="py-3.5 px-4 text-center"><button type="button" onClick={() => setModalAttempt({ examId: item.backendExamId, attemptId: item.backendAttemptId, examTitle: currentRecord.exam.name })} className="h-8 px-3 rounded-lg bg-primary-light text-primary hover:bg-primary hover:text-white text-[12px] font-bold">پرونده نظارتی</button></td></tr>)}
+          <div className="overflow-x-auto"><table className="w-full text-right border-collapse text-[12.5px]"><thead><tr className="bg-surface/75 border-b border-border-hairline text-text-secondary">{['داوطلب / شناسه', 'وضعیت', 'مدت خالص', 'نمره رسمی', 'ضبط', 'رخداد', 'تصمیم HR', 'عملیات'].map((title) => <th key={title} className="py-3.5 px-4">{title}</th>)}</tr></thead><tbody className="divide-y divide-border-hairline">
+            {filteredAttempts.map((item) => <tr key={item.id} className="hover:bg-surface/60"><td className="py-3.5 px-5"><p className="font-bold">{item.candidateName}</p><p className="text-[11px] text-text-muted">شناسه داوطلب {toFa(item.candidateId)} • تلاش {toFa(item.backendAttemptId)}</p></td><td className="py-3.5 px-4 text-center">{item.status}{!canRecordDecision(item.status) && <span className="block text-[11px] text-text-muted">بدون امکان تصمیم</span>}</td><td className="py-3.5 px-4 text-center">{item.netDurationMinutes === null ? '—' : `${toFa(item.netDurationMinutes)} دقیقه`}</td><td className="py-3.5 px-4 text-center">{item.officialScore === null ? 'ثبت نشده' : item.maxScore === null ? toFa(item.officialScore) : `${toFa(item.officialScore)} از ${toFa(item.maxScore)}`}</td><td className="py-3.5 px-4 text-center">{item.recordingStatus}</td><td className="py-3.5 px-4 text-center">{toFa(item.eventsCount)}</td><td className="py-3.5 px-4 text-center">{item.hrDecision}{item.hrDecision !== 'نامشخص' && <span className="block text-[11px] text-text-muted">{decisionAdministratorName(item) ?? 'ثبت‌کننده نامشخص'} • {formatDecisionTimestamp(item.hrDecisionUpdatedAt)}</span>}</td><td className="py-3.5 px-4 text-center"><button type="button" onClick={() => setModalAttempt({ examId: item.backendExamId, attemptId: item.backendAttemptId, examTitle: currentRecord.exam.name })} className="h-8 px-3 rounded-lg bg-primary-light text-primary hover:bg-primary hover:text-white text-[12px] font-bold">پرونده نظارتی</button></td></tr>)}
           </tbody></table></div>
         )}
       </section>

@@ -1,5 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { getAttemptDetails, recordAttemptDecision, type AttemptDetailsViewModel, type RecordableDecision } from '../../services/examResults';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  canRecordDecision,
+  decisionAdministratorName,
+  decisionIneligibilityReason,
+  formatDecisionTimestamp,
+  getAttemptDetails,
+  recordAttemptDecision,
+  type AttemptDetailsViewModel,
+  type RecordableDecision,
+} from '../../services/examResults';
 import { toFa } from '../../utils/persian';
 import type { ExamAttempt } from '../../types';
 
@@ -27,9 +36,23 @@ const DECISION_OPTIONS: { value: RecordableDecision; label: string }[] = [
   { value: 'Needs Review', label: 'نیازمند بررسی' },
   { value: 'Rejected', label: 'ردشده' },
 ];
+const SAVED_LABELS: Record<RecordableDecision, AttemptDetailsViewModel['hrDecision']> = {
+  Accepted: 'پذیرفته‌شده', Rejected: 'ردشده', 'Needs Review': 'نیازمند بررسی',
+};
 
 function displayTime(value: string | null): string {
-  return value ? new Date(value).toLocaleString('fa-IR') : '—';
+  return formatDecisionTimestamp(value);
+}
+
+function decisionErrorMessage(error: unknown): string {
+  const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+  if (status === 401) return 'نشست شما معتبر نیست؛ دوباره وارد شوید.';
+  if (status === 403) return 'برای ثبت تصمیم مجوز ندارید.';
+  if (status === 404) return 'تلاش موردنظر پیدا نشد.';
+  if (status === 409) return 'وضعیت این تلاش اجازه ثبت تصمیم نمی‌دهد.';
+  if (status === 422) return 'تصمیم یا شناسه تلاش معتبر نیست.';
+  if (status === 0) return 'ارتباط با سرور برقرار نشد. اتصال شبکه را بررسی و دوباره تلاش کنید.';
+  return 'ثبت تصمیم انجام نشد. اتصال سرور را بررسی و دوباره تلاش کنید.';
 }
 
 export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt, examTitle, onClose, onDecisionSaved }) => {
@@ -44,7 +67,9 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
   const [result, setResult] = useState<{ key: string; detail: AttemptDetailsViewModel | null; state: 'loading' | 'ready' | 'error' }>({ key: '', detail: null, state: 'loading' });
   const [savingDecisionKey, setSavingDecisionKey] = useState('');
   const [decisionError, setDecisionError] = useState<{ key: string; message: string } | null>(null);
-  const savingRef = React.useRef(false);
+  const [decisionSuccess, setDecisionSuccess] = useState<{ key: string; message: string } | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<{ key: string; decision: RecordableDecision } | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (selectedExamId === undefined || selectedAttemptId === undefined) return;
@@ -52,6 +77,11 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
     getAttemptDetails(selectedExamId, selectedAttemptId, controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         setResult({ key: requestKey, detail: value, state: 'ready' });
+        // A pending confirmation, error or success message belongs to the attempt
+        // it was raised for; opening another attempt starts clean.
+        setPendingDecision((current) => current?.key === requestKey ? current : null);
+        setDecisionError((current) => current?.key === requestKey ? current : null);
+        setDecisionSuccess((current) => current?.key === requestKey ? current : null);
       }
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ key: requestKey, detail: null, state: 'error' });
@@ -63,22 +93,51 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
   const currentDetail = selection && result.key === requestKey ? result.detail : null;
   const viewState = !selection ? 'error' : result.key === requestKey ? result.state : 'loading';
   const isSavingDecision = savingDecisionKey !== '';
+  const isEligible = currentDetail ? canRecordDecision(currentDetail.status) : false;
+  const hasPersistedDecision = currentDetail !== null && currentDetail.hrDecision !== 'نامشخص';
+  const persistedDecisionValue = currentDetail ? DECISION_VALUES[currentDetail.hrDecision] : null;
+  const persistedAdministrator = currentDetail ? decisionAdministratorName(currentDetail) : null;
+  const pending = pendingDecision?.key === requestKey ? pendingDecision.decision : null;
 
-  const handleDecision = async (decision: RecordableDecision) => {
+  /** First click on a decision option: ask for confirmation before sending anything. */
+  const requestDecision = (decision: RecordableDecision) => {
     if (!selection || !currentDetail || savingRef.current) return;
+    if (!canRecordDecision(currentDetail.status)) return;
+    setDecisionError(null);
+    setDecisionSuccess(null);
+    setPendingDecision({ key: requestKey, decision });
+  };
+
+  const cancelPendingDecision = () => {
+    if (savingRef.current) return;
+    setPendingDecision(null);
+  };
+
+  const submitDecision = async (decision: RecordableDecision) => {
+    if (!selection || !currentDetail || savingRef.current) return;
+    if (!canRecordDecision(currentDetail.status)) return;
     savingRef.current = true;
     setSavingDecisionKey(requestKey);
     setDecisionError(null);
+    setDecisionSuccess(null);
     try {
       const saved = await recordAttemptDecision(selection.attemptId, decision);
       if (saved.attempt_id !== selection.attemptId) throw new Error('Invalid decision target');
-      const labels: Record<RecordableDecision, AttemptDetailsViewModel['hrDecision']> = {
-        Accepted: 'پذیرفته‌شده', Rejected: 'ردشده', 'Needs Review': 'نیازمند بررسی',
-      };
+      setPendingDecision(null);
       setResult((previous) => previous.key === requestKey && previous.detail ? {
         ...previous,
-        detail: { ...previous.detail, hrDecision: labels[saved.hr_decision], hrDecidedBy: null, hrDecidedById: saved.hr_decided_by_id, hrDecisionUpdatedAt: saved.hr_decision_updated_at },
+        detail: {
+          ...previous.detail,
+          hrDecision: SAVED_LABELS[saved.hr_decision],
+          // The POST response carries the administrator id only. Keep the known
+          // name when the same administrator saved again; otherwise the follow-up
+          // details read fills it in.
+          hrDecidedBy: previous.detail.hrDecidedById === saved.hr_decided_by_id ? previous.detail.hrDecidedBy : null,
+          hrDecidedById: saved.hr_decided_by_id,
+          hrDecisionUpdatedAt: saved.hr_decision_updated_at,
+        },
       } : previous);
+      setDecisionSuccess({ key: requestKey, message: `تصمیم «${SAVED_LABELS[saved.hr_decision]}» ثبت شد.` });
       onDecisionSaved?.();
       try {
         const fresh = await getAttemptDetails(selection.examId, selection.attemptId);
@@ -89,14 +148,9 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
         // The decision POST response is authoritative if the follow-up read fails.
       }
     } catch (error) {
-      const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
-      const message = status === 401 ? 'نشست شما معتبر نیست؛ دوباره وارد شوید.'
-        : status === 403 ? 'برای ثبت تصمیم مجوز ندارید.'
-          : status === 404 ? 'تلاش موردنظر پیدا نشد.'
-            : status === 409 ? 'وضعیت این تلاش اجازه ثبت تصمیم نمی‌دهد.'
-              : status === 422 ? 'تصمیم یا شناسه تلاش معتبر نیست.'
-                : 'ثبت تصمیم انجام نشد. اتصال سرور را بررسی و دوباره تلاش کنید.';
-      setDecisionError({ key: requestKey, message });
+      // Keep the previously displayed persisted decision; only report the failure.
+      setPendingDecision(null);
+      setDecisionError({ key: requestKey, message: decisionErrorMessage(error) });
     } finally {
       savingRef.current = false;
       setSavingDecisionKey((current) => current === requestKey ? '' : current);
@@ -130,22 +184,76 @@ export const AttemptReportModal: React.FC<AttemptReportModalProps> = ({ attempt,
                 <div className="hr-attempt-modal__summary-card"><p className="hr-attempt-modal__summary-label">تصمیم HR</p><p className="hr-attempt-modal__summary-value">{DECISION_LABELS[currentDetail.hrDecision]}</p></div>
               </div>
               <p>شروع: {displayTime(currentDetail.startedAt)} • پایان: {displayTime(currentDetail.completedAt)}</p>
-              {currentDetail.hrDecision !== 'نامشخص' && <p>ثبت‌کننده: {currentDetail.hrDecidedBy ? `${currentDetail.hrDecidedBy.firstName} ${currentDetail.hrDecidedBy.lastName}` : currentDetail.hrDecidedById ? `شناسه ${toFa(currentDetail.hrDecidedById)}` : 'اطلاعات ثبت‌کننده موجود نیست'} • زمان ثبت: {displayTime(currentDetail.hrDecisionUpdatedAt)}</p>}
 
               <section className="hr-attempt-modal__decision-panel">
                 <h3 className="hr-attempt-modal__decision-heading">تصمیم کارشناس منابع انسانی</h3>
-                <div className="hr-attempt-modal__decision-grid">
-                  {DECISION_OPTIONS.map((option) => {
-                    const selected = DECISION_VALUES[currentDetail.hrDecision] === option.value;
-                    return <button key={option.value} type="button" disabled={isSavingDecision || selected}
-                      aria-pressed={selected} onClick={() => void handleDecision(option.value)}
-                      className={`hr-attempt-modal__decision-option ${selected ? 'hr-attempt-modal__decision-option--selected' : 'hr-attempt-modal__decision-option--idle'}`}>
-                      {option.label}
-                    </button>;
-                  })}
+
+                <div className="hr-attempt-modal__decision--neutral">
+                  {hasPersistedDecision ? (
+                    <p className="hr-attempt-modal__decision-text">
+                      آخرین تصمیم ثبت‌شده: <strong>{DECISION_LABELS[currentDetail.hrDecision]}</strong>
+                      {' • '}ثبت‌کننده: {persistedAdministrator ?? 'اطلاعات ثبت‌کننده موجود نیست'}
+                      {' • '}زمان ثبت: {displayTime(currentDetail.hrDecisionUpdatedAt)}
+                    </p>
+                  ) : (
+                    <p className="hr-attempt-modal__decision-text hr-attempt-modal__decision-text--neutral">
+                      هنوز تصمیمی برای این تلاش ثبت نشده است.
+                    </p>
+                  )}
                 </div>
-                {isSavingDecision && <p role="status">در حال ثبت تصمیم…</p>}
-                {decisionError?.key === requestKey && <p role="alert">{decisionError.message}</p>}
+
+                {isEligible ? (
+                  pending ? (
+                    <div className="hr-attempt-modal__decision--warning" role="alertdialog" aria-labelledby="hr-decision-confirm-copy">
+                      <p id="hr-decision-confirm-copy" className="hr-attempt-modal__decision-text">
+                        {persistedDecisionValue
+                          ? `تصمیم «${DECISION_LABELS[SAVED_LABELS[pending]]}» جایگزین تصمیم فعلی «${DECISION_LABELS[currentDetail.hrDecision]}» می‌شود. ادامه می‌دهید؟`
+                          : `تصمیم «${DECISION_LABELS[SAVED_LABELS[pending]]}» برای این تلاش ثبت می‌شود. ادامه می‌دهید؟`}
+                      </p>
+                      <div className="hr-attempt-modal__decision-grid">
+                        <button
+                          type="button"
+                          disabled={isSavingDecision}
+                          onClick={() => { void submitDecision(pending); }}
+                          className="hr-attempt-modal__save-button"
+                        >
+                          {isSavingDecision ? 'در حال ثبت تصمیم…' : 'تأیید و ثبت تصمیم'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingDecision}
+                          onClick={cancelPendingDecision}
+                          className="hr-attempt-modal__cancel-button"
+                        >
+                          انصراف
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="hr-attempt-modal__decision-grid">
+                        {DECISION_OPTIONS.map((option) => {
+                          const selected = persistedDecisionValue === option.value;
+                          return <button key={option.value} type="button" disabled={isSavingDecision || selected}
+                            aria-pressed={selected} onClick={() => requestDecision(option.value)}
+                            className={`hr-attempt-modal__decision-option ${selected ? 'hr-attempt-modal__decision-option--selected' : 'hr-attempt-modal__decision-option--idle'}`}>
+                            {option.label}
+                          </button>;
+                        })}
+                      </div>
+                      <p className="hr-attempt-modal__decision-text hr-attempt-modal__decision-text--neutral">
+                        با انتخاب هر گزینه، پیش از ارسال درخواست از شما تأیید گرفته می‌شود. تصمیم جدید جایگزین تصمیم قبلی می‌شود و تاریخچه‌ای نگه داشته نمی‌شود.
+                      </p>
+                    </>
+                  )
+                ) : (
+                  <p className="hr-attempt-modal__decision-text hr-attempt-modal__decision-text--warning" role="note">
+                    {decisionIneligibilityReason(currentDetail.status)}
+                  </p>
+                )}
+
+                {decisionSuccess?.key === requestKey && <p role="status" className="hr-attempt-modal__decision-text--success">{decisionSuccess.message}</p>}
+                {decisionError?.key === requestKey && <p role="alert" className="hr-attempt-modal__decision-text--error">{decisionError.message}</p>}
               </section>
 
               <section className="hr-attempt-modal__events">
