@@ -153,7 +153,7 @@ def _client(handler, *, secret=SecretStr(SECRET)):
 
 async def _call(client, payload):
     async with client:
-        return await client.explain_hr_report(payload)
+        return await client.hr_reporting(payload)
 
 
 @pytest.mark.parametrize("payload,explanation", _cases())

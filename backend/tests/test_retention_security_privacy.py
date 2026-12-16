@@ -2,8 +2,8 @@
 
 These tests exercise only interfaces the application actually exposes. The
 backend currently has no HR attempt listing/details routes, no export routes,
-no recording-content routes, and no authorization dependency on any route, so this
-module does not invent endpoints or role checks. It verifies the boundaries
+no recording-content routes, and no new retention-specific authorization
+dependency, so this module does not invent endpoints or role checks. It verifies the boundaries
 that do exist: the fail-closed purge gate, the eligibility service, the
 internal worker's claim fence, the candidate invitation-validation response,
 diagnostic sanitization, and the storage abstraction.
@@ -804,10 +804,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     """The deployed route table has no retention or export surface.
 
     The candidate recording-session route exposes recording metadata only, not
-    media content or storage references. The table also carries exactly one HR
-    attempt route, the approved Issue #37 summary endpoint, which returns event
-    types, server start times, and
-    durations only.
+    media content or storage references. The route table also carries the
+    candidate-owned event intake, the HR event summary, and the authenticated
+    HR media route scoped to one exam, attempt, and source.
 
     The exam routes are creation (Issue #64) and configuration update
     (Issue #66). The update route takes the exam id in the path and returns the
@@ -845,6 +844,9 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # status. It exposes no question, option, answer, key, score, candidate
         # identity, or recording data, and it starts no timer.
         "/api/v1/candidates/assessment/prepare",
+        # Candidate event intake accepts only approved telemetry for the
+        # validated active session and returns a fixed acknowledgement.
+        "/api/v1/candidates/attempt-events",
         # Issue #98: candidate recording-consent submission. It accepts the
         # invitation token and the affirmative decision only, and returns the
         # server acceptance instant. It exposes no candidate id, stored contact
@@ -1038,9 +1040,8 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # it reports every refusal identically so it cannot confirm another
         # candidate's content.
         "/api/v1/candidates/question-images/{image_reference}",
-        # Issue #37: the one approved HR attempt surface. It returns the AI-FR-01
-        # summary of an attempt's event types, server start times, and durations
-        # only: no recording, question, answer, key, or candidate identity.
+        # Issue #37: HR event summary contains only event types, server start
+        # times, and durations; no recording bytes or candidate identity.
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         # Issue #171: authenticated exam-scoped attempt details. The response
         # includes only the explicit HR-safe metadata contract and excludes
@@ -1049,6 +1050,10 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #177: authenticated metadata-only recording availability; it
         # returns no media bytes, storage references, or provider locations.
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
+        # Issue #181: authorized HR playback for one source, after the same
+        # attempt/exam ownership check and a finalized-file availability check.
+        # The response contains media bytes only, with no path or storage ref.
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings/{source}/media",
         # Issue #162: the HR attempt decision route. It accepts a decision only
         # and returns the attempt id, the decision, the deciding HR user's id, and
         # the server instant. It exposes no candidate identity, question, option,
@@ -1058,6 +1063,11 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         # Issue #46: authenticated, aggregate-only HR score statistics. It
         # exposes no candidate identity, answers, recordings, or retention controls.
         "/api/v1/hr/exams/{exam_id}/score-statistics",
+        # AI-FR-04: authenticated reporting for exactly HR, HRAdmin, and
+        # HRManagement. The response is a controlled message or aggregate
+        # explanation; only Backend-computed category data reaches the Agent,
+        # never candidate/attempt identifiers, PII, answers, or recording data.
+        "/api/v1/assistant/chat",
         # Issue #250: authenticated Technical Team operational routes only.
         # They expose fixed health/diagnostic fields, not candidate or exam data.
         "/api/v1/technical/health",
@@ -1071,14 +1081,15 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
     # management routes above. Retention, purge, and export surfaces remain banned.
     for forbidden in ("retention", "purge", "export"):
         assert not any(forbidden in path.lower() for path in paths)
-    # Recording routes are limited to the candidate metadata/chunk/finalize
-    # lifecycle and the authenticated HR metadata-only availability endpoint.
-    # The latter never delivers media bytes or provider-specific locations.
+    # Recording routes are limited to candidate metadata/chunk/finalize and
+    # authenticated HR metadata/playback endpoints. Playback is scoped to the
+    # requested attempt and source; no provider locations are returned.
     assert {path for path in paths if "recording" in path.lower()} == {
         "/api/v1/candidates/recording-session",
         "/api/v1/candidates/recording-chunk",
         "/api/v1/candidates/recording-finalize",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings/{source}/media",
     }
     # Only the explicitly approved attempt routes are permitted: the exam attempt
     # listing, exam-scoped HR attempt details, the HR event summary, and the HR
@@ -1089,6 +1100,7 @@ def test_no_api_route_exposes_retention_or_deleted_sensitive_data():
         "/api/v1/exams/{exam_id}/attempts",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}",
         "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings",
+        "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings/{source}/media",
         "/api/v1/hr/attempts/{attempt_id}/event-summary",
         "/api/v1/hr/attempts/{attempt_id}/decision",
     }

@@ -531,6 +531,19 @@ class AgentServiceClient:
         )
         return result
 
+    async def hr_reporting(
+        self,
+        payload: NaturalLanguageReportingInput | dict[str, Any],
+    ) -> NaturalLanguageReportingOutput:
+        """Invoke the existing validated HR reporting workflow.
+
+        ``explain_hr_report`` is the established implementation name. Keep it
+        as the single owner of transport, validation, logging and error mapping;
+        this operation name provides the corresponding workflow-facing API.
+        """
+
+        return await self.explain_hr_report(payload)
+
     async def chat(self, message: str) -> str:
         """Send one stateless assistant message and validate its answer."""
         if not isinstance(message, str) or not message.strip() or len(message) > 8000:

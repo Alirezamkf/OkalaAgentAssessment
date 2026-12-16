@@ -24,6 +24,14 @@ export interface CandidateSession {
   session_generation: number;
 }
 
+export interface CandidateRecordingSessionUpdate {
+  webcam_ready: boolean;
+  screen_ready: boolean;
+  recovery: { paused: boolean; remaining_seconds: number; deadline_at: string | null };
+}
+
+export type CandidateBrowserEventType = "TabHidden" | "TabVisible" | "CopyAttempt" | "PasteAttempt" | "Idle";
+
 const SESSION_STORAGE_KEY = "okala:candidate-session";
 
 function newUuid(): string {
@@ -102,7 +110,26 @@ export async function initializeCandidateRecording(
 export async function startCandidateRecordingSource(
   token: string, session: CandidateSession, source: "webcam" | "screen", recovery = false,
 ) {
-  return postCandidate(`/api/v1/candidates/recording-session`, { token, ...session, source, status: recovery ? "Recording" : "Starting" }, undefined);
+  return postCandidate<CandidateRecordingSessionUpdate>(`/api/v1/candidates/recording-session`, { token, ...session, source, status: recovery ? "Recording" : "Starting" }, undefined);
+}
+
+export async function reportCandidateRecordingInterruption(
+  token: string, session: CandidateSession, source: "webcam" | "screen",
+) {
+  return postCandidate<CandidateRecordingSessionUpdate>(`/api/v1/candidates/recording-session`, { token, ...session, source, status: "Interrupted" }, undefined);
+}
+
+export async function saveCandidateAttemptEvent(
+  token: string,
+  session: CandidateSession,
+  eventId: string,
+  eventType: CandidateBrowserEventType,
+  idleEnded = false,
+) {
+  return postCandidate<{ accepted: boolean; event_id: string; event_type: CandidateBrowserEventType; occurred_at: string | null; duration_seconds: number | null }>(
+    "/api/v1/candidates/attempt-events",
+    { token, ...session, event_id: eventId, event_type: eventType, idle_ended: idleEnded },
+  );
 }
 
 export async function uploadCandidateRecordingChunk(

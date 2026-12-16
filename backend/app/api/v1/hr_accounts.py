@@ -22,7 +22,10 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.hr_auth import get_authenticated_hr
 from app.api.dependencies.hr_management_auth import get_hr_management_actor
-from app.api.dependencies.profile_images import get_profile_image_service
+from app.api.dependencies.profile_images import (
+    get_authenticated_profile_image_user,
+    get_profile_image_service,
+)
 from app.database.connection import get_db
 from app.domain.hr_roles import HRRole
 from app.schemas.hr_account_management import (
@@ -61,7 +64,7 @@ from app.services.technical_authentication import (
     TechnicalUsernameConflictError,
     TechnicalUsernameTakenError,
 )
-from app.services.user_session import AuthenticatedHR
+from app.services.user_session import AuthenticatedHR, AuthenticatedUser
 
 router = APIRouter(prefix="/api/v1/hr", tags=["hr-management"])
 _HR_ROLES = (HRRole.HR, HRRole.HR_ADMIN, HRRole.HR_MANAGEMENT)
@@ -279,10 +282,10 @@ def upload_profile_image(
 @router.get("/profile-images/{image_reference}")
 def get_profile_image(
     image_reference: str,
-    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    _actor: AuthenticatedUser = Depends(get_authenticated_profile_image_user),
     image_service: QuestionImageService = Depends(get_profile_image_service),
 ) -> Response:
-    """Return a stored image only to authorized account managers."""
+    """Return a stored image to an authenticated staff member."""
 
     try:
         stored = image_service.retrieve(image_reference)

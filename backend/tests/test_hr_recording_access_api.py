@@ -1,6 +1,8 @@
 """Endpoint tests for the HR attempt recording availability API (Issue #177)."""
 
 import os
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,13 +14,20 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.api.dependencies.recording_access_storage import (  # noqa: E402
     get_recording_resource_storage,
+    LocalRecordingResourceStorage,
 )
 from app.database.connection import get_db  # noqa: E402
 from app.domain.hr_roles import HRRole  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.user_session import issue_session  # noqa: E402
+from app.services.candidate_recording_media import (  # noqa: E402
+    finalize_recording,
+    persist_chunk,
+    recording_root,
+)
 
 URL = "/api/v1/hr/exams/{exam_id}/attempts/{attempt_id}/recordings"
+MEDIA_URL = URL + "/{source}/media"
 PASSWORD_HASH = "not-used-by-session-validation"
 
 
@@ -42,6 +51,12 @@ class FakeStorage:
             from app.storage.recording_access_storage import RecordingResourceStorageError
             raise RecordingResourceStorageError("private provider failure")
         return self.finalized
+
+    def finalized_size(self, reference):
+        return len(b"private-webm") if self.finalized else None
+
+    def stream_finalized_resource(self, reference, start, length, chunk_size=1024 * 1024):
+        return iter((b"private-webm"[start:start + length],))
 
 
 @pytest.fixture
@@ -71,7 +86,7 @@ def db():
             "INSERT INTO exams (id, name, status, duration_minutes, available_from, available_until) VALUES (100, 'Exam 100', 'Published', 25, '2026-01-01', '2027-01-01'), (200, 'Exam 200', 'Published', 25, '2026-01-01', '2027-01-01')"
         )
         connection.exec_driver_sql(
-            "INSERT INTO assessment_attempts (id, exam_id, candidate_id, exam_invitation_id, created_at) VALUES (11, 100, 1, 11, '2026-01-01'), (22, 200, 2, 22, '2026-01-01')"
+            "INSERT INTO assessment_attempts (id, exam_id, candidate_id, exam_invitation_id, created_at) VALUES (11, 100, 1, 11, '2026-01-01'), (22, 200, 2, 22, '2026-01-01'), (33, 100, 3, 33, '2026-01-01')"
         )
     session = Session(engine, expire_on_commit=False, autoflush=False)
     try:
@@ -181,6 +196,118 @@ def test_non_hr_and_missing_authentication_are_rejected(client, db):
     missing = http.get(URL.format(exam_id=100, attempt_id=11))
     assert denied.status_code == 401
     assert missing.status_code == 401
+    media_denied = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers={"Authorization": f"Bearer {issued.raw_token}"},
+    )
+    assert media_denied.status_code == 401
+
+
+def test_hr_media_endpoint_supports_authenticated_byte_ranges(client, db):
+    http, _ = client
+    db.execute(text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) VALUES (9, 11, 'webcam', 'Completed', 'private-webcam-ref')"))
+    db.commit()
+
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers={**auth(db), "Range": "bytes=2-5"},
+    )
+
+    assert response.status_code == 206
+    assert response.content == b"ivat"
+    assert response.headers["content-range"] == "bytes 2-5/12"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert "private-webcam-ref" not in response.text
+
+
+def test_hr_media_route_streams_a_real_finalized_file_and_returns_404_after_removal(
+    client, db, monkeypatch, tmp_path
+):
+    http, _ = client
+    monkeypatch.setenv("CANDIDATE_RECORDING_STORAGE_DIR", str(tmp_path))
+    webm = (Path(__file__).parent / "fixtures" / "test-vp9.webm").read_bytes()
+    midpoint = len(webm) // 2
+    persist_chunk(
+        attempt_id=11, source="webcam", chunk_index=1,
+        upload=BytesIO(webm[midpoint:]),
+    )
+    persist_chunk(
+        attempt_id=11, source="webcam", chunk_index=0,
+        upload=BytesIO(webm[:midpoint]),
+    )
+    reference, size, media_type = finalize_recording(attempt_id=11, source="webcam")
+    db.execute(
+        text("INSERT INTO recording_metadata (id, attempt_id, source, status, file_size_bytes, media_type, storage_reference) VALUES (99, 11, 'webcam', 'Completed', :size, :media_type, :reference)"),
+        {"size": size, "media_type": media_type, "reference": reference},
+    )
+    db.commit()
+    app.dependency_overrides[get_recording_resource_storage] = LocalRecordingResourceStorage
+    headers = auth(db)
+
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.content == webm
+    assert response.headers["content-type"].startswith("video/webm")
+    assert reference not in response.text
+    assert str(tmp_path) not in response.text
+
+    (recording_root() / reference).unlink()
+    missing = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers=headers,
+    )
+    assert missing.status_code == 404
+    assert str(tmp_path) not in missing.text
+
+
+@pytest.mark.parametrize("range_header", ["bytes=99-", "bytes=4-2", "bytes=-0", "items=0-1", "bytes=0-1,4-5"])
+def test_hr_media_endpoint_rejects_invalid_ranges(client, db, range_header):
+    http, _ = client
+    db.execute(text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) VALUES (19, 11, 'webcam', 'Completed', 'private-webcam-ref')"))
+    db.commit()
+
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers={**auth(db), "Range": range_header},
+    )
+
+    assert response.status_code == 416
+    assert response.headers["content-range"] == "bytes */12"
+    assert "private-webcam-ref" not in response.text
+
+
+def test_hr_media_endpoint_rejects_missing_auth_and_cross_exam_attempt(client, db):
+    http, _ = client
+    path = MEDIA_URL.format(exam_id=100, attempt_id=22, source="webcam")
+    assert http.get(path).status_code == 401
+    assert http.get(path, headers=auth(db)).status_code == 404
+
+
+def test_hr_media_route_cannot_read_another_attempt_in_the_same_exam(client, db):
+    http, _ = client
+    db.execute(text("INSERT INTO recording_metadata (id, attempt_id, source, status, storage_reference) VALUES (39, 33, 'webcam', 'Completed', 'private-other-attempt-ref')"))
+    db.commit()
+
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers=auth(db),
+    )
+
+    assert response.status_code == 404
+    assert "private-other-attempt-ref" not in response.text
+    assert "storage_reference" not in response.text
+
+
+def test_hr_media_route_rejects_unknown_source(client, db):
+    http, _ = client
+    response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="internal"),
+        headers=auth(db),
+    )
+    assert response.status_code == 422
 
 
 def test_technical_support_is_not_authorized(client, db):
@@ -202,6 +329,11 @@ def test_technical_support_is_not_authorized(client, db):
         headers={"Authorization": f"Bearer {issued.raw_token}"},
     )
     assert response.status_code == 401
+    media_response = http.get(
+        MEDIA_URL.format(exam_id=100, attempt_id=11, source="webcam"),
+        headers={"Authorization": f"Bearer {issued.raw_token}"},
+    )
+    assert media_response.status_code == 401
 
 
 def test_storage_failure_fails_closed_without_leaking_provider_details(client, db):

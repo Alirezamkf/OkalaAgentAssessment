@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import Image from 'next/image';
 import okalaLogo from '../../app/okala-logo.svg';
 import { useApp } from '../../context/AppContext';
-import type { ExamAttempt } from '../../types';
 import { formatTimeCountdownFa, toFa } from '../../utils/persian';
 import { AuthenticatedQuestionImage } from '../common/AuthenticatedQuestionImage';
 import { fetchCandidateQuestionImage } from '../../services/candidateQuestionImages';
@@ -17,6 +16,8 @@ import {
   verifyCandidateIdentity,
   initializeCandidateRecording,
   startCandidateRecordingSource,
+  reportCandidateRecordingInterruption,
+  saveCandidateAttemptEvent,
   uploadCandidateRecordingChunk,
   finalizeCandidateRecording,
   startCandidateAssessment,
@@ -28,6 +29,7 @@ import {
   reenterCandidateAssessment,
   saveCandidateSession,
 } from '../../services/candidate';
+import type { CandidateBrowserEventType } from '../../services/candidate';
 import type { InvitationValidation } from '../../services/candidate';
 import { isBackendTerminalOutcome, secondsUntilBackendDeadline } from './recoveryExpiry.mjs';
 import {
@@ -48,6 +50,13 @@ import {
 import '@/styles/candidate/portal.css';
 
 type CandidateStep = 'login' | 'consent' | 'equipment' | 'exam' | 'submitted' | 'terminal';
+interface QueuedBrowserEvent {
+  event_id: string;
+  event_type: CandidateBrowserEventType;
+  idle_ended: boolean;
+}
+const MAX_QUEUED_BROWSER_EVENTS = 100;
+const BROWSER_IDLE_THRESHOLD_MS = 60_000;
 
 /**
  * Login state for one invitation token. Keeping the token alongside the values
@@ -233,6 +242,13 @@ export const CandidatePortalView: React.FC = () => {
   const [recordingBusy, setRecordingBusy] = useState(false);
   const recorderRefs = useRef<Partial<Record<'webcam' | 'screen', MediaRecorder>>>({});
   const streamRefs = useRef<Partial<Record<'webcam' | 'screen', MediaStream>>>({});
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const interruptedSourceRefs = useRef<Partial<Record<'webcam' | 'screen', boolean>>>({});
+  const sourceFailureRefs = useRef<Partial<Record<'webcam' | 'screen', boolean>>>({});
+  const examRunningRef = useRef(false);
+  examRunningRef.current = step === 'exam';
+  const [recordingPauseMessage, setRecordingPauseMessage] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const chunkRefs = useRef<Partial<Record<'webcam' | 'screen', number>>>({});
   const uploadChains = useRef<Partial<Record<'webcam' | 'screen', Promise<void>>>>({});
   const completionStarted = useRef(false);
@@ -257,10 +273,274 @@ export const CandidatePortalView: React.FC = () => {
   const [review, setReview] = useState<{ total_questions: number; answered_questions: number; unanswered_questions: number } | null>(null);
   const answerSaveChain = useRef(Promise.resolve());
   const latestAnswerRequest = useRef(0);
+  const latestReviewRequest = useRef(0);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
   const [tabExitCount, setTabExitCount] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
-  const [submittedAttempt, setSubmittedAttempt] = useState<ExamAttempt | null>(null);
+  const browserEventQueueKey = candidateSession
+    ? `okala:candidate-attempt-events:${candidateSession.session_id}`
+    : '';
+  const browserEventDrainRef = useRef(false);
+  const browserEventBlockedRef = useRef(false);
+  const browserEventWarningAtRef = useRef(0);
+  const pendingRecordingKey = candidateSession
+    ? `okala:candidate-recording-interruptions:${candidateSession.session_id}`
+    : '';
+  const idleStartedRef = useRef(false);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastVisibilityRef = useRef<boolean | null>(null);
+  const idleStorageKey = candidateSession
+    ? `okala:candidate-idle-open:${candidateSession.session_id}`
+    : '';
+
+  const readQueuedBrowserEvents = useCallback((): QueuedBrowserEvent[] => {
+    if (!browserEventQueueKey || typeof window === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(window.sessionStorage.getItem(browserEventQueueKey) ?? '[]') as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is QueuedBrowserEvent =>
+        typeof item === 'object' && item !== null
+        && typeof item.event_id === 'string'
+        && ['TabHidden', 'TabVisible', 'CopyAttempt', 'PasteAttempt', 'Idle'].includes(item.event_type)
+        && typeof item.idle_ended === 'boolean',
+      ).slice(0, MAX_QUEUED_BROWSER_EVENTS);
+    } catch {
+      showToast('صف رویدادهای ذخیره‌نشده قابل خواندن نیست؛ گزارش ممکن است ناقص بماند.', 'error');
+      return [];
+    }
+  }, [browserEventQueueKey, showToast]);
+
+  const persistQueuedBrowserEvents = useCallback((queue: QueuedBrowserEvent[]) => {
+    if (!browserEventQueueKey || typeof window === 'undefined') return false;
+    try {
+      window.sessionStorage.setItem(browserEventQueueKey, JSON.stringify(queue));
+      return true;
+    } catch {
+      showToast('ذخیره موقت رویدادهای آزمون ممکن نشد؛ اتصال اینترنت را بررسی کنید.', 'error');
+      return false;
+    }
+  }, [browserEventQueueKey, showToast]);
+
+  const flushQueuedBrowserEvents = useCallback(async () => {
+    if (!invitationToken || !candidateSession || !navigator.onLine || browserEventDrainRef.current || browserEventBlockedRef.current) return;
+    browserEventDrainRef.current = true;
+    try {
+      while (true) {
+        const queue = readQueuedBrowserEvents();
+        if (!queue.length) break;
+        const next = queue[0];
+        try {
+          await saveCandidateAttemptEvent(
+            invitationToken,
+            candidateSession,
+            next.event_id,
+            next.event_type,
+            next.idle_ended,
+          );
+        } catch (error) {
+          const status = typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+          const now = Date.now();
+          if (status === 401 || status === 409 || status === 429) browserEventBlockedRef.current = true;
+          if (now - browserEventWarningAtRef.current > 30_000) {
+            browserEventWarningAtRef.current = now;
+            showToast(
+              status === 409 || status === 401
+                ? 'رویدادهای ذخیره‌نشده توسط وضعیت نشست یا آزمون پذیرفته نشدند.'
+                : 'ارسال بعضی رویدادهای آزمون ناموفق بود؛ پس از اتصال دوباره تلاش می‌شود.',
+              'error',
+            );
+          }
+          return;
+        }
+        const latestQueue = readQueuedBrowserEvents().filter((item) => item.event_id !== next.event_id);
+        if (!persistQueuedBrowserEvents(latestQueue)) return;
+      }
+    } finally {
+      browserEventDrainRef.current = false;
+    }
+  }, [candidateSession, invitationToken, persistQueuedBrowserEvents, readQueuedBrowserEvents, showToast]);
+
+  const queueCandidateBrowserEvent = useCallback((eventType: CandidateBrowserEventType, idleEnded = false) => {
+    const queue = readQueuedBrowserEvents();
+    if (queue.length >= MAX_QUEUED_BROWSER_EVENTS) {
+      showToast('صف رویدادهای آزمون پر شده است؛ گزارش رویداد جدید ثبت نشد.', 'error');
+      return;
+    }
+    const eventId = crypto.randomUUID();
+    queue.push({ event_id: eventId, event_type: eventType, idle_ended: idleEnded });
+    if (persistQueuedBrowserEvents(queue)) void flushQueuedBrowserEvents();
+  }, [flushQueuedBrowserEvents, persistQueuedBrowserEvents, readQueuedBrowserEvents, showToast]);
+
+  const reportPendingRecordingInterruption = useCallback(async (source: 'webcam' | 'screen') => {
+    if (!invitationToken || !candidateSession) throw new Error('Candidate session is unavailable');
+    const pending = (() => {
+      try { return JSON.parse(window.sessionStorage.getItem(pendingRecordingKey) ?? '[]') as string[]; }
+      catch { return []; }
+    })();
+    if (!pending.includes(source)) {
+      pending.push(source);
+      try { window.sessionStorage.setItem(pendingRecordingKey, JSON.stringify(pending)); }
+      catch { showToast('ذخیره موقت وقفه ضبط ممکن نشد؛ اتصال اینترنت را بررسی کنید.', 'error'); throw new Error('Interruption queue unavailable'); }
+    }
+    await reportCandidateRecordingInterruption(invitationToken, candidateSession, source);
+    const remaining = pending.filter((item) => item !== source);
+    try { window.sessionStorage.setItem(pendingRecordingKey, JSON.stringify(remaining)); }
+    catch { /* duplicate reporting is safe; keep server authoritative */ }
+  }, [candidateSession, invitationToken, pendingRecordingKey, showToast]);
+
+  const flushPendingRecordingInterruptions = useCallback(async () => {
+    if (!invitationToken || !candidateSession || !navigator.onLine) return false;
+    let pending: string[];
+    try { pending = JSON.parse(window.sessionStorage.getItem(pendingRecordingKey) ?? '[]') as string[]; }
+    catch { showToast('صف وقفه‌های ضبط قابل خواندن نیست؛ گزارش ممکن است ناقص باشد.', 'error'); return false; }
+    for (const source of pending) {
+      if (source !== 'webcam' && source !== 'screen') continue;
+      try { await reportPendingRecordingInterruption(source); }
+      catch { return false; }
+    }
+    return true;
+  }, [candidateSession, invitationToken, pendingRecordingKey, reportPendingRecordingInterruption, showToast]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !candidateSession || !invitationToken) return;
+    void flushQueuedBrowserEvents();
+    void flushPendingRecordingInterruptions();
+    const handleOnline = () => {
+      browserEventBlockedRef.current = false;
+      void flushQueuedBrowserEvents();
+      void flushPendingRecordingInterruptions();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [step, candidateSession, invitationToken, flushQueuedBrowserEvents, flushPendingRecordingInterruptions]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !candidateSession || !invitationToken) return;
+    const closeIdle = () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      if (!idleStartedRef.current) return;
+      idleStartedRef.current = false;
+      try { window.sessionStorage.removeItem(idleStorageKey); } catch { /* the queued event remains authoritative */ }
+      queueCandidateBrowserEvent('Idle', true);
+    };
+    const recordIdle = () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      if (!idleStartedRef.current) {
+        idleStartedRef.current = true;
+        try { window.sessionStorage.setItem(idleStorageKey, 'open'); } catch { /* API persistence is still attempted */ }
+        queueCandidateBrowserEvent('Idle');
+      }
+    };
+    const handleActivity = () => {
+      closeIdle();
+      idleTimerRef.current = window.setTimeout(recordIdle, BROWSER_IDLE_THRESHOLD_MS);
+    };
+    const handleVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (lastVisibilityRef.current === hidden) return;
+      lastVisibilityRef.current = hidden;
+      queueCandidateBrowserEvent(hidden ? 'TabHidden' : 'TabVisible');
+      if (!hidden) handleActivity();
+      if (hidden) setTabExitCount((count) => count + 1);
+    };
+    const handleCopy = () => { setCopyCount((count) => count + 1); queueCandidateBrowserEvent('CopyAttempt'); };
+    const handlePaste = () => queueCandidateBrowserEvent('PasteAttempt');
+    const activityEvents: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'mousemove', 'wheel', 'touchstart'];
+    activityEvents.forEach((name) => window.addEventListener(name, handleActivity, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('copy', handleCopy);
+    document.addEventListener('paste', handlePaste);
+    const hadOpenIdle = (() => { try { return window.sessionStorage.getItem(idleStorageKey) === 'open'; } catch { return false; } })();
+    if (hadOpenIdle) {
+      idleStartedRef.current = true;
+      closeIdle();
+    }
+    handleActivity();
+    return () => {
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      activityEvents.forEach((name) => window.removeEventListener(name, handleActivity));
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('copy', handleCopy);
+      document.removeEventListener('paste', handlePaste);
+    };
+  }, [step, candidateSession, invitationToken, idleStorageKey, queueCandidateBrowserEvent]);
+
+  const isSourceLocallyActive = useCallback((source: 'webcam' | 'screen') => {
+    const stream = streamRefs.current[source];
+    const recorder = recorderRefs.current[source];
+    return Boolean(
+      stream?.getVideoTracks().some((track) => track.readyState === 'live')
+      && recorder?.state === 'recording',
+    );
+  }, []);
+
+  const interruptRecordingSource = useCallback(async (source: 'webcam' | 'screen', message: string) => {
+    if (!componentMounted.current || completionStarted.current || !examRunningRef.current || sourceFailureRefs.current[source]) return;
+    sourceFailureRefs.current[source] = true;
+    interruptedSourceRefs.current[source] = true;
+    setInteractionPermitted(false);
+    setRecordingPauseMessage(message);
+    if (source === 'webcam') setCamReady(false); else setScreenReady(false);
+    const recorder = recorderRefs.current[source];
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 3000);
+        const previous = recorder.onstop;
+        recorder.onstop = (event) => {
+          window.clearTimeout(timer);
+          previous?.call(recorder, event);
+          resolve();
+        };
+        recorder.stop();
+      });
+    }
+    await (uploadChains.current[source] ?? Promise.resolve()).catch(() => undefined);
+    try {
+      if (invitationToken && candidateSession) {
+        await reportPendingRecordingInterruption(source);
+        const latestInvitation = await validateCandidateInvitation(invitationToken);
+        if (latestInvitation.outcome === 'Terminal Attempt') {
+          terminalConfirmed.current = true;
+          setInteractionPermitted(false);
+          setRecordingPauseMessage(null);
+          setStep('terminal');
+        }
+      }
+    } catch {
+      showToast('وقف ضبط به سامانه گزارش نشد؛ تعامل آزمون تا تأیید بازیابی متوقف می‌ماند.', 'error');
+      try {
+        if (invitationToken) {
+          const latestInvitation = await validateCandidateInvitation(invitationToken);
+          if (latestInvitation.outcome === 'Terminal Attempt') {
+            terminalConfirmed.current = true;
+            setInteractionPermitted(false);
+            setRecordingPauseMessage(null);
+            setStep('terminal');
+          }
+        }
+      } catch { /* never infer a terminal state from an unavailable server */ }
+    }
+    streamRefs.current[source]?.getTracks().forEach((track) => track.stop());
+    streamRefs.current[source] = undefined;
+  }, [candidateSession, invitationToken, reportPendingRecordingInterruption, showToast]);
+
+  useEffect(() => {
+    const video = previewVideoRef.current;
+    const stream = streamRefs.current.webcam;
+    if (step !== 'exam' || !camReady || !stream || !isSourceLocallyActive('webcam') || !video) {
+      if (video) video.srcObject = null;
+      return;
+    }
+    video.srcObject = stream;
+    setPreviewError(null);
+    void video.play().catch(() => {
+      setPreviewError('پیش‌نمایش وب‌کم در این مرورگر پخش نشد؛ ضبط را دوباره بررسی کنید.');
+      void interruptRecordingSource('webcam', 'پیش‌نمایش وب‌کم در دسترس نیست. ضبط را دوباره فعال کنید.');
+    });
+    return () => { video.srcObject = null; };
+  }, [camReady, step, interruptRecordingSource, isSourceLocallyActive]);
 
   useEffect(() => {
     componentMounted.current = true;
@@ -375,7 +655,9 @@ export const CandidatePortalView: React.FC = () => {
     if (!candidateSession || !invitationToken) return;
     const heartbeat = () => {
       void heartbeatCandidateAssessment(invitationToken, candidateSession).then((response) => {
-        setInteractionPermitted(response.interaction_permitted);
+        const sourcesHealthy = isSourceLocallyActive('webcam') && isSourceLocallyActive('screen');
+        setInteractionPermitted(response.interaction_permitted && sourcesHealthy);
+        if (!sourcesHealthy && examRunningRef.current) setRecordingPauseMessage('وب‌کم یا اشتراک‌گذاری صفحه قطع است؛ تعامل آزمون متوقف شده است.');
       }).catch(() => {
         // Keep ownership during short network interruptions; the server lease
         // expires only after several missed heartbeats.
@@ -384,31 +666,18 @@ export const CandidatePortalView: React.FC = () => {
     heartbeat();
     const heartbeatId = window.setInterval(heartbeat, 15_000);
     return () => window.clearInterval(heartbeatId);
-  }, [step, invitationToken, candidateSession]);
+  }, [step, invitationToken, candidateSession, isSourceLocallyActive]);
 
   useEffect(() => {
     if (step !== 'exam' && !(step === 'equipment' && isResuming)) return;
     const id = window.setInterval(() => {
-      setExamSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+      if (interactionPermitted) setExamSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
-
-    const handleVis = () => {
-      if (document.hidden) {
-        setTabExitCount((c) => c + 1);
-      }
-    };
-    const handleCopy = () => {
-      setCopyCount((c) => c + 1);
-    };
-    document.addEventListener('visibilitychange', handleVis);
-    document.addEventListener('copy', handleCopy);
 
     return () => {
       window.clearInterval(id);
-      document.removeEventListener('visibilitychange', handleVis);
-      document.removeEventListener('copy', handleCopy);
     };
-  }, [step, isResuming]);
+  }, [step, isResuming, interactionPermitted]);
 
   const loginFields = loginFieldsFor(usableInvitation);
 
@@ -541,22 +810,21 @@ export const CandidatePortalView: React.FC = () => {
   };
 
   const startRealSource = async (source: 'webcam' | 'screen') => {
-    if (terminalConfirmed.current || !invitationToken || !candidateSession || recorderRefs.current[source]) return;
+    if (terminalConfirmed.current || !invitationToken || !candidateSession || recorderRefs.current[source]?.state !== 'inactive' && recorderRefs.current[source]) return;
     const stream = source === 'webcam'
       ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
       : await navigator.mediaDevices.getDisplayMedia({ video: true });
+    try {
     if (terminalConfirmed.current) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
     streamRefs.current[source] = stream;
-    await initializeCandidateRecording(invitationToken, candidateSession, source);
-    if (terminalConfirmed.current) {
-      stream.getTracks().forEach((track) => track.stop());
-      streamRefs.current[source] = undefined;
-      return;
+    const recovering = isResuming || Boolean(interruptedSourceRefs.current[source]);
+    if (!recovering) {
+      await initializeCandidateRecording(invitationToken, candidateSession, source);
+      await startCandidateRecordingSource(invitationToken, candidateSession, source, false);
     }
-    await startCandidateRecordingSource(invitationToken, candidateSession, source, isResuming);
     if (terminalConfirmed.current) {
       stream.getTracks().forEach((track) => track.stop());
       streamRefs.current[source] = undefined;
@@ -566,14 +834,25 @@ export const CandidatePortalView: React.FC = () => {
     if (!mimeType) throw new Error('این مرورگر از ضبط ویدیو پشتیبانی نمی‌کند.');
     const recorder = new MediaRecorder(stream, { mimeType });
     recorderRefs.current[source] = recorder;
-    chunkRefs.current[source] = 0;
+    const chunkIndexKey = `okala:recording-chunk-index:${candidateSession.session_id}:${source}`;
+    if (!recovering) {
+      chunkRefs.current[source] = 0;
+      window.sessionStorage.setItem(chunkIndexKey, '0');
+    } else {
+      const savedIndex = Number(window.sessionStorage.getItem(chunkIndexKey));
+      chunkRefs.current[source] = Number.isSafeInteger(savedIndex) && savedIndex >= 0 ? savedIndex : 0;
+    }
     recorder.ondataavailable = (event) => {
       if (!event.data.size) return;
       const index = chunkRefs.current[source] ?? 0;
       chunkRefs.current[source] = index + 1;
+      window.sessionStorage.setItem(chunkIndexKey, String(index + 1));
       const upload = (uploadChains.current[source] ?? Promise.resolve())
         .then(() => uploadCandidateRecordingChunk(invitationToken, candidateSession, source, index, event.data))
-        .then(() => { if (source === 'webcam') setCamReady(true); else setScreenReady(true); });
+        .then(() => {
+          if (!isSourceLocallyActive(source)) return;
+          if (source === 'webcam') setCamReady(true); else setScreenReady(true);
+        });
       // The chain is awaited later at finalization, so its rejection is
       // handled there. Attaching a no-op handler here keeps the failure from
       // surfacing as an unhandled rejection in the meantime; the promise still
@@ -581,24 +860,74 @@ export const CandidatePortalView: React.FC = () => {
       const chain = upload.then(() => undefined);
       void chain.catch(() => undefined);
       uploadChains.current[source] = chain;
-      void upload.catch(() => {
-          recorder.stop();
-          showToast('ارسال جریان ضبط انجام نشد.', 'error');
-          if (source === 'webcam') setCamReady(false); else setScreenReady(false);
-        });
+      void upload.catch(() => showToast('ارسال جریان ضبط انجام نشد.', 'error'));
     };
     recorder.onerror = () => {
       if (source === 'webcam') setCamReady(false); else setScreenReady(false);
-      showToast('ضبط این منبع آغاز نشد.', 'error');
+      if (examRunningRef.current) void interruptRecordingSource(source, 'خطا در ضبط این منبع؛ تعامل آزمون متوقف شد.');
+      else {
+        interruptedSourceRefs.current[source] = true;
+        showToast('ضبط این منبع آغاز نشد؛ دوباره تلاش کنید.', 'error');
+      }
     };
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
       if (source === 'webcam') setCamReady(false); else setScreenReady(false);
-    });
+      if (examRunningRef.current) void interruptRecordingSource(source, source === 'webcam' ? 'اتصال وب‌کم قطع شد؛ برای ادامه آن را دوباره فعال کنید.' : 'اشتراک‌گذاری صفحه متوقف شد؛ برای ادامه آن را دوباره فعال کنید.');
+      else interruptedSourceRefs.current[source] = true;
+    }, { once: true });
+    recorder.onstop = () => {
+      if (recorderRefs.current[source] === recorder) recorderRefs.current[source] = undefined;
+    };
     recorder.start(1000);
+    if (recovering) {
+      try {
+        if (!await flushPendingRecordingInterruptions()) throw new Error('Pending interruption could not be synchronized');
+        await startCandidateRecordingSource(invitationToken, candidateSession, source, true);
+      } catch (error) {
+        recorder.stop();
+        stream.getTracks().forEach((track) => track.stop());
+        streamRefs.current[source] = undefined;
+        interruptedSourceRefs.current[source] = true;
+        try {
+          const currentInvitation = await validateCandidateInvitation(invitationToken);
+          if (currentInvitation.outcome === 'Terminal Attempt') {
+            terminalConfirmed.current = true;
+            setInteractionPermitted(false);
+            setStep('terminal');
+          }
+        } catch { /* retain the paused state unless the Backend confirms a terminal outcome */ }
+        throw error;
+      }
+      interruptedSourceRefs.current[source] = false;
+      sourceFailureRefs.current[source] = false;
+      if (examRunningRef.current) {
+        const recovery = await heartbeatCandidateAssessment(invitationToken, candidateSession);
+        if (recovery.interaction_permitted && isSourceLocallyActive('webcam') && isSourceLocallyActive('screen')) {
+          const currentInvitation = await validateCandidateInvitation(invitationToken);
+          const seconds = secondsUntilBackendDeadline(currentInvitation.attempt_deadline_at);
+          if (seconds !== null) setExamSecondsLeft(seconds);
+          setInteractionPermitted(true);
+          setRecordingPauseMessage(null);
+        }
+      }
+    }
+    } catch (error) {
+      stream.getTracks().forEach((track) => track.stop());
+      streamRefs.current[source] = undefined;
+      recorderRefs.current[source] = undefined;
+      if (source === 'webcam') setCamReady(false); else setScreenReady(false);
+      throw error;
+    }
+  };
+
+  const activateRecordingSource = (source: 'webcam' | 'screen') => {
+    void startRealSource(source).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'فعال‌سازی منبع ضبط انجام نشد.', 'error');
+    });
   };
 
   const handleStartRecordingAndExam = async () => {
-    if (terminalConfirmed.current || recoveryExpiryBlocked || recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady) return;
+    if (terminalConfirmed.current || recoveryExpiryBlocked || recordingBusy || !candidateSession || !invitationToken || !camReady || !screenReady || !isSourceLocallyActive('webcam') || !isSourceLocallyActive('screen')) return;
     setRecordingBusy(true);
     try {
       const start = isResuming ? null : await startCandidateAssessment(invitationToken, candidateSession);
@@ -611,19 +940,44 @@ export const CandidatePortalView: React.FC = () => {
         }
         setInteractionPermitted(true);
         setIsResuming(false);
-        if (start) {
-          setExamSecondsLeft(Math.max(0, Math.ceil((Date.parse(start.deadline_at) - Date.now()) / 1000)));
-        }
+        const latestInvitation = await validateCandidateInvitation(invitationToken);
+        const remaining = secondsUntilBackendDeadline(latestInvitation.attempt_deadline_at);
+        if (remaining !== null) setExamSecondsLeft(remaining);
       } else {
         if (!start) return;
         setExamSecondsLeft(Math.max(0, Math.ceil((Date.parse(start.deadline_at) - Date.now()) / 1000)));
         setInteractionPermitted(true);
+      }
+      if (!isSourceLocallyActive('webcam') || !isSourceLocallyActive('screen')) {
+        setInteractionPermitted(false);
+        throw new Error('هر دو منبع ضبط باید پیش از ادامه آزمون فعال باشند.');
       }
       setStep('exam');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'آزمون هنوز آماده شروع نیست.', 'error');
     } finally { setRecordingBusy(false); }
   };
+
+  const refreshReview = useCallback(async (signal?: AbortSignal) => {
+    if (!interactionPermitted || !candidateSession || !invitationToken) return;
+    const requestId = ++latestReviewRequest.current;
+    try {
+      const result = await getCandidateReview(invitationToken, candidateSession, signal);
+      if (!signal?.aborted && requestId === latestReviewRequest.current) setReview(result);
+    } catch {
+      // Review status is informational and must not interrupt answer saving.
+    }
+  }, [candidateSession, interactionPermitted, invitationToken]);
+
+  useEffect(() => {
+    if (step !== 'exam' || !interactionPermitted) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => void refreshReview(controller.signal), 0);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [interactionPermitted, refreshReview, step]);
 
   const queueAnswerSave = (optionId: number) => {
     if (!interactionPermitted || !candidateSession || !invitationToken) return;
@@ -633,7 +987,10 @@ export const CandidatePortalView: React.FC = () => {
     answerSaveChain.current = answerSaveChain.current
       .then(() => saveCandidateAnswer(invitationToken, candidateSession, { selected_option_id: optionId }))
       .then(() => {
-        if (requestId === latestAnswerRequest.current) setIsSavingAnswer(false);
+        if (requestId === latestAnswerRequest.current) {
+          setIsSavingAnswer(false);
+          void refreshReview();
+        }
       })
       .catch(() => {
         if (requestId === latestAnswerRequest.current) {
@@ -656,12 +1013,6 @@ export const CandidatePortalView: React.FC = () => {
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'رفتن به سؤال بعدی انجام نشد.', 'error');
     } finally { setIsNavigating(false); }
-  };
-
-  const loadReview = async () => {
-    if (!interactionPermitted || !candidateSession || !invitationToken) return;
-    try { setReview(await getCandidateReview(invitationToken, candidateSession)); }
-    catch { showToast('مرور پاسخ‌ها در دسترس نیست.', 'error'); }
   };
 
   useEffect(() => () => {
@@ -711,6 +1062,14 @@ export const CandidatePortalView: React.FC = () => {
     if (completionStarted.current || !interactionPermitted) return;
     completionStarted.current = true;
     setIsSubmittingAssessment(true);
+    if (idleStartedRef.current) {
+      idleStartedRef.current = false;
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+      try { window.sessionStorage.removeItem(idleStorageKey); } catch { /* queued API event remains authoritative */ }
+      queueCandidateBrowserEvent('Idle', true);
+      await flushQueuedBrowserEvents();
+    }
     await answerSaveChain.current;
     if (answerSaveFailed || !interactionPermitted || !candidateSession || !invitationToken) {
       setIsSubmittingAssessment(false);
@@ -736,7 +1095,7 @@ export const CandidatePortalView: React.FC = () => {
     const totalDur = examDurationMinutes;
     const elapsedMin = Math.max(1, Math.round((totalDur * 60 - examSecondsLeft) / 60));
 
-    const attempt = submitCandidateAttempt({
+    submitCandidateAttempt({
       assignmentToken: invitationToken || undefined,
       candidateName: invitation?.exam_name ?? 'داوطلب مهمان',
       templateId: 0,
@@ -744,20 +1103,19 @@ export const CandidatePortalView: React.FC = () => {
       tabExitCount,
       copyCount,
     });
-    setSubmittedAttempt(attempt);
     setIsSubmittingAssessment(false);
     setStep('submitted');
   };
 
   useEffect(() => {
-    if (step === 'exam' && examSecondsLeft === 0) {
+    if (step === 'exam' && interactionPermitted && examSecondsLeft === 0) {
       const timer = window.setTimeout(() => void handleFinishExam(), 0);
       return () => window.clearTimeout(timer);
     }
     return undefined;
     // Completion is guarded by completionStarted, so the timer cannot duplicate explicit submission.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, examSecondsLeft]);
+  }, [step, examSecondsLeft, interactionPermitted]);
 
   useEffect(() => {
     if (step !== 'equipment' || !isResuming || examSecondsLeft !== 0 || recoveryExpiryCheckStarted.current) return;
@@ -1133,7 +1491,7 @@ export const CandidatePortalView: React.FC = () => {
                   {
                     label: 'دسترسی به وب‌کم (Webcam)',
                     ready: camReady,
-                    toggle: () => void startRealSource('webcam'),
+                    toggle: () => activateRecordingSource('webcam'),
                     icon: 'videocam',
                   },
                   {
@@ -1145,7 +1503,7 @@ export const CandidatePortalView: React.FC = () => {
                   {
                     label: 'تأیید اشتراک‌گذاری صفحه نمایش (Screen Share)',
                     ready: screenReady,
-                    toggle: () => void startRealSource('screen'),
+                    toggle: () => activateRecordingSource('screen'),
                     icon: 'screen_share',
                   },
                 ].map((item) => (
@@ -1178,8 +1536,9 @@ export const CandidatePortalView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    void Promise.all([startRealSource('webcam'), startRealSource('screen')]);
-                    showToast('تمامی تجهیزات آماده شروع آزمون هستند.', 'success');
+                    void Promise.all([startRealSource('webcam'), startRealSource('screen')])
+                      .then(() => showToast('تمامی تجهیزات آماده شروع آزمون هستند.', 'success'))
+                      .catch((error: unknown) => showToast(error instanceof Error ? error.message : 'آماده‌سازی تجهیزات انجام نشد.', 'error'));
                   }}
                   className="h-10 px-4 rounded-xl bg-info-light text-info font-bold text-[12.5px]"
                 >
@@ -1203,6 +1562,19 @@ export const CandidatePortalView: React.FC = () => {
           <div>
             {renderStepper(4)}
             <div className="candidate-exam-card bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-6 sm:p-8 space-y-6">
+              {recordingPauseMessage && (
+                <div className="rounded-xl border border-warning/30 bg-warning-light p-4 space-y-3" role="alert">
+                  <p className="text-[13px] font-bold text-text-main">{recordingPauseMessage}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {!camReady && <button type="button" onClick={() => activateRecordingSource('webcam')} className="h-9 px-4 rounded-lg bg-primary text-white text-[12px] font-bold">فعال‌سازی دوباره وب‌کم</button>}
+                    {!screenReady && <button type="button" onClick={() => activateRecordingSource('screen')} className="h-9 px-4 rounded-lg bg-primary text-white text-[12px] font-bold">فعال‌سازی دوباره اشتراک صفحه</button>}
+                  </div>
+                </div>
+              )}
+              <div className="space-y-2">
+                {camReady ? <video ref={previewVideoRef} muted playsInline className="w-full max-h-56 rounded-xl bg-slate-950 object-contain" aria-label="پیش‌نمایش زنده وب‌کم" /> : <p className="text-[12px] text-text-muted">پیش‌نمایش وب‌کم پس از فعال بودن ضبط نمایش داده می‌شود.</p>}
+                {previewError && <p role="alert" className="text-[12px] text-danger">{previewError}</p>}
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border-hairline">
                 <span className="text-[13px] font-bold text-primary">
                   سؤال {toFa(currentQIdx + 1)}
@@ -1291,16 +1663,7 @@ export const CandidatePortalView: React.FC = () => {
               <div className="flex items-center justify-between pt-4 border-t border-border-hairline">
                 <button
                   type="button"
-                  disabled={!interactionPermitted || currentQIdx === 0}
-                  onClick={() => setCurrentQIdx((i) => Math.max(0, i - 1))}
-                  className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary font-semibold text-[13px] disabled:opacity-40"
-                >
-                  سؤال قبلی
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment}
+                  disabled={!interactionPermitted || isNavigating || isSavingAnswer || isSubmittingAssessment || Boolean(review && currentQuestion && currentQuestion.position >= review.total_questions)}
                   onClick={() => void handleNextQuestion()}
                   className="h-10 px-4 rounded-xl border border-primary text-primary font-semibold text-[13px] disabled:opacity-40"
                 >
@@ -1316,10 +1679,12 @@ export const CandidatePortalView: React.FC = () => {
                   ثبت قطعی و اتمام آزمون
                 </button>
               </div>
-              <button type="button" onClick={() => void loadReview()} className="text-[12px] text-primary font-semibold">
-                مرور پاسخ‌های ثبت‌شده
-              </button>
-              {review && <p className="text-[12px] text-text-secondary">{review.answered_questions} پاسخ ثبت شده، {review.unanswered_questions} بدون پاسخ</p>}
+              <p className="text-[12px] text-text-secondary" role="status" aria-live="polite">
+                <strong className="font-bold text-text-main">مرور پاسخ‌های ثبت‌شده</strong>:{' '}
+                {review
+                  ? `${toFa(review.answered_questions)} پاسخ ثبت شده، ${toFa(review.unanswered_questions)} بدون پاسخ`
+                  : 'در حال دریافت وضعیت پاسخ‌ها…'}
+              </p>
             </div>
           </div>
         )}
@@ -1335,38 +1700,21 @@ export const CandidatePortalView: React.FC = () => {
 
         {/* STEP 5: SUBMITTED CONFIRMATION */}
         {step === 'submitted' && (
-          <div className="max-w-lg mx-auto bg-surface-card rounded-[20px] border border-border-hairline shadow-sm p-8 text-center space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-success-light text-success flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-[36px]">task_alt</span>
+          <section className="candidate-submission-card" aria-labelledby="candidate-submission-title" dir="rtl">
+            <div className="candidate-submission-icon" aria-hidden="true">
+              <span className="material-symbols-outlined">task_alt</span>
             </div>
-            <h2 className="text-[22px] font-extrabold text-text-main">
+            <p className="candidate-submission-eyebrow">آزمون به پایان رسید</p>
+            <h2 id="candidate-submission-title" className="candidate-submission-title">
               پاسخنامه شما با موفقیت ثبت شد
             </h2>
-            <p className="text-[13.5px] text-text-secondary leading-relaxed">
-              کد پیگیری نشست: <strong className="font-mono text-text-main">{submittedAttempt?.id}</strong>
-              <br />
-              نتیجه و گزارش نظارتی شما هم‌اکنون در پنل نتایج منابع انسانی در دسترس است.
+            <p className="candidate-submission-message">
+              پاسخ‌های شما با موفقیت ثبت نهایی شد. از همراهی شما سپاسگزاریم.
             </p>
             {recordingFinalizeWarning && (
-              <p className="text-[12.5px] text-warning font-semibold">{recordingFinalizeWarning}</p>
+              <p className="candidate-submission-warning" role="status">{recordingFinalizeWarning}</p>
             )}
-            <div className="pt-2 flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('hr-exam', { hrExamSection: 'results' })}
-                className="h-10 px-5 rounded-xl bg-primary text-white text-[13px] font-bold"
-              >
-                مشاهده در بخش نتایج HR
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep('login')}
-                className="h-10 px-4 rounded-xl border border-border-hairline text-text-secondary text-[13px] font-semibold"
-              >
-                شروع مجدد پورتال داوطلب
-              </button>
-            </div>
-          </div>
+          </section>
         )}
       </main>
     </div>

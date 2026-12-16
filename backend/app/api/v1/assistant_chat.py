@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi import Header
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.dependencies.agent_client import get_agent_service_client
 from app.database.connection import get_db
@@ -16,8 +17,16 @@ from app.integrations.agents.agent_client import (
     AgentServiceUnavailableError,
 )
 from app.schemas.assistant_chat import AssistantChatRequest, AssistantChatResponse
+from app.services.hr_reporting_orchestrator import (
+    HRReportingAccessDeniedError,
+    HRReportingExamNotFoundError,
+    HRReportingInvalidScopeError,
+    prepare_hr_reporting,
+)
+from app.services.attempt_status_counts import UnknownAttemptStatusError
+from app.services.highest_event_count_report import UnknownReportedEventTypeError
 from app.services.staff_authentication_errors import HRAuthenticationError
-from app.services.user_session import validate_user_session
+from app.services.user_session import AuthenticatedUser, validate_user_session
 
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
@@ -32,10 +41,10 @@ def _unauthorized() -> HTTPException:
     )
 
 
-def _authenticated_hr_role(
+def _authenticated_hr_user(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
-) -> str:
+) -> AuthenticatedUser:
     if authorization is None:
         raise _unauthorized()
     scheme, _, token = authorization.partition(" ")
@@ -47,25 +56,99 @@ def _authenticated_hr_role(
         raise _unauthorized() from None
     if identity.role not in _ALLOWED_ROLES:
         raise _unauthorized()
-    return identity.role
+    return identity
 
 
 @router.post("/chat", response_model=AssistantChatResponse)
 async def assistant_chat(
     payload: AssistantChatRequest,
-    _role: str = Depends(_authenticated_hr_role),
+    identity: AuthenticatedUser = Depends(_authenticated_hr_user),
+    db: Session = Depends(get_db),
     client: AgentServiceClient = Depends(get_agent_service_client),
 ) -> AssistantChatResponse:
     try:
-        answer = await client.chat(payload.message)
+        preparation = prepare_hr_reporting(
+            db,
+            message=payload.message,
+            exam_template_id=payload.exam_template_id,
+            identity=identity,
+        )
+    except HRReportingExamNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Exam template not found",
+        ) from None
+    except HRReportingAccessDeniedError:
+        raise _unauthorized() from None
+    except HRReportingInvalidScopeError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="exam_template_id is only valid for score statistics",
+        ) from None
+    except (SQLAlchemyError, UnknownAttemptStatusError, UnknownReportedEventTypeError):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Report calculation failed",
+        ) from None
+
+    if preparation.reporting_input is None:
+        if preparation.controlled_message is None:
+            raise RuntimeError("HR reporting preparation has no result")
+        return AssistantChatResponse(
+            answer=preparation.controlled_message,
+            requires_exam_template_selection=preparation.requires_exam_template_selection,
+        )
+
+    report_input = preparation.reporting_input.root
+    try:
+        result = await client.hr_reporting(preparation.reporting_input)
     except AgentServiceTimeoutError:
-        raise HTTPException(status_code=504, detail="Agent Service request timed out.") from None
+        return AssistantChatResponse(
+            answer=_backend_explanation(report_input),
+            report_attempt_ids=list(preparation.report_attempt_ids),
+            agent_unavailable=True,
+        )
     except AgentServiceResponseError:
-        raise HTTPException(status_code=502, detail="Agent Service returned an invalid response.") from None
-    except AgentServiceHTTPError as exc:
-        if exc.http_status_code == 504:
-            raise HTTPException(status_code=504, detail="Agent Service request timed out.") from None
-        raise HTTPException(status_code=502, detail="Agent Service could not complete the request.") from None
+        return AssistantChatResponse(
+            answer=_backend_explanation(report_input),
+            report_attempt_ids=list(preparation.report_attempt_ids),
+            agent_unavailable=True,
+        )
+    except AgentServiceHTTPError:
+        return AssistantChatResponse(
+            answer=_backend_explanation(report_input),
+            report_attempt_ids=list(preparation.report_attempt_ids),
+            agent_unavailable=True,
+        )
     except (AgentServiceUnavailableError, AgentServiceAuthenticationNotConfiguredError):
-        raise HTTPException(status_code=502, detail="Agent Service could not complete the request.") from None
-    return AssistantChatResponse(answer=answer)
+        return AssistantChatResponse(
+            answer=_backend_explanation(report_input),
+            report_attempt_ids=list(preparation.report_attempt_ids),
+            agent_unavailable=True,
+        )
+    return AssistantChatResponse(
+        answer=result.explanation,
+        report_attempt_ids=list(preparation.report_attempt_ids),
+    )
+
+
+def _backend_explanation(report) -> str:
+    """Preserve authoritative calculated facts when Agent Service fails."""
+    if report.result.state == "empty":
+        return "برای این گزارش نتیجه‌ای در دسترس نیست."
+    data = report.result.data
+    if report.category == "attempt_counts_by_status":
+        counts = "؛ ".join(f"{item.status.value}: {item.count}" for item in data.status_counts)
+        return f"تعداد تلاش‌ها به تفکیک وضعیت: {counts}."
+    if report.category == "exam_score_statistics":
+        return (
+            f"تعداد نمرات نهایی‌شده: {data.eligible_finalized_score_count}؛ "
+            f"میانگین: {data.average_score}؛ کمینه: {data.minimum_score}؛ "
+            f"بیشینه: {data.maximum_score}."
+        )
+    if report.category == "attempts_with_highest_event_count":
+        return (
+            f"بیشترین تعداد رخداد ثبت‌شده: {data.maximum_recorded_event_count}؛ "
+            f"تعداد تلاش‌های هم‌رتبه: {data.tied_attempt_count}."
+        )
+    return "پاسخ توضیحی گزارش در دسترس نیست."

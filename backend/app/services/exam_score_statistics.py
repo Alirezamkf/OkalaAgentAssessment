@@ -98,6 +98,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from app.models.assessment_attempt import AssessmentAttempt, AttemptStatus
+from app.models.exam import Exam
 
 __all__ = [
     "AVAILABLE_STATE",
@@ -233,6 +234,25 @@ def build_exam_score_statistics_query(exam_id: int) -> Select:
     )
 
 
+def build_exam_template_score_statistics_query(exam_template_id: int) -> Select:
+    """Build the read-only aggregate over all exams created from one template."""
+
+    return (
+        select(
+            func.count(AssessmentAttempt.official_score),
+            func.avg(AssessmentAttempt.official_score),
+            func.min(AssessmentAttempt.official_score),
+            func.max(AssessmentAttempt.official_score),
+        )
+        .join(Exam, Exam.id == AssessmentAttempt.exam_id)
+        .where(
+            Exam.exam_template_id == exam_template_id,
+            AssessmentAttempt.status.in_(ELIGIBLE_STATUSES),
+            AssessmentAttempt.official_score.is_not(None),
+        )
+    )
+
+
 def _as_decimal(value: object) -> Decimal:
     """Return a database aggregate as ``Decimal`` without losing precision.
 
@@ -266,6 +286,35 @@ def load_exam_score_statistics(db: Session, exam_id: int) -> ExamScoreStatistics
             eligible_finalized_score_count=0,
         )
 
+    return ExamScoreStatistics(
+        state=AVAILABLE_STATE,
+        eligible_finalized_score_count=count,
+        average_score=_as_decimal(average),
+        minimum_score=_as_decimal(minimum),
+        maximum_score=_as_decimal(maximum),
+    )
+
+
+def load_exam_template_score_statistics(
+    db: Session, exam_template_id: int
+) -> ExamScoreStatistics:
+    """Return finalized score statistics across every exam using a template."""
+
+    if (
+        isinstance(exam_template_id, bool)
+        or not isinstance(exam_template_id, int)
+        or exam_template_id <= 0
+    ):
+        raise ValueError("exam_template_id must be a positive integer")
+    row = db.execute(
+        build_exam_template_score_statistics_query(exam_template_id)
+    ).one()
+    count, average, minimum, maximum = row
+    if not count:
+        return ExamScoreStatistics(
+            state=EMPTY_STATE,
+            eligible_finalized_score_count=0,
+        )
     return ExamScoreStatistics(
         state=AVAILABLE_STATE,
         eligible_finalized_score_count=count,

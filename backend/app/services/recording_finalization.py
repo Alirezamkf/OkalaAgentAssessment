@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.recording_metadata import RecordingMetadata, RecordingStatus
+from app.services.candidate_recording_media import finalize_recording
 
 __all__ = [
     "InconsistentRecordingFinalizationStateError",
@@ -41,16 +42,16 @@ def finalize_attempt_recordings(
     *,
     now_fn: Callable[[], datetime] | None = None,
 ) -> None:
-    """Complete only sources still recording for an already-ended attempt.
+    """Consolidate and complete sources still recording for an ended attempt.
 
     This function owns no transaction boundary: it neither commits nor rolls
     back. The caller must invoke it after the authoritative attempt transition
     and commit or roll back the attempt and recording changes together.
 
-    Missing rows stay missing. Completed, Interrupted, and Failed sources are
-    preserved independently. Pending or Starting rows contradict the terminal
-    attempt and raise so the caller can roll back. A RecordingGap event has no
-    special handling: a recovered source is simply Recording and completes here.
+    Missing rows stay missing. Completed and Failed sources are preserved.
+    Recording and Interrupted sources are consolidated independently; an absent,
+    gapped, or invalid media stream becomes Failed. Pending or Starting rows
+    contradict the terminal attempt and raise so the caller can roll back.
     """
 
     recordings = db.scalars(
@@ -88,8 +89,20 @@ def finalize_attempt_recordings(
     clock = now_fn or _utc_now
     changed = False
     for recording in recordings:
-        if recording.status is not RecordingStatus.RECORDING:
+        if recording.status not in (RecordingStatus.RECORDING, RecordingStatus.INTERRUPTED):
             continue
+        try:
+            reference, file_size, media_type = finalize_recording(
+                attempt_id=attempt_id, source=recording.source
+            )
+        except (OSError, ValueError):
+            recording.transition_to(RecordingStatus.FAILED)
+            recording.ended_at = _as_utc(clock())
+            changed = True
+            continue
+        recording.storage_reference = reference
+        recording.file_size_bytes = file_size
+        recording.media_type = media_type
         recording.transition_to(RecordingStatus.COMPLETED)
         recording.ended_at = _as_utc(clock())
         changed = True

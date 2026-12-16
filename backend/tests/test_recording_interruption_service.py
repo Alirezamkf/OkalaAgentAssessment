@@ -1909,8 +1909,8 @@ def test_a_recovery_after_the_budget_is_exhausted_cannot_resume_the_attempt(db, 
     assert attempt.status is AttemptStatus.INTERRUPTED
     # No deadline extension for time after the attempt became terminal.
     assert attempt.deadline_at == original_deadline
-    # The recording row is left Interrupted: recording is incomplete.
-    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.INTERRUPTED
+    # Incomplete media is failed when the Backend makes the attempt terminal.
+    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.FAILED
 
 
 def test_a_late_recovery_does_not_write_a_gap_event(db, clock):
@@ -1926,7 +1926,7 @@ def test_a_late_recovery_does_not_write_a_gap_event(db, clock):
     assert result.outcome is InterruptionOutcome.BUDGET_EXHAUSTED
     assert gaps_for(db, attempt.id) == []
     assert len(events_for(db, attempt.id)) == 1
-    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.INTERRUPTED
+    assert recording_status(db, attempt.id, "webcam") is RecordingStatus.FAILED
 
 
 def test_the_terminal_transition_has_exactly_one_writer(db, clock):

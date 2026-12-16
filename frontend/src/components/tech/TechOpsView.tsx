@@ -46,7 +46,7 @@ export const TechOpsView: React.FC = () => {
       />
 
       {/* Mobile Tab Strip */}
-      <div className="lg:hidden fixed top-16 left-0 right-0 z-30 bg-surface-card border-b border-border-hairline px-3 py-2 flex items-center gap-2 overflow-x-auto">
+      <div className="lg:hidden fixed top-[4.5rem] left-0 right-0 z-30 bg-surface-card border-b border-border-hairline px-3 py-2 flex items-center gap-2 overflow-x-auto">
         {TECH_SIDEBAR_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -54,8 +54,8 @@ export const TechOpsView: React.FC = () => {
             onClick={() => setTechOpsTab(tab.id)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-bold whitespace-nowrap ${
               techOpsTab === tab.id
-                ? 'bg-[#28252E] text-white'
-                : 'bg-surface text-text-secondary'
+                ? 'bg-[#28252E] text-white shadow-sm'
+                : 'bg-surface text-text-secondary hover:bg-surface-card hover:text-text-main'
             }`}
           >
             <span className="material-symbols-outlined text-[16px]">{tab.icon}</span>
@@ -65,7 +65,7 @@ export const TechOpsView: React.FC = () => {
       </div>
 
       {/* Fixed Right Sidebar */}
-      <aside className="hidden lg:flex fixed top-16 right-0 bottom-0 w-[250px] bg-surface-card border-l border-border-hairline z-30 flex-col justify-between p-4">
+      <aside className="hidden lg:flex fixed top-[4.5rem] right-0 bottom-0 w-[250px] bg-surface-card border-l border-border-hairline z-30 flex-col justify-between p-4">
         <div className="space-y-1.5">
           <p className="px-3 py-2 text-[11px] font-bold text-text-muted">بخش‌های کنسول فنی</p>
           {TECH_SIDEBAR_TABS.map((tab) => {

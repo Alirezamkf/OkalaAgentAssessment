@@ -32,6 +32,7 @@ from app.services.exam_score_statistics import (  # noqa: E402
     ExamScoreStatistics,
     build_exam_score_statistics_query,
     load_exam_score_statistics,
+    load_exam_template_score_statistics,
 )
 
 APPROVED_VALUES = [member.value for member in AttemptStatus]
@@ -127,6 +128,34 @@ def test_multiple_scores_produce_correct_statistics(session):
     assert result.minimum_score == _dec("10.00")
     assert result.maximum_score == _dec("20.00")
     assert result.average_score == _dec("15.00")
+
+
+def test_template_statistics_aggregate_all_eligible_scores_across_its_exams():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE exams (id INTEGER PRIMARY KEY, exam_template_id INTEGER NOT NULL)"
+        )
+        connection.exec_driver_sql(DDL)
+        connection.exec_driver_sql(
+            "INSERT INTO exams (id, exam_template_id) VALUES (1, 10), (2, 10), (3, 20)"
+        )
+    with Session(engine) as db:
+        _add(db, AttemptStatus.SUBMITTED, attempt_id=1, exam_id=1, score="10")
+        _add(db, AttemptStatus.TIMED_OUT, attempt_id=2, exam_id=2, score="20")
+        _add(db, AttemptStatus.INTERRUPTED, attempt_id=3, exam_id=2, score=None)
+        _add(db, AttemptStatus.CANCELLED, attempt_id=4, exam_id=2, score="99")
+        _add(db, AttemptStatus.SUBMITTED, attempt_id=5, exam_id=3, score="90")
+        db.commit()
+
+        result = load_exam_template_score_statistics(db, 10)
+
+    assert result.state == AVAILABLE_STATE
+    assert result.eligible_finalized_score_count == 2
+    assert result.average_score == _dec("15")
+    assert result.minimum_score == _dec("10")
+    assert result.maximum_score == _dec("20")
+    engine.dispose()
 
 
 def test_average_is_not_rounded_or_quantized(session):

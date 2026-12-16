@@ -9,12 +9,7 @@ import "@/styles/portal-exam.css";
 import "@/styles/portal-card-interactions.css";
 
 export const PortalHomeView: React.FC = () => {
-  const {
-    currentUser,
-    navigate,
-    logoutStaff,
-    attempts,
-  } = useApp();
+  const { currentUser, navigate, logoutStaff, attempts } = useApp();
   const [tiltCard, setTiltCard] = useState<"manage" | "exam" | null>(null);
   const [mouseTilt, setMouseTilt] = useState<{ rx: number; ry: number }>({
     rx: 0,
@@ -131,10 +126,10 @@ export const PortalHomeView: React.FC = () => {
           <h1 className="text-[28px] sm:text-[34px] font-extrabold text-text-main tracking-tight mb-3">
             خوش آمدید، {displayName}
           </h1>
-          <p className="text-[14.5px] sm:text-[15.5px] text-text-secondary font-medium leading-relaxed">
+          {/* <p className="text-[14.5px] sm:text-[15.5px] text-text-secondary font-medium leading-relaxed">
             بخش مورد نظر خود را برای مدیریت دسترسی ارزیابان یا طراحی و پایش
             آزمون‌های استخدامی انتخاب کنید.
-          </p>
+          </p> */}
         </section>
 
         {/* Two Large 3D Isometric Portal Cards */}
@@ -146,7 +141,10 @@ export const PortalHomeView: React.FC = () => {
             tabIndex={0}
             onClick={() => navigate("hr-management")}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && event.target === event.currentTarget) {
+              if (
+                event.key === "Enter" &&
+                event.target === event.currentTarget
+              ) {
                 event.preventDefault();
                 navigate("hr-management");
               }
@@ -227,7 +225,10 @@ export const PortalHomeView: React.FC = () => {
             tabIndex={0}
             onClick={() => navigate("hr-exam")}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && event.target === event.currentTarget) {
+              if (
+                event.key === "Enter" &&
+                event.target === event.currentTarget
+              ) {
                 event.preventDefault();
                 navigate("hr-exam");
               }

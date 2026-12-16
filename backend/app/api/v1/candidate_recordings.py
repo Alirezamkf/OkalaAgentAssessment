@@ -26,6 +26,10 @@ from app.schemas.candidate_recording_session import (
     CandidateSessionTakeoverRequest,
     validate_candidate_recording_session_request,
 )
+from app.schemas.candidate_attempt_event import (
+    CandidateAttemptEventRequest,
+    CandidateAttemptEventResponse,
+)
 from app.schemas.invitation_validation import InvitationValidationOutcome
 from app.schemas.recording_session import (
     RecordingInitializationRequest,
@@ -59,10 +63,94 @@ from app.services.recording_session import (
     retry_failed_source,
     transition_source,
 )
-from app.services.candidate_recording_media import persist_chunk
+from app.services.candidate_recording_media import finalize_recording, persist_chunk
+from app.services.candidate_attempt_events import (
+    CandidateEventAttemptUnavailableError,
+    CandidateEventLimitReachedError,
+    record_candidate_browser_event,
+)
 from app.models.recording_metadata import RecordingMetadata
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["candidates"])
+
+
+@router.post(
+    "/attempt-events",
+    response_model=CandidateAttemptEventResponse,
+    status_code=status.HTTP_200_OK,
+)
+def create_candidate_attempt_event(
+    request: CandidateAttemptEventRequest,
+    db: Session = Depends(get_db),
+) -> CandidateAttemptEventResponse:
+    """Record one approved browser event for the owned, active candidate attempt."""
+    if not 16 <= len(request.token) <= 512 or not set(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+    ).issuperset(request.token):
+        raise _unavailable()
+    try:
+        invitation_result = validate_invitation_token(db, request.token, for_update=True)
+        invitation, attempt = invitation_result.invitation, invitation_result.attempt
+        if (
+            invitation is None
+            or attempt is None
+            or invitation.identity_verified_at is None
+            or attempt.status is not AttemptStatus.IN_PROGRESS
+        ):
+            db.rollback()
+            raise _unavailable()
+        consent = db.scalar(
+            select(CandidateConsent).where(
+                CandidateConsent.exam_invitation_id == invitation.id
+            )
+        )
+        if consent is None:
+            db.rollback()
+            raise _unavailable()
+        require_active_session(db, attempt.id, request.session_id, request.session_generation)
+        accepted, event_id, occurred_at, duration_seconds = record_candidate_browser_event(
+            db,
+            attempt_id=attempt.id,
+            event_id=request.event_id,
+            event_type=request.event_type,
+            idle_ended=request.idle_ended,
+        )
+        db.commit()
+        return CandidateAttemptEventResponse(
+            accepted=accepted,
+            event_id=event_id,
+            event_type=request.event_type,
+            occurred_at=occurred_at,
+            duration_seconds=duration_seconds,
+        )
+    except HTTPException:
+        raise
+    except CandidateEventLimitReachedError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Attempt event limit reached",
+        ) from None
+    except (
+        CandidateEventAttemptUnavailableError,
+        AttemptNotEligibleForSessionError,
+        SessionClaimedError,
+        SessionIdRejectedError,
+    ):
+        db.rollback()
+        raise _unavailable() from None
+    except ValueError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid candidate event",
+        ) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Attempt event could not be stored",
+        ) from None
 
 
 def _candidate_attempt_for_media(db: Session, token: str, session_id, session_generation: int):
@@ -149,7 +237,14 @@ def finalize_candidate_recording(
             return {"completed": True, "status": RecordingStatus.COMPLETED.value}
         if recording.status is not RecordingStatus.RECORDING:
             raise _invalid_transition()
+        reference, file_size, media_type = finalize_recording(
+            attempt_id=attempt.id, source=source.value
+        )
+        # Completed is written only after the atomic final file exists.
+        recording.storage_reference = reference
         transition_source(db, attempt.id, source, RecordingStatus.COMPLETED)
+        recording.file_size_bytes = file_size
+        recording.media_type = media_type
         db.commit()
         return {"completed": True, "status": RecordingStatus.COMPLETED.value}
     except HTTPException:

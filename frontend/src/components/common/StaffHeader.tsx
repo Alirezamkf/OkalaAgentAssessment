@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
+import { authenticatedApiRequest } from "../../lib/staffAuth";
 import type { UserRole } from "../../types";
 
 interface StaffHeaderProps {
@@ -22,100 +23,112 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
   profileImage,
   onLogout,
   onDashboard,
-}) => (
-  <header className="w-full border-b border-border-hairline bg-surface-card/85 backdrop-blur-md fixed top-0 left-0 right-0 z-40">
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center shadow-sm shadow-primary/20">
-          <svg className="w-6 h-6 text-white" viewBox="0 0 24 24" fill="none">
-            <path
-              d="M12 2L3 7v10l9 5 9-5V7l-9-5z"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M3 7l9 5 9-5M12 22V12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-[15px] font-bold text-text-main tracking-tight leading-tight">
-            {title}
-          </span>
-          <span className="text-[11px] font-medium text-text-muted">{subtitle}</span>
-        </div>
-      </div>
+}) => {
+  const [profileImageUrl, setProfileImageUrl] = useState<string | null>(null);
+  const [profileImageFailed, setProfileImageFailed] = useState(false);
 
-      <div className="flex items-center gap-3">
-        {(userSystemRole === "HRManagement" ||
-          userSystemRole === "HRAdmin") && (
-          <button
-            type="button"
-            onClick={onDashboard}
-            aria-label="داشبورد ارزیابی"
-            title="داشبورد ارزیابی"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-transparent bg-transparent text-[#F01436] transition-colors duration-200 hover:border-[#F01436]/10 hover:bg-[#FFF0F2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F01436]"
-          >
-            <svg
-              aria-hidden="true"
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-            >
-              <rect
-                x="3.75"
-                y="3.75"
-                width="16.5"
-                height="16.5"
-                rx="4"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <path
-                d="m7.5 11 4.5-3.75L16.5 11M9 10.5v6h6v-6M11 16.5v-3h2v3"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        )}
-        <div className="flex items-center gap-2.5 bg-surface px-3 py-1.5 rounded-full border border-border-hairline">
-          {profileImage ? (
-            <Image
-              src={profileImage}
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setProfileImageUrl(null);
+    setProfileImageFailed(false);
+
+    if (profileImage) {
+      authenticatedApiRequest(
+        `/api/v1/hr/profile-images/${encodeURIComponent(profileImage)}`,
+        { signal: controller.signal },
+      )
+        .then(async (response) => {
+          const contentType = response.headers.get("content-type");
+          if (
+            !response.ok ||
+            (contentType !== "image/png" && contentType !== "image/jpeg")
+          ) {
+            throw new Error("Profile image could not be loaded");
+          }
+          const imageBlob = await response.blob();
+          if (!controller.signal.aborted) {
+            objectUrl = URL.createObjectURL(imageBlob);
+            setProfileImageUrl(objectUrl);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setProfileImageFailed(true);
+        });
+    }
+
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [profileImage]);
+
+  const initials = userName
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("") || "?";
+
+  return (
+    <header className="staff-header">
+      <div className="staff-header__inner">
+        <div className="staff-header__user">
+          {profileImageUrl && !profileImageFailed ? (
+            <img
+              src={profileImageUrl}
               alt={userName}
-              width={16}
-              height={16}
-              unoptimized
-              className="w-4 h-4 rounded-full object-cover"
+              className="staff-header__avatar"
+              onError={() => setProfileImageFailed(true)}
             />
           ) : (
-            <div className="w-2 h-2 rounded-full bg-success animate-pulse" />
+            <span className="staff-header__avatar staff-header__avatar--fallback" aria-label={userName}>
+              {initials}
+            </span>
           )}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1.5 text-right">
-            <span className="text-[12.5px] font-bold text-text-main">{userName}</span>
-            <span className="hidden sm:inline text-border-hairline">|</span>
-            <span className="text-[11px] font-medium text-text-secondary">{userRole}</span>
+          <div className="staff-header__user-copy">
+            <span className="staff-header__user-name" title={userName}>{userName}</span>
+            <span className="staff-header__user-role" title={userRole}>{userRole}</span>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onLogout}
-          className="w-9 h-9 rounded-full bg-surface hover:bg-primary-light hover:text-primary border border-border-hairline flex items-center justify-center text-text-secondary transition-colors"
-          title="خروج از حساب کاربری"
-        >
-          <span className="material-symbols-outlined text-[19px]">logout</span>
-        </button>
+        <div className="staff-header__center">
+          {(userSystemRole === "HRManagement" || userSystemRole === "HRAdmin") && (
+            <button
+              type="button"
+              onClick={onDashboard}
+              aria-label={"\u062F\u0627\u0634\u0628\u0648\u0631\u062F"}
+              data-tooltip={"\u062F\u0627\u0634\u0628\u0648\u0631\u062F"}
+              className="staff-header__dashboard staff-header__tooltip"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1V10Z"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        <div className="staff-header__page">
+          <div className="staff-header__page-copy">
+            <span className="staff-header__title" title={title}>{title}</span>
+            <span className="staff-header__subtitle" title={subtitle}>{subtitle}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-9 h-9 rounded-full bg-surface hover:bg-primary-light hover:text-primary border border-border-hairline flex items-center justify-center text-text-secondary transition-colors staff-header__tooltip"
+            data-tooltip={"\u062E\u0631\u0648\u062C \u0627\u0632 \u062D\u0633\u0627\u0628"}
+          >
+            <span className="material-symbols-outlined text-[19px]">logout</span>
+          </button>
+        </div>
       </div>
-    </div>
-  </header>
-);
+    </header>
+  );
+};
