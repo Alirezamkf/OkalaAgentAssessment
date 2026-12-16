@@ -81,6 +81,27 @@ def _conflict() -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Conflict")
 
 
+@router.post("/accounts/{target_user_id}/telegram-access-key")
+def issue_telegram_access_key(
+    target_user_id: int,
+    _actor: AuthenticatedHR = Depends(get_hr_management_actor),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Issue or rotate a staff key; the raw value is returned once."""
+    target = db.get(User, target_user_id)
+    allowed_roles = {item.value for item in _HR_ROLES} | {"TechnicalSupport"}
+    if target is None or target.role not in allowed_roles:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff account not found")
+    raw_key = secrets.token_urlsafe(32)
+    target.telegram_access_key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unable to issue Telegram access key") from None
+    return {"telegram_access_key": raw_key}
+
+
 @router.post(
     "/accounts",
     response_model=HRAccountCreatedResponse,
