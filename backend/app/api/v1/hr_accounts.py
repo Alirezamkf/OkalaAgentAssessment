@@ -6,6 +6,9 @@ the service layer, and the API translates domain errors into fixed responses
 without exposing database details.
 """
 
+import hashlib
+import secrets
+
 from fastapi import (
     APIRouter,
     Depends,
